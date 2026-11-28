@@ -19,7 +19,7 @@ const PROJECT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '.
 const LIB_SRC = '/workspace/NeoWarpTest/NeoWarp/dist-library-files';
 const RW = path.join(PROJECT, 'entry/src/main/resources/rawfile/neowarp');
 const LIB_DST = path.join(RW, 'library');
-const VERSION = '0.0.1';
+const VERSION = '0.0.2';
 
 function sha256 (buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');

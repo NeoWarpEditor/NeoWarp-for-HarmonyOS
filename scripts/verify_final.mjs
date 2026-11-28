@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 
 const PROJ = '/workspace/NeoWarpHarmony';
-const HAP = `${PROJ}/dist/NeoWarp-0.0.1-harmony.hap`;
+const HAP = `${PROJ}/dist/NeoWarp-0.0.2-harmony.hap`;
 const CLI = '/opt/harmony/command-line-tools';
 const LIB = `${CLI}/sdk/default/openharmony/toolchains/lib`;
 const JAVA = `${process.env.JAVA_HOME || '/root/.sdkman/candidates/java/current'}/bin/java`;
