@@ -154,6 +154,9 @@ for (const file of walkFiles(OUT)) {
   try {
     const raw = zlib.brotliDecompressSync(fs.readFileSync(file));
     fs.writeFileSync(file.slice(0, -3), raw);
+    // 运行时不会请求 .br（HarmonyBridge 明确拒绝 .br/.gz/.zst），
+    // 解压后删除原压缩文件，避免重复占用包体（292 个约 5MB）。
+    fs.rmSync(file);
     decompressed++;
   } catch (e) {
     console.warn('[offline] 解压失败，保留原文件: ' + path.relative(OUT, file));
@@ -162,9 +165,13 @@ for (const file of walkFiles(OUT)) {
 
 /* -------------------------- 5. 补齐随包资产 -------------------------- */
 const assetPairs = [
-  ['font', 'font'],
+  // 字体不内置：HarmonyOS 系统自带 HarmonyOS Sans SC，页面 font-family 已声明，
+  // 内嵌两份 ttf（15.6MB）既不被 @font-face 引用也无必要。
+  // ['font', 'font'],
   ['art', 'art'],
-  ['src-renderer/extension-editor/vs', 'assets/monaco/vs'],
+  // Monaco 只保留 extension-editor/vs 一份（编辑器实际加载 vs/loader.js）。
+  // 旧版额外复制到 assets/monaco/vs 的 151 个文件（23MB）无任何引用，已移除。
+  // ['src-renderer/extension-editor/vs', 'assets/monaco/vs'],
   ['web/vendor', 'assets/vendor'],
   // 素材库与扩展画廊：对应 HarmonyBridge 的 tw-library/ → library/、tw-extensions/ → extensions/ 映射
   ['dist-library-files', 'library'],
@@ -199,10 +206,11 @@ fs.writeFileSync(path.join(OUT, 'THIRD_PARTY_NOTICES.txt'), [
 for (const file of walkFiles(OUT)) {
   if (!file.endsWith('.br')) continue;
   const target = file.slice(0, -3);
-  if (exists(target)) continue;
+  if (exists(target)) { fs.rmSync(file); continue; }
   try {
     const raw = zlib.brotliDecompressSync(fs.readFileSync(file));
     fs.writeFileSync(target, raw);
+    fs.rmSync(file);
     decompressed++;
   } catch (e) {
     console.warn('[offline] 解压失败，保留原文件: ' + path.relative(OUT, file));

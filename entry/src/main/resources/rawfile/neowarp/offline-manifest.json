@@ -7,9 +7,9 @@
   "copiedFiles": 1304,
   "injectedHtmlFiles": 19,
   "brotliDecompressed": 1596,
-  "fileCount": 1453,
-  "totalBytes": 124687354,
-  "totalMB": 118.91,
+  "fileCount": 2314,
+  "totalBytes": 134543116,
+  "totalMB": 128.31,
   "offlineGuarantees": [
     "no ohos.permission.INTERNET in module.json5",
     "Content-Security-Policy connect-src self",
