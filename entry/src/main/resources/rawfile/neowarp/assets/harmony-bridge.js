@@ -276,14 +276,24 @@
     } catch (e) { /* 只读实现下忽略 */ }
   }
 
-  // 2) 外部 fetch 一律拒绝；Scratch 素材 CDN 请求交给原生拦截层映射到内置 rawfile
+  // 2) 外部 fetch 一律拒绝；以下白名单交给原生拦截层映射到内置 rawfile：
+  //    - Scratch 素材 CDN（造型/声音/背景 md5）→ library/
+  //    - 扩展托管域名（turbowarp/neowarp extensions）→ extensions/
   var originalFetch = global.fetch ? global.fetch.bind(global) : null;
+  var OFFLINE_FETCH_ALLOW = [
+    'assets.scratch.mit.edu',
+    'cdn.assets.scratch.mit.edu',
+    'extensions.turbowarp.org',
+    'extensions.neowarp.org'
+  ];
   global.fetch = function (input, init) {
     var url = typeof input === 'string' ? input : (input && input.url) || '';
     if (/^https?:\/\//i.test(url)) {
-      var isAsset = url.indexOf('assets.scratch.mit.edu') >= 0 ||
-        url.indexOf('cdn.assets.scratch.mit.edu') >= 0;
-      if (!isAsset) return Promise.reject(new Error(OFFLINE_MESSAGE + ': ' + url));
+      var isAllowed = false;
+      for (var i = 0; i < OFFLINE_FETCH_ALLOW.length; i++) {
+        if (url.indexOf(OFFLINE_FETCH_ALLOW[i]) >= 0) { isAllowed = true; break; }
+      }
+      if (!isAllowed) return Promise.reject(new Error(OFFLINE_MESSAGE + ': ' + url));
     }
     if (originalFetch) return originalFetch(input, init);
     return Promise.reject(new Error('fetch unavailable'));

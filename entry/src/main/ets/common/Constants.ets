@@ -108,6 +108,28 @@ export const BRIDGE_OBJECT_NAME: string = 'HarmonyNative';
 /** 离线站点在 rawfile 中的根路径 */
 export const RAWFILE_ROOT: string = 'neowarp/';
 
+/**
+ * 虚拟本地域名（华为官方推荐：用 http(s) 替代 resource:// 以规避 ArkWeb 的
+ * resource:// origin=null 跨域拦截）。所有页面 URL 与子资源请求都使用此域名，
+ * 统一由 HarmonyBridge.intercept 映射回 rawfile/neowarp/**。
+ */
+export const VIRTUAL_ORIGIN: string = 'https://neowarp.local';
+
+/**
+ * Scratch/TurboWarp 素材 CDN 主机名。造型/声音/背景以 md5 形式请求，
+ * 映射到 rawfile/neowarp/library/<md5>.<ext>。
+ */
+export const ASSET_CDN_HOSTS: string[] = [
+  'assets.scratch.mit.edu',
+  'cdn.assets.scratch.mit.edu'
+];
+
+/** 扩展托管域名，映射到 rawfile/neowarp/extensions/** */
+export const EXTENSION_HOSTS: string[] = [
+  'extensions.turbowarp.org',
+  'extensions.neowarp.org'
+];
+
 /** 资源清单文件（由 scripts/prepare_offline.mjs 生成） */
 export const ASSET_MANIFEST: string = 'neowarp/asset-manifest.json';
 

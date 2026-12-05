@@ -19,6 +19,7 @@ import { WindowBus } from '../common/WindowBus';
 import {
   DeviceSnapshot, TaskStats, SpriteStat,
   ALLOWED_BRIDGE_METHODS, OFFLINE_CSP, RAWFILE_ROOT,
+  VIRTUAL_ORIGIN, ASSET_CDN_HOSTS, EXTENSION_HOSTS,
   errEnvelope, BRIDGE_ERR_UNKNOWN_METHOD, BRIDGE_ERR_OFFLINE
 } from '../common/Constants';
 
@@ -139,49 +140,164 @@ export class HarmonyBridge {
   }
 
   /**
-   * 离线请求拦截。返回 null 表示交给 ArkWeb 默认处理（仅本地 file/resource）。
-   * 返回空响应表示拒绝（外部网络请求）。
+   * 离线请求拦截。所有页面以 VIRTUAL_ORIGIN（https://neowarp.local）加载，
+   * 因此每个子资源（图片/字体/worker/fetch）都会落到这里，统一映射回 rawfile。
+   * 返回 null 表示交给 ArkWeb 默认处理；返回空响应表示拒绝（外部网络请求）。
    */
   intercept(request: WebResourceRequest): WebResourceResponse | null {
     const url: string = request.getRequestUrl();
-    if (this.isExternal(url)) {
-      return this.emptyResponse();
-    }
+
+    // 1) 素材 CDN（造型/声音/背景 md5 请求）→ library/<md5>.<ext>
     if (this.isAssetMd5(url)) {
       return this.respondAsset(this.md5Path(url));
     }
-    const relative: string = this.toRawPath(url);
-    if (relative.length === 0) {
-      return null;
+
+    // 2) 扩展托管域名（turbowarp/neowarp extensions）→ extensions/**
+    if (this.isExtensionUrl(url)) {
+      return this.respondAsset(this.extensionPath(url));
     }
-    return this.respondAsset(relative);
+
+    // 3) 本页面虚拟域名及任何含 neowarp/ 的本地 URL → rawfile 相对路径
+    if (this.isLocalUrl(url)) {
+      const relative: string = this.toRawPath(url);
+      if (relative.length === 0) {
+        return null;
+      }
+      return this.respondAsset(relative);
+    }
+
+    // 4) 其余外部请求一律拒绝（离线硬保证）
+    return this.emptyResponse();
   }
 
-  private isExternal(url: string): boolean {
-    if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('wss://') || url.startsWith('ws://')) {
-      // 本地素材 CDN 的 md5 请求重定向到内置资源，其余一律拒绝
-      return !this.isAssetMd5(url);
+  /** 虚拟本地域名，等价于 rawfile/neowarp/** */
+  private isLocalUrl(url: string): boolean {
+    if (url.startsWith(VIRTUAL_ORIGIN + '/') || url === VIRTUAL_ORIGIN) {
+      return true;
+    }
+    // 兼容历史 resource://rawfile/neowarp/** 与相对路径
+    return url.includes(RAWFILE_ROOT) || url.startsWith('resource://') || url.startsWith('file://') ||
+      url.startsWith('data:') || url.startsWith('blob:');
+  }
+
+  private isAssetMd5(url: string): boolean {
+    for (const host of ASSET_CDN_HOSTS) {
+      if (url.includes(host)) {
+        return true;
+      }
     }
     return false;
   }
 
-  private isAssetMd5(url: string): boolean {
-    return url.includes('assets.scratch.mit.edu') || url.includes('cdn.assets.scratch.mit.edu');
+  private isExtensionUrl(url: string): boolean {
+    for (const host of EXTENSION_HOSTS) {
+      if (url.includes(host)) {
+        return true;
+      }
+    }
+    return false;
   }
 
+  /**
+   * 素材 CDN URL → library 相对路径。
+   * URL 形如 .../internalapi/asset/<md5>/get/，本地文件为 <md5>.<ext>。
+   * 同时兼容 .../internalapi/asset/<md5>.svg/get/ 带扩展名形式。
+   */
   private md5Path(url: string): string {
-    const parts: string[] = url.split('/');
-    const last: string = parts.length > 0 ? parts[parts.length - 1] : '';
-    const clean: string = last.split('?')[0];
-    return 'library/' + clean;
+    const clean: string = url.split('?')[0].split('#')[0];
+    const segs: string[] = clean.split('/');
+    let token: string = '';
+    for (let i = 0; i < segs.length; i++) {
+      const seg: string = segs[i];
+      if (/^[0-9a-fA-F]{32}$/.test(seg)) {
+        token = seg;
+        break;
+      }
+      if (/^[0-9a-fA-F]{32}\.[a-zA-Z0-9]+$/.test(seg)) {
+        return 'library/' + seg;
+      }
+    }
+    if (token.length === 0) {
+      // 兜底：取 asset 后的路径段
+      const assetIdx: number = segs.indexOf('asset');
+      token = assetIdx >= 0 && assetIdx + 1 < segs.length ? segs[assetIdx + 1] : '';
+      if (token === 'get' || token.length === 0) return this.emptyAssetPath();
+    }
+    // 用 manifest 探测真实扩展名（svg/png/wav）
+    const ext: string = this.libraryExt(token);
+    if (ext.length === 0) {
+      return this.emptyAssetPath();
+    }
+    return 'library/' + token + ext;
   }
 
-  /** URL → rawfile 相对路径（统一去掉 query/hash 与 tw-* scheme 前缀） */
+  /** 命中但无对应文件时返回不可达路径，交给 respondAsset 的空响应 */
+  private emptyAssetPath(): string {
+    return '__offline_missing_asset__';
+  }
+
+  /** 从 manifest 中探测 <md5> 对应的扩展名 */
+  private libraryExt(md5: string): string {
+    if (this.manifest !== null) {
+      for (const ext of ['.svg', '.png', '.wav', '.mp3', '.jpg', '.gif']) {
+        if (this.manifest.files['library/' + md5 + ext] !== undefined) {
+          return ext;
+        }
+      }
+    }
+    // manifest 缺失时按扩展名猜：常见 Scratch 素材 svg 最多，其次 png/wav
+    return '';
+  }
+
+  /**
+   * 扩展 URL → extensions 相对路径。
+   * URL 形如 https://extensions.turbowarp.org/lab/face-sensing.js，
+   * 本地文件为 extensions/lab/face-sensing.js。
+   */
+  private extensionPath(url: string): string {
+    let path: string = url;
+    const schemeEnd: number = path.indexOf('://');
+    if (schemeEnd >= 0) {
+      path = path.substring(schemeEnd + 3);
+    }
+    const slash: number = path.indexOf('/');
+    path = slash >= 0 ? path.substring(slash + 1) : path;
+    const queryIndex: number = path.indexOf('?');
+    if (queryIndex >= 0) {
+      path = path.substring(0, queryIndex);
+    }
+    if (path.length === 0 || path.endsWith('/')) {
+      path = path + 'index.html';
+    }
+    const direct: string = 'extensions/' + path;
+    // 直接命中优先（lab/face-sensing.js 等与 CDN 路径一致的扩展）
+    if (this.manifest === null || this.manifest.files[direct] !== undefined) {
+      return direct;
+    }
+    // basename 兜底：部分扩展 URL 为根目录 <name>.js，
+    // 但本地按作者分目录存放（如 tween.js → JeremyGamer13/tween.js）。
+    const basename: string = path.substring(path.lastIndexOf('/') + 1);
+    if (basename.length > 0 && this.manifest !== null) {
+      for (const key of Object.keys(this.manifest.files)) {
+        if (key.startsWith('extensions/') && key.substring(key.lastIndexOf('/') + 1) === basename) {
+          return key;
+        }
+      }
+    }
+    return direct;
+  }
+
+  /** URL → rawfile 相对路径（统一去掉虚拟域名/query/hash 与 tw-* scheme 前缀） */
   private toRawPath(url: string): string {
     let path: string = url;
     const schemeEnd: number = path.indexOf('://');
     if (schemeEnd >= 0) {
       path = path.substring(schemeEnd + 3);
+    }
+    // 去掉虚拟域名主机部分（neowarp.local/...）
+    const hostEnd: number = path.indexOf('/');
+    if (hostEnd >= 0 && path.substring(0, hostEnd).toLowerCase() === 'neowarp.local') {
+      path = path.substring(hostEnd + 1);
     }
     const rawIndex: number = path.indexOf(RAWFILE_ROOT);
     if (rawIndex >= 0) {

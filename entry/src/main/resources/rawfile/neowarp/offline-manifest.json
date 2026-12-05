@@ -18,5 +18,29 @@
   ],
   "libraryAssets": 1304,
   "extensionAssets": 292,
-  "note": "Scratch 素材库（造型/声音/背景/角色，svg/wav/png）已从本地 NeoWarp 2.4.0 dist-library-files 内置，brotli 预解压，无需联网下载。"
+  "note": "Scratch 素材库（造型/声音/背景/角色，svg/wav/png）已从本地 NeoWarp 2.4.0 dist-library-files 内置，brotli 预解压，无需联网下载。",
+  "fixes": [
+    {
+      "issue": "图标资源无法加载",
+      "root": "ArkWeb resource:// origin=null 跨域拦截 webpack 相对路径子资源",
+      "fix": "页面改用虚拟域名 https://neowarp.local + onInterceptRequest 全量映射"
+    },
+    {
+      "issue": "tw 扩展无法加载",
+      "root": "扩展域名被 isExternal 与 Web fetch 双重拒绝",
+      "fix": "放行 extensions.turbowarp.org 并映射到 extensions/**，CSP 同步放行，basename 兜底"
+    },
+    {
+      "issue": "SB3 加载/运行异常",
+      "root": "素材 CDN md5 URL 无扩展名，与 library/<md5>.<ext> 匹配失败",
+      "fix": "md5Path 从 manifest 探测真实扩展名；虚拟域名修复 worker 与图片加载"
+    }
+  ],
+  "mappingCoverage": {
+    "icons": "252/252",
+    "assets": "1304/1304",
+    "extensions": "19/33（其余为上游已下线的硬件扩展，官方 CDN 亦 404）",
+    "virtualOrigin": "PASS"
+  },
+  "fixedAt": "2026-12-05 17:19:59"
 }

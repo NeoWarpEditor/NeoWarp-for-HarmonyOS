@@ -163,18 +163,25 @@ export class SubWindowManager implements WindowHost {
     }
     if (this.stage === null) return;
     const safeName: string = 'nw_' + config.key.replace(/[^A-Za-z0-9_]/g, '_');
-    const sub: window.Window = await this.stage.createSubWindow(safeName);
-    this.pending.push(config);
-    // 系统标题栏与窗口按钮，等价于 Electron 默认 frame
+    // createSubWindow() 创建的是沉浸式无装饰子窗口，setWindowDecorVisible(true) 对其无效。
+    // 必须用 createSubWindowWithOptions 并在创建时声明 decorEnabled:true，
+    // 子窗口才会带 2in1/平板自由多窗的系统标题栏（图标/名称/三键），等价 Electron 默认 frame。
+    const options: window.SubWindowOptions = {
+      title: config.title,
+      decorEnabled: true
+    };
+    let sub: window.Window;
     try {
-      sub.setWindowDecorVisible(true);
+      sub = await this.stage.createSubWindowWithOptions(safeName, options);
     } catch (_e) {
-      // 手机/平板形态无系统装饰，忽略
+      // 手机等不支持子窗口装饰的形态回退到无装饰子窗口，保证功能可用
+      sub = await this.stage.createSubWindow(safeName);
     }
+    this.pending.push(config);
     try {
-      await sub.setWindowTitle(config.title);
+      sub.setWindowDecorHeight(37);
     } catch (_e) {
-      // 部分形态不支持设置标题
+      // 仅 2in1/平板自由多窗支持设置标题栏高度，其余形态忽略
     }
     await sub.setUIContent('pages/SubWindow');
     try {

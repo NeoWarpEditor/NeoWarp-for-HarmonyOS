@@ -12,7 +12,7 @@ import { HarmonyBridge } from '../bridge/HarmonyBridge';
 import { NativeServices } from '../bridge/NativeServices';
 import { Runtime } from '../common/Runtime';
 import { WindowBus } from '../common/WindowBus';
-import { BRIDGE_OBJECT_NAME } from '../common/Constants';
+import { BRIDGE_OBJECT_NAME, VIRTUAL_ORIGIN } from '../common/Constants';
 
 @Entry
 @Component
@@ -46,7 +46,7 @@ struct Index {
 
   build() {
     Stack() {
-      Web({ src: $rawfile('neowarp/index.html'), controller: this.controller })
+      Web({ src: VIRTUAL_ORIGIN + '/index.html', controller: this.controller })
         .javaScriptAccess(true)
         .domStorageAccess(true)
         .fileAccess(true)

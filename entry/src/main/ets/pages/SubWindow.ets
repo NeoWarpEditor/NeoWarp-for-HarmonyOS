@@ -10,7 +10,7 @@ import { HarmonyBridge } from '../bridge/HarmonyBridge';
 import { NativeServices } from '../bridge/NativeServices';
 import { Runtime } from '../common/Runtime';
 import { WindowBus } from '../common/WindowBus';
-import { BRIDGE_OBJECT_NAME } from '../common/Constants';
+import { BRIDGE_OBJECT_NAME, VIRTUAL_ORIGIN } from '../common/Constants';
 import { SubWindowManager, SubWindowConfig } from '../window/SubWindowManager';
 
 @Entry
@@ -28,7 +28,7 @@ struct SubWindow {
     }
     this.busId = config.key;
     // fragment 不影响 rawfile 路径解析，同时把窗口 key 交给 Web 侧桥接层
-    this.src = 'resource://rawfile/neowarp/' + config.url + '#nwwin=' + encodeURIComponent(config.key);
+    this.src = VIRTUAL_ORIGIN + '/' + config.url + '#nwwin=' + encodeURIComponent(config.key);
     const ctx = getContext(this) as common.UIAbilityContext;
     const services: NativeServices | null = Runtime.get().services;
     if (services !== null) {
