@@ -68,6 +68,32 @@ export default class EntryAbility extends UIAbility {
       try {
         win.setWindowDecorVisible(true);
       } catch (_e) { /* 手机/平板形态无系统装饰 */ }
+
+      // 非 2in1（平板/手机/折叠屏）：沉浸式铺满，隐藏顶部状态栏与底部导航条，
+      // 消除截图中的上下黑边。功能窗口改用应用内全屏页面 + 返回条（见
+      // SubWindowManager），因此隐藏系统栏后仍可正常退出。
+      // 2in1 PC：保留系统栏与自由窗口装饰，与桌面版一致。
+      if (!SubWindowManager.get().isPcForm()) {
+        // 华为开发者文档·窗口沉浸式：setWindowLayoutFullScreen 只扩展窗口布局范围，
+        // 系统栏仍需单独处理。先隐藏状态栏/导航条；部分平板形态不允许隐藏时，
+        // 下面的透明系统栏属性作为兜底，避免露出黑色系统栏造成上下黑边。
+        try {
+          win.setWindowLayoutFullScreen(true);
+        } catch (_e) { /* 形态不支持沉浸式 */ }
+        try {
+          win.setWindowSystemBarEnable([]);
+        } catch (_e) { /* 形态不支持隐藏系统栏 */ }
+        try {
+          const props: window.SystemBarProperties = {
+            statusBarColor: '#00000000',
+            navigationBarColor: '#00000000',
+            statusBarContentColor: '#FF000000',
+            navigationBarContentColor: '#FF000000'
+          };
+          win.setWindowSystemBarProperties(props);
+        } catch (_e) { /* 形态不支持设置系统栏属性 */ }
+      }
+
       SubWindowManager.get().attach(windowStage, this.context as common.UIAbilityContext, win);
 
       const rect = win.getWindowProperties().windowRect;

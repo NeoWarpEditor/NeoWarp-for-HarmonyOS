@@ -7,7 +7,8 @@
  * 窗口内部只有铺满的 ArkWeb，不含任何自绘装饰，与桌面版保持同一套渲染内容。
  */
 
-import { window } from '@kit.ArkUI';
+import { window, router, Router } from '@kit.ArkUI';
+import { deviceInfo } from '@kit.BasicServicesKit';
 import { common, abilityAccessCtrl, Permissions, PermissionRequestResult, Want } from '@kit.AbilityKit';
 import { WindowHost } from '../bridge/NativeServices';
 import { WindowBus } from '../common/WindowBus';
@@ -22,6 +23,21 @@ export interface SubWindowConfig {
   height: number;
 }
 
+/** 页面模式路由参数（ArkTS 严格模式要求对象字面量有显式类型） */
+interface PageRouteParams {
+  key: string;
+  title: string;
+  url: string;
+  width: number;
+  height: number;
+  pageMode: boolean;
+}
+
+interface PageRouteOptions {
+  url: string;
+  params: PageRouteParams;
+}
+
 export class SubWindowManager implements WindowHost {
   private static instance: SubWindowManager = new SubWindowManager();
   private stage: window.WindowStage | null = null;
@@ -31,8 +47,28 @@ export class SubWindowManager implements WindowHost {
   private pending: SubWindowConfig[] = [];
   private chain: Promise<void> = Promise.resolve();
   private seq: number = 0;
+  // 页面模式（平板/手机等非 2in1）：功能窗口以应用内全屏页面呈现，
+  // 用 router 页面栈返回，而非 OS 子窗口（后者在非 2in1 形态无系统装饰三键，
+  // 无法关闭/移动，实测不可用）。键为 router 压栈时的窗口 key。
+  private pageStack: string[] = [];
+  // 页面模式路由必须使用与主窗口绑定的 UIContext.getRouter()。
+  // 全局 router 在异步桥接回调（非组件上下文）中调用可能静默失败，
+  // 这正是「平板上点新建窗口/编辑器没反应」的根因之一。
+  private uiRouter: Router | null = null;
 
   private constructor() {}
+
+  /**
+   * 是否 2in1 PC 形态。仅 2in1 支持带系统装饰（标题栏三键）的自由子窗口；
+   * 平板/三折叠/手机一律走应用内全屏页面 + 返回条。
+   */
+  isPcForm(): boolean {
+    try {
+      return deviceInfo.deviceType === '2in1';
+    } catch (_e) {
+      return false;
+    }
+  }
 
   static get(): SubWindowManager {
     return SubWindowManager.instance;
@@ -42,6 +78,13 @@ export class SubWindowManager implements WindowHost {
     this.stage = stage;
     this.context = context;
     this.mainWindow = mainWindow;
+    if (mainWindow !== null) {
+      try {
+        this.uiRouter = mainWindow.getUIContext().getRouter();
+      } catch (_e) {
+        this.uiRouter = null;
+      }
+    }
   }
 
   /** 由 pages/SubWindow 在 aboutToAppear 时取走自己的配置（创建已串行化） */
@@ -50,10 +93,13 @@ export class SubWindowManager implements WindowHost {
     return config === undefined ? null : config;
   }
 
-  /** 子窗口被系统关闭按钮销毁时，由页面回调，保持 Web 侧窗口清单同步 */
+  /** 窗口/页面销毁时由页面回调，保持状态与 Web 侧窗口清单同步 */
   onWindowDestroyed(key: string): void {
     if (key.length === 0) return;
     this.windows.delete(key);
+    // 页面模式：系统返回手势/返回条退出时同样要清栈（closePage 已退栈则此处幂等）
+    const idx: number = this.pageStack.indexOf(key);
+    if (idx >= 0) this.pageStack.splice(idx, 1);
     WindowBus.get().unregister(key);
     this.announceState(key, false);
   }
@@ -64,6 +110,12 @@ export class SubWindowManager implements WindowHost {
     const config: SubWindowConfig = {
       key: key, title: title, url: url, width: width, height: height
     };
+    // 非 2in1（平板/三折叠/手机）：应用内全屏页面 + 返回条，可执行可关闭。
+    // 2in1 PC：保留 OS 级自由子窗口（带系统标题栏三键），与桌面版一致。
+    if (!this.isPcForm()) {
+      this.openAsPage(config);
+      return;
+    }
     this.chain = this.chain
       .then((): Promise<void> => this.doOpen(config))
       .catch((_e: Object): void => {
@@ -71,7 +123,64 @@ export class SubWindowManager implements WindowHost {
       });
   }
 
+  /** 页面模式：把功能窗口压入应用页面栈，占满主窗口，由页面内返回条退出 */
+  private openAsPage(config: SubWindowConfig): void {
+    if (this.pageStack.indexOf(config.key) >= 0) {
+      // 已打开：把该页面带回栈顶（先看 Web 侧状态，重复 push 会叠加页面）
+      return;
+    }
+    this.pageStack.push(config.key);
+    this.announceState(config.key, true);
+    const options: PageRouteOptions = {
+      url: 'pages/SubWindow',
+      params: {
+        key: config.key,
+        title: config.title,
+        url: config.url,
+        width: config.width,
+        height: config.height,
+        pageMode: true
+      }
+    };
+    const uiRouter: Router | null = this.uiRouter;
+    const routeOptions = options as router.RouterOptions;
+    if (uiRouter !== null) {
+      uiRouter.pushUrl(routeOptions).catch((_e: Object): void => {
+        // 压栈失败：撤销状态，避免 Web 侧窗口清单与原生不一致
+        const idx: number = this.pageStack.indexOf(config.key);
+        if (idx >= 0) this.pageStack.splice(idx, 1);
+        this.announceState(config.key, false);
+      });
+      return;
+    }
+    // UIContext 尚未就绪时的兜底（通常在 attach 之后不会走到）
+    router.pushUrl(routeOptions).catch((_e: Object): void => {
+      const idx: number = this.pageStack.indexOf(config.key);
+      if (idx >= 0) this.pageStack.splice(idx, 1);
+      this.announceState(config.key, false);
+    });
+  }
+
+  /** 页面模式返回：由页面返回条或 Web 侧 window.close 触发 */
+  closePage(key: string): void {
+    const idx: number = this.pageStack.indexOf(key);
+    if (idx < 0) return;
+    this.pageStack.splice(idx, 1);
+    this.announceState(key, false);
+    const uiRouter: Router | null = this.uiRouter;
+    if (uiRouter !== null) {
+      uiRouter.back();
+    } else {
+      router.back();
+    }
+  }
+
   closeWindow(key: string): void {
+    // 页面模式：退栈返回；页面 aboutToDisappear 会完成 WindowBus 清理
+    if (this.pageStack.indexOf(key) >= 0) {
+      this.closePage(key);
+      return;
+    }
     const sub: window.Window | undefined = this.windows.get(key);
     if (sub === undefined) return;
     this.windows.delete(key);
@@ -83,10 +192,18 @@ export class SubWindowManager implements WindowHost {
   }
 
   focusWindow(key: string): void {
+    if (this.pageStack.indexOf(key) >= 0) {
+      // 页面模式：目标页已在栈顶，无需操作
+      return;
+    }
     this.bringToFront(key);
   }
 
   setTitle(key: string, title: string): void {
+    if (key.length > 0 && this.pageStack.indexOf(key) >= 0) {
+      // 页面模式：标题由页面内返回条渲染，Web 页面自身也显示标题，无需原生改名
+      return;
+    }
     if (key.length > 0) {
       const sub: window.Window | undefined = this.windows.get(key);
       if (sub !== undefined) {
@@ -111,7 +228,7 @@ export class SubWindowManager implements WindowHost {
   }
 
   hasWindow(key: string): boolean {
-    return this.windows.has(key);
+    return this.windows.has(key) || this.pageStack.indexOf(key) >= 0;
   }
 
   publish(data: string): void {

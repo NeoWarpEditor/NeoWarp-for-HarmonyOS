@@ -138,6 +138,16 @@ if (path.resolve(bridgeSrc) !== path.resolve(bridgeDst)) fs.copyFileSync(bridgeS
 for (const file of walkFiles(OUT)) {
   if (!file.endsWith('.html')) continue;
   let html = fs.readFileSync(file, 'utf-8');
+  // 视口覆盖安全区（华为开发者文档·网页安全区适配）：viewport-fit=cover 让网页
+  // 绘制到状态栏/导航条区域；配合 ArkUI Web 的 expandSafeArea 彻底消除上下黑边。
+  // 对所有 HTML 强制补齐，避免源码 regenerate 时回退为 contain 而重现黑边。
+  if (/<meta\s+name="viewport"/i.test(html)) {
+    html = html.replace(/(<meta\s+name="viewport"\s+content=")([^"]*)(")/i, (m, a, content, c) =>
+      a + (/viewport-fit\s*=/.test(content) ? content : content + ', viewport-fit=cover') + c);
+  } else if (/<\/head>/i.test(html)) {
+    html = html.replace(/<\/head>/i, '    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">\n  </head>');
+  }
+  fs.writeFileSync(file, html, 'utf-8');
   if (html.includes('harmony-bridge.js')) continue;
   const rel = path.relative(OUT, file).split(path.sep).join('/');
   const depth = rel.split('/').length - 1;

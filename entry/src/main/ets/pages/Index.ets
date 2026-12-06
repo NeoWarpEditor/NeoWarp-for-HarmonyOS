@@ -60,7 +60,11 @@ struct Index {
         .zoomAccess(false)
         .horizontalScrollBarAccess(false)
         .verticalScrollBarAccess(false)
-        .backgroundColor(Color.Transparent)
+        .backgroundColor(Color.White)
+        // 沉浸式（华为开发者文档·方案三）：仅靠窗口级 setWindowLayoutFullScreen
+        // 只会把布局范围扩到全屏，Web 组件仍默认避让状态栏/导航条，上下留黑边。
+        // 必须让 Web 组件本身扩展到 SYSTEM 安全区的 TOP/BOTTOM，页面才会真正铺满。
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
         .javaScriptProxy({
           object: this.bridge as HarmonyBridge,
           name: BRIDGE_OBJECT_NAME,
@@ -90,5 +94,8 @@ struct Index {
     }
     .width('100%')
     .height('100%')
+    // 根节点同步扩展，保证 Web 背后的容器底色也铺到安全区，避免边角透出黑底
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+    .backgroundColor(Color.White)
   }
 }

@@ -15,8 +15,10 @@ const JAVA = `${process.env.JAVA_HOME || '/root/.sdkman/candidates/java/current'
 const checks = [];
 const add = (name, ok, detail = '') => checks.push({ name, ok: !!ok, detail });
 
+const CLI_BIN = '/opt/harmony/command-line-tools/bin';
+const shEnv = { ...process.env, PATH: `${CLI_BIN}:${process.env.PATH || ''}` };
 const sh = (bin, args) => {
-  try { return execFileSync(bin, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 }); }
+  try { return execFileSync(bin, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024, env: shEnv }); }
   catch (e) { return (e.stdout || '') + (e.stderr || ''); }
 };
 
@@ -88,8 +90,9 @@ const bannedUi = ['TitleBar', 'SidePanel', 'FoldSafeLayout', 'TaskManagerPanel']
 add('主窗口无原生外围 UI', bannedUi.every(x => !indexSrc.includes(x)) && !fs.existsSync(`${etsDir}/components`),
   '纯 ArkWeb 全屏容器，界面由 Web 渲染');
 const subWinSrc = fs.readFileSync(`${etsDir}/pages/SubWindow.ets`, 'utf8');
-add('独立窗口为 OS 级子窗口', subWinSrc.includes('Stack()') && subWinSrc.includes('Web({') &&
-  !subWinSrc.includes('TitleBar'), '子窗口内仅一个铺满的 ArkWeb');
+add('功能窗口内仅一个铺满的 ArkWeb', subWinSrc.includes('Column()') && subWinSrc.includes('Web({') &&
+  subWinSrc.includes('layoutWeight(1)') && !subWinSrc.includes('Stack()'),
+  '2in1 为 OS 子窗口 / 非2in1 为全屏页面，内部内容均由 Web 渲染');
 const bridgeSrc = fs.readFileSync(`${PROJ}/entry/src/main/resources/rawfile/neowarp/assets/harmony-bridge.js`, 'utf8');
 add('页内 iframe 浮层已移除', bridgeSrc.includes('global.NWWindow = nativeWindowApi') &&
   bridgeSrc.includes('global.open = function') && !bridgeSrc.includes('openFallback'),
@@ -168,6 +171,45 @@ add('data:/blob: 内联资源交回内核（不清空脚本）',
   /url\.startsWith\('data:'\) \|\| url\.startsWith\('blob:'\)/.test(fs.readFileSync(
     `${PROJ}/entry/src/main/ets/bridge/HarmonyBridge.ets`, 'utf8')),
   '自定义扩展内联脚本/worker 内容保持完整');
+add('平板形态分流：非2in1用应用内全屏页面',
+  (function () {
+    const m = fs.readFileSync(`${PROJ}/entry/src/main/ets/window/SubWindowManager.ets`, 'utf8');
+    const p = fs.readFileSync(`${PROJ}/entry/src/main/ets/pages/SubWindow.ets`, 'utf8');
+    return /deviceInfo\.deviceType === '2in1'/.test(m) &&
+      m.includes('openAsPage(') && m.includes('router.pushUrl(') &&
+      p.includes('pageMode') && p.includes("Text('返回')");
+  })(), '平板/手机用带返回条的全屏页面，2in1 保留系统子窗口');
+add('窗口级沉浸式（全屏布局 + 隐藏/透明系统栏）',
+  (function () {
+    const e = fs.readFileSync(`${PROJ}/entry/src/main/ets/entryability/EntryAbility.ets`, 'utf8');
+    return e.includes('setWindowLayoutFullScreen(true)') &&
+      /setWindowSystemBarEnable\(\[\]\)/.test(e) &&
+      e.includes('setWindowSystemBarProperties') && e.includes('isPcForm()');
+  })(), '非2in1 全屏布局，隐藏系统栏并透明化兜底');
+add('Web 组件级安全区扩展（彻底消除上下黑边）',
+  (function () {
+    return ['Index.ets', 'SubWindow.ets'].every(function (f) {
+      const s = fs.readFileSync(`${PROJ}/entry/src/main/ets/pages/${f}`, 'utf8');
+      return /\.expandSafeArea\(\[SafeAreaType\.SYSTEM\], \[SafeAreaEdge\.TOP, SafeAreaEdge\.BOTTOM\]\)/.test(s);
+    });
+  })(), '华为文档方案三：Web 与根容器扩展到状态栏/导航条区域');
+add('网页 viewport-fit=cover（HAP 内实测）', (() => {
+  try {
+    const tmp = fs.mkdtempSync('/tmp/nw-vp-');
+    execFileSync('unzip', ['-q', '-o', HAP, 'resources/rawfile/neowarp/index.html'], { cwd: tmp, stdio: 'pipe' });
+    const html = fs.readFileSync(`${tmp}/resources/rawfile/neowarp/index.html`, 'utf8');
+    fs.rmSync(tmp, { recursive: true, force: true });
+    return /viewport-fit\s*=\s*cover/.test(html);
+  } catch (_e) { return false; }
+})(), '网页绘制覆盖安全区，配合 expandSafeArea 无黑边');
+add('平板页面路由绑定 UIContext（新建窗口/编辑器可打开）',
+  (function () {
+    const m = fs.readFileSync(`${PROJ}/entry/src/main/ets/window/SubWindowManager.ets`, 'utf8');
+    return m.includes("import { window, router, Router }") &&
+      m.includes('getUIContext().getRouter()') &&
+      m.includes('private uiRouter: Router | null') &&
+      m.includes('uiRouter.pushUrl') && m.includes('uiRouter.back()');
+  })(), '绑定主窗口 UIContext.getRouter，避免异步回调中全局 router 静默失败');
 
 // ── 局域网协作（复刻桌面版信令，与 Windows 互通）──
 const RW = `${PROJ}/entry/src/main/resources/rawfile/neowarp`;
