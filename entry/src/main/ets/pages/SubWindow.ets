@@ -50,7 +50,9 @@ struct SubWindow {
           .domStorageAccess(true)
           .fileAccess(true)
           .imageAccess(true)
-          .onlineImageAccess(false)
+          // 虚拟域名下图片是 HTTP(S) 资源，必须为 true 才会进入 onInterceptRequest
+          // 映射到 rawfile；false 会让 SOLO/AI/扩展页的 Logo 与图标全部破图。
+          .onlineImageAccess(true)
           .mixedMode(MixedMode.None)
           .zoomAccess(false)
           .horizontalScrollBarAccess(false)

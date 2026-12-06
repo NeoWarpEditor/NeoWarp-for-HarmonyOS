@@ -147,6 +147,13 @@ export class HarmonyBridge {
   intercept(request: WebResourceRequest): WebResourceResponse | null {
     const url: string = request.getRequestUrl();
 
+    // 0) data:/blob: 为内联资源（自定义扩展的 data:application/javascript、
+    //    worker blob: 等），内容已随 URL/内存提供，绝不能被拦截改写，否则会把
+    //    内联脚本清空并触发「Error in unsandboxed script data:...」。交回内核。
+    if (url.startsWith('data:') || url.startsWith('blob:')) {
+      return null;
+    }
+
     // 1) 素材 CDN（造型/声音/背景 md5 请求）→ library/<md5>.<ext>
     if (this.isAssetMd5(url)) {
       return this.respondAsset(this.md5Path(url));
@@ -176,8 +183,8 @@ export class HarmonyBridge {
       return true;
     }
     // 兼容历史 resource://rawfile/neowarp/** 与相对路径
-    return url.includes(RAWFILE_ROOT) || url.startsWith('resource://') || url.startsWith('file://') ||
-      url.startsWith('data:') || url.startsWith('blob:');
+    // 注意：data:/blob: 已在 intercept() 顶部直接放行，不进入此处。
+    return url.includes(RAWFILE_ROOT) || url.startsWith('resource://') || url.startsWith('file://');
   }
 
   private isAssetMd5(url: string): boolean {
@@ -342,6 +349,12 @@ export class HarmonyBridge {
     response.setResponseMimeType(mime);
     response.setResponseHeader([
       { headerKey: 'Content-Security-Policy', headerValue: OFFLINE_CSP },
+      // 扩展库元数据等通过跨域 fetch(https://extensions.turbowarp.org/...) 加载，
+      // 必须由拦截响应返回 CORS 头，否则 ArkWeb 内核按同源策略拒绝，扩展画廊报
+      // 「加载扩展库时出错」。虚拟域名为唯一可信来源，放行 * 不会导致真实出网。
+      { headerKey: 'Access-Control-Allow-Origin', headerValue: '*' },
+      { headerKey: 'Access-Control-Allow-Methods', headerValue: 'GET, HEAD, OPTIONS' },
+      { headerKey: 'Access-Control-Allow-Headers', headerValue: '*' },
       { headerKey: 'Cache-Control', headerValue: 'public, max-age=31536000, immutable' },
       { headerKey: 'X-NeoWarp-Offline', headerValue: '1' }
     ]);

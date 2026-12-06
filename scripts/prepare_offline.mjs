@@ -34,13 +34,15 @@ function arg (name, fallback) {
 
 const SOURCE = path.resolve(arg('source', '/workspace/NeoWarp'));
 const OUT = path.resolve(arg('out', path.join(PROJECT, 'entry/src/main/resources/rawfile/neowarp')));
-const VERSION = arg('version', '0.0.2');
+const VERSION = arg('version', '0.0.3');
 
 // 离线资源域名白名单：这些域名全部由 ArkWeb onInterceptRequest 映射回内置 rawfile，
 // 不会真正出网；放行 CSP 是为了让请求能到达原生拦截层（否则 Web 内核在 CSP 阶段就拦掉）。
 const OFFLINE_HOSTS = 'https://assets.scratch.mit.edu https://cdn.assets.scratch.mit.edu ' +
   'https://extensions.turbowarp.org https://extensions.neowarp.org';
-const CSP = "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: " + OFFLINE_HOSTS + "; " +
+// script-src 必须含 data: —— 自定义扩展以 <script src="data:application/javascript,...">
+// 加载 unsandboxed 扩展，缺少 data: 会报「Error in unsandboxed script data:...」。
+const CSP = "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: data: " + OFFLINE_HOSTS + "; " +
   "style-src 'self' 'unsafe-inline' data:; img-src 'self' data: blob: " + OFFLINE_HOSTS + "; font-src 'self' data: " + OFFLINE_HOSTS + "; " +
   "media-src 'self' data: blob: " + OFFLINE_HOSTS + "; worker-src 'self' blob:; connect-src 'self' data: blob: ws: wss: " + OFFLINE_HOSTS + "; " +
   "object-src 'none'; base-uri 'self'";

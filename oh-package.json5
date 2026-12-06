@@ -1,7 +1,7 @@
 {
   "modelVersion": "6.0.0",
   "name": "neowarp-harmony",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "NeoWarp for HarmonyOS 7 (API 26) - offline Scratch 3 editor",
   "main": "",
   "author": "Shiyuan / NeoWarp contributors",

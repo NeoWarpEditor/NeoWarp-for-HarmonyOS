@@ -154,14 +154,31 @@ export const ALLOWED_BRIDGE_METHODS: string[] = [
   'collab.join', 'collab.leave', 'collab.sendProject'
 ];
 
-/** 离线强保证：connect-src 仅 self，渲染层二次阻断出网 */
+/**
+ * 离线 CSP（作为拦截响应头注入）。必须与 HTML meta CSP 保持一致，否则取交集
+ * 会更严格。要点：
+ * - script-src 必须含 data: —— TurboWarp 自定义扩展以
+ *   <script src="data:application/javascript,..."> 加载 unsandboxed 扩展，
+ *   缺少 data: 会触发 onerror「Error in unsandboxed script data:...」。
+ * - script/img/font/media-src 放行扩展与素材域名 —— 扩展 JS 通过 script src
+ *   加载、扩展元数据图片跨域请求；这些 URL 由 onInterceptRequest 映射回 rawfile。
+ * - 出网仍由 intercept() 硬拦截（外部请求返回 204），CSP 不做唯一防线。
+ */
 export const OFFLINE_CSP: string =
   "default-src 'self' data: blob:; " +
-  "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; " +
+  "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: data: " +
+  "https://assets.scratch.mit.edu https://cdn.assets.scratch.mit.edu " +
+  "https://extensions.turbowarp.org https://extensions.neowarp.org; " +
   "style-src 'self' 'unsafe-inline' data:; " +
-  "img-src 'self' data: blob:; " +
-  "font-src 'self' data:; " +
-  "media-src 'self' data: blob:; " +
+  "img-src 'self' data: blob: " +
+  "https://assets.scratch.mit.edu https://cdn.assets.scratch.mit.edu " +
+  "https://extensions.turbowarp.org https://extensions.neowarp.org; " +
+  "font-src 'self' data: " +
+  "https://assets.scratch.mit.edu https://cdn.assets.scratch.mit.edu " +
+  "https://extensions.turbowarp.org https://extensions.neowarp.org; " +
+  "media-src 'self' data: blob: " +
+  "https://assets.scratch.mit.edu https://cdn.assets.scratch.mit.edu " +
+  "https://extensions.turbowarp.org https://extensions.neowarp.org; " +
   "worker-src 'self' blob:; " +
   "connect-src 'self' data: blob: ws: wss: http: https:; " +
   "form-action 'self'; base-uri 'self'; object-src 'none'";

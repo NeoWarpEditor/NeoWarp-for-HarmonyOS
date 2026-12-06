@@ -156,6 +156,22 @@ export class SubWindowManager implements WindowHost {
 
   // ── 内部 ──────────────────────────────────────────────────────────────
 
+  /**
+   * 计算子窗口初始尺寸（px）。网页侧部分路由未声明尺寸或值过小，
+   * 这里统一给一个下限，避免用户每次都要手动放大窗口。
+   * 编辑器需要更大画布，单独放宽到 1280×800。
+   */
+  private initialRect(config: SubWindowConfig): window.Rect {
+    const isEditor: boolean = config.url.indexOf('gui/') >= 0 || config.key === 'editor';
+    const minW: number = isEditor ? 1280 : 1024;
+    const minH: number = isEditor ? 800 : 680;
+    let width: number = config.width > 0 ? config.width : minW;
+    let height: number = config.height > 0 ? config.height : minH;
+    width = width < minW ? minW : width;
+    height = height < minH ? minH : height;
+    return { left: 120, top: 80, width: width, height: height };
+  }
+
   private async doOpen(config: SubWindowConfig): Promise<void> {
     if (this.windows.has(config.key)) {
       await this.bringToFront(config.key);
@@ -166,16 +182,26 @@ export class SubWindowManager implements WindowHost {
     // createSubWindow() 创建的是沉浸式无装饰子窗口，setWindowDecorVisible(true) 对其无效。
     // 必须用 createSubWindowWithOptions 并在创建时声明 decorEnabled:true，
     // 子窗口才会带 2in1/平板自由多窗的系统标题栏（图标/名称/三键），等价 Electron 默认 frame。
+    // 标题栏三键：decorEnabled 显示系统装饰；maximizeSupported:true 才会出现
+    // 最小化/最大化按钮（默认 false，导致此前只能关闭）。windowRect 直接给出
+    // 合理的初始尺寸，避免 showWindow 前窗口过小再二次 resize 的闪烁。
+    const rect = this.initialRect(config);
     const options: window.SubWindowOptions = {
       title: config.title,
-      decorEnabled: true
+      decorEnabled: true,
+      maximizeSupported: true,
+      windowRect: rect
     };
     let sub: window.Window;
     try {
       sub = await this.stage.createSubWindowWithOptions(safeName, options);
     } catch (_e) {
-      // 手机等不支持子窗口装饰的形态回退到无装饰子窗口，保证功能可用
-      sub = await this.stage.createSubWindow(safeName);
+      // 旧 API/不支持字段的形态回退：仅传标题与装饰
+      const fallback: window.SubWindowOptions = {
+        title: config.title,
+        decorEnabled: true
+      };
+      sub = await this.stage.createSubWindowWithOptions(safeName, fallback);
     }
     this.pending.push(config);
     try {
@@ -183,11 +209,20 @@ export class SubWindowManager implements WindowHost {
     } catch (_e) {
       // 仅 2in1/平板自由多窗支持设置标题栏高度，其余形态忽略
     }
+    // API 26：显式声明支持全屏/悬浮，配合 maximizeSupported 让标题栏按钮生效
+    try {
+      await sub.setSupportedWindowModes([
+        0 /* SupportWindowMode.FULL_SCREEN */,
+        2 /* SupportWindowMode.FLOATING */
+      ]);
+    } catch (_e) {
+      // 形态不支持时忽略
+    }
     await sub.setUIContent('pages/SubWindow');
     try {
-      await sub.resize(config.width, config.height);
+      await sub.resize(rect.width, rect.height);
       const offset: number = (this.seq % 6) * 24;
-      await sub.moveWindowTo(120 + offset, 80 + offset);
+      await sub.moveWindowTo(rect.left + offset, rect.top + offset);
     } catch (_e) {
       // 尺寸受限时保持系统默认值
     }

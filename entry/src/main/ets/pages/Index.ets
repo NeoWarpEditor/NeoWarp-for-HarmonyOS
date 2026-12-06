@@ -51,7 +51,11 @@ struct Index {
         .domStorageAccess(true)
         .fileAccess(true)
         .imageAccess(true)
-        .onlineImageAccess(false)
+        // 虚拟域名 https://neowarp.local 下的相对路径图片（svg/png/webp）属于
+        // HTTP(S) 图片；若设为 false，ArkWeb 会在请求到达 onInterceptRequest
+        // 之前直接拒载，导致编辑器工具栏图标/控制按钮/扩展图片全部破图。
+        // 离线保证不受影响：任何外部请求仍由 HarmonyBridge.intercept 返回空响应。
+        .onlineImageAccess(true)
         .mixedMode(MixedMode.None)
         .zoomAccess(false)
         .horizontalScrollBarAccess(false)

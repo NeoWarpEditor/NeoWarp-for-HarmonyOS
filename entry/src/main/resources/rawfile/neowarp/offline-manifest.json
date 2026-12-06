@@ -1,5 +1,5 @@
 {
-  "version": "0.0.2",
+  "version": "0.0.3",
   "mode": "full",
   "source": "/workspace/NeoWarp",
   "output": "/workspace/NeoWarpHarmony/entry/src/main/resources/rawfile/neowarp",
@@ -34,6 +34,31 @@
       "issue": "SB3 加载/运行异常",
       "root": "素材 CDN md5 URL 无扩展名，与 library/<md5>.<ext> 匹配失败",
       "fix": "md5Path 从 manifest 探测真实扩展名；虚拟域名修复 worker 与图片加载"
+    },
+    {
+      "issue": "编辑器工具栏图标/绿旗暂停停止/扩展按钮/扩展图片全部破图",
+      "root": "Web 组件 onlineImageAccess(false) 使虚拟域名 https://neowarp.local 下的相对路径图片在到达 onInterceptRequest 前被 ArkWeb 拒载",
+      "fix": "Index.ets 与 SubWindow.ets 改为 onlineImageAccess(true)，外部请求仍由 intercept 拦截保证离线"
+    },
+    {
+      "issue": "SOLO/AI 报“与电脑的连接已断开，正在重连”",
+      "root": "remote-bridge.js 中 BOOT=x||{} 恒为 truthy，使 !TOKEN&&!BOOT 保护失效，本地窗口误入远程模式",
+      "fix": "改为对原始注入值 RAW_TOKEN/RAW_BOOT 判空"
+    },
+    {
+      "issue": "子窗口默认太小且无全屏/最小化按钮",
+      "root": "未设 maximizeSupported 且无尺寸下限",
+      "fix": "SubWindowOptions 加 maximizeSupported:true 与 windowRect；新增 initialRect 下限(1024×680/编辑器1280×800)；setSupportedWindowModes 声明 FULL_SCREEN/FLOATING"
+    },
+    {
+      "issue": "加载新项目报 Error in unsandboxed script data:application/javascript",
+      "root": "CSP script-src 缺少 data:，自定义扩展以 <script src=data:application/javascript> 加载时被拦截触发 onerror；且拦截层把 data:/blob: 当本地资源返回 204 清空脚本",
+      "fix": "script-src 加 data: 与扩展域名；HarmonyBridge 对 data:/blob: 直接放行交回内核"
+    },
+    {
+      "issue": "无法访问 TurboWarp 扩展库",
+      "root": "扩展库元数据经跨域 fetch(extensions.turbowarp.org/generated-metadata/extensions-v0.json) 加载，拦截响应缺少 Access-Control-Allow-Origin 被同源策略拒绝",
+      "fix": "respondAsset 补充 CORS 响应头（Allow-Origin/Methods/Headers）"
     }
   ],
   "mappingCoverage": {
@@ -42,5 +67,5 @@
     "extensions": "19/33（其余为上游已下线的硬件扩展，官方 CDN 亦 404）",
     "virtualOrigin": "PASS"
   },
-  "fixedAt": "2026-12-05 17:19:59"
+  "fixedAt": "2026-12-06 14:02:41"
 }

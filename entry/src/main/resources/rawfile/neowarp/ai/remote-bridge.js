@@ -13,14 +13,15 @@
 (function () {
   'use strict';
 
-  var TOKEN = window.__NEOWARP_REMOTE_TOKEN__ || '';
-  var BOOT = window.__NEOWARP_REMOTE_BOOT__ || {};
-
-  // 离线/本地窗口（如 HarmonyOS 应用内的 SOLO、AI 助手）没有服务端注入的
-  // token 与首屏快照，不应进入远程模式：否则 EventSource 连接 /api/events
-  // 必然失败，误报「与电脑的连接已断开」。真远程模式由服务端在脚本前注入
-  // TOKEN/BOOT，届时下方逻辑照常启用。
-  if (!TOKEN && !BOOT) return;
+  // 必须先取原始注入值再判断：旧实现写 `BOOT = x || {}`，于是 BOOT 永远是
+  // truthy 的空对象，`if (!TOKEN && !BOOT) return` 永不生效，导致 HarmonyOS
+  // 本地 AI/SOLO 窗口误入远程模式、EventSource 连接 /api/events 失败并
+  // 误报「与电脑的连接已断开，正在重连…」。这里改成对原始值判空。
+  var RAW_TOKEN = window.__NEOWARP_REMOTE_TOKEN__;
+  var RAW_BOOT = window.__NEOWARP_REMOTE_BOOT__;
+  if ((!RAW_TOKEN || RAW_TOKEN === '') && (RAW_BOOT === undefined || RAW_BOOT === null)) return;
+  var TOKEN = RAW_TOKEN || '';
+  var BOOT = RAW_BOOT || {};
   var listeners = [];
   var source = null;
   var retryTimer = 0;

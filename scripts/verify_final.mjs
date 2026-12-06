@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 
 const PROJ = '/workspace/NeoWarpHarmony';
-const HAP = `${PROJ}/dist/NeoWarp-0.0.2-harmony.hap`;
+const HAP = `${PROJ}/dist/NeoWarp-0.0.3-harmony.hap`;
 const CLI = '/opt/harmony/command-line-tools';
 const LIB = `${CLI}/sdk/default/openharmony/toolchains/lib`;
 const JAVA = `${process.env.JAVA_HOME || '/root/.sdkman/candidates/java/current'}/bin/java`;
@@ -141,9 +141,33 @@ add('鸿蒙版隐藏最近项目（issue 17）',
   fs.readFileSync(`${PROJ}/entry/src/main/resources/rawfile/neowarp/assets/shims/home.js`, 'utf8').includes('NWHarmony.available'),
   '避免失效的文件授权入口');
 add('本地 AI 窗口不误报断线（issue 3）',
-  /if \(!TOKEN && !BOOT\) return;/.test(fs.readFileSync(
+  /RAW_BOOT === undefined \|\| RAW_BOOT === null/.test(fs.readFileSync(
     `${PROJ}/entry/src/main/resources/rawfile/neowarp/ai/remote-bridge.js`, 'utf8')),
-  '无 token 时不进入远程模式');
+  '对原始注入值判空，无 token/快照时不进入远程模式');
+add('虚拟域名图片可加载（图标/控制按钮/扩展图片）',
+  ['Index.ets', 'SubWindow.ets'].every(function (f) {
+    const s = fs.readFileSync(`${PROJ}/entry/src/main/ets/pages/${f}`, 'utf8');
+    return /\.onlineImageAccess\(true\)/.test(s);
+  }), 'onlineImageAccess(true) 让 HTTPS 图片进入 onInterceptRequest');
+add('子窗口默认尺寸与窗口控件',
+  (function () {
+    const s = fs.readFileSync(`${PROJ}/entry/src/main/ets/window/SubWindowManager.ets`, 'utf8');
+    return s.includes('maximizeSupported: true') && s.includes('initialRect(');
+  })(), '标题栏含最大化/最小化，初始尺寸有下限');
+add('CSP script-src 放行 data:（unsandboxed 扩展脚本）',
+  (function () {
+    const c = fs.readFileSync(`${PROJ}/entry/src/main/ets/common/Constants.ets`, 'utf8');
+    const g = fs.readFileSync(`${PROJ}/entry/src/main/resources/rawfile/neowarp/gui/gui.html`, 'utf8');
+    return /script-src[^;"]*blob: data:/.test(c) && /script-src[^;"]*blob: data:/.test(g);
+  })(), 'data:application/javascript 扩展脚本不再被 CSP 拦截');
+add('拦截响应返回 CORS 头（扩展库跨域 fetch）',
+  /Access-Control-Allow-Origin/.test(fs.readFileSync(
+    `${PROJ}/entry/src/main/ets/bridge/HarmonyBridge.ets`, 'utf8')),
+  'extensions-v0.json 等跨域 fetch 不再被同源策略拒绝');
+add('data:/blob: 内联资源交回内核（不清空脚本）',
+  /url\.startsWith\('data:'\) \|\| url\.startsWith\('blob:'\)/.test(fs.readFileSync(
+    `${PROJ}/entry/src/main/ets/bridge/HarmonyBridge.ets`, 'utf8')),
+  '自定义扩展内联脚本/worker 内容保持完整');
 
 // ── 局域网协作（复刻桌面版信令，与 Windows 互通）──
 const RW = `${PROJ}/entry/src/main/resources/rawfile/neowarp`;
