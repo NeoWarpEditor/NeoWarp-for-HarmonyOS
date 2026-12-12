@@ -266,6 +266,75 @@
     }, INTERVAL);
   })();
 
+  /* --------------------------- 接续方向选择 --------------------------- */
+  /* 【0.0.20】上游 GUI 的「更多 → 接续」处理器 handleHandoff 未被 autobind
+     且 props 未透传，原生方向选择框在编辑器里也受 WebView 上下文影响。
+     这里在编辑器自身 DOM 顶层插入一个高 z-index 的方向选择框，
+     用户点选后直接调原生桥，不依赖上游 props / 原生 promptAction。 */
+  function chooseHandoffTarget () {
+    return new Promise(function (resolve) {
+      if (!global.document || !global.document.body) return resolve(-1);
+      if (global.document.getElementById('__nw_handoff_dialog')) return resolve(-1);
+      var dark = !!(global.matchMedia && global.matchMedia('(prefers-color-scheme: dark)').matches);
+      var mask = global.document.createElement('div');
+      mask.id = '__nw_handoff_dialog';
+      var ms = mask.style;
+      ms.position = 'fixed'; ms.left = '0'; ms.top = '0'; ms.right = '0'; ms.bottom = '0';
+      ms.background = 'rgba(0,0,0,0.45)'; ms.zIndex = '2147483647';
+      ms.display = 'flex'; ms.alignItems = 'center'; ms.justifyContent = 'center'; ms.padding = '20px';
+      var card = global.document.createElement('div');
+      var cs = card.style;
+      cs.width = '320px'; cs.maxWidth = '100%'; cs.boxSizing = 'border-box';
+      cs.background = dark ? '#1c1c1e' : '#ffffff';
+      cs.color = dark ? '#f5f5f7' : '#1d1d1f';
+      cs.borderRadius = '18px'; cs.padding = '20px';
+      cs.boxShadow = '0 12px 40px rgba(0,0,0,0.3)';
+      cs.fontFamily = '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      var title = global.document.createElement('div');
+      title.textContent = '接续发送';
+      title.style.fontSize = '17px'; title.style.fontWeight = '700'; title.style.marginBottom = '8px';
+      var desc = global.document.createElement('div');
+      desc.textContent = '发送到电脑：鸿蒙端扫码上传项目\n发送到手机：本机出二维码，手机扫码下载';
+      desc.style.fontSize = '13px'; desc.style.lineHeight = '1.6';
+      desc.style.color = dark ? '#98989d' : '#6e6e73';
+      desc.style.whiteSpace = 'pre-line'; desc.style.marginBottom = '16px';
+      card.appendChild(title); card.appendChild(desc);
+      var buttons = [
+        { text: '发送到电脑', color: '#0a84ff', value: 0 },
+        { text: '发送到手机', color: '#0a84ff', value: 1 },
+        { text: '取消', color: dark ? '#98989d' : '#8e8e93', value: 2 }
+      ];
+      buttons.forEach(function (item) {
+        var btn = global.document.createElement('button');
+        btn.textContent = item.text;
+        var bs = btn.style;
+        bs.display = 'block'; bs.width = '100%'; bs.border = 'none';
+        bs.borderRadius = '12px'; bs.padding = '12px 16px'; bs.marginTop = '9px';
+        bs.fontSize = '15px'; bs.fontWeight = '600'; bs.cursor = 'pointer';
+        bs.background = item.value === 2 ? (dark ? 'rgba(120,120,128,0.2)' : 'rgba(120,120,128,0.12)') : item.color;
+        bs.color = item.value === 2 ? (dark ? '#f5f5f7' : '#1d1d1f') : '#ffffff';
+        btn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          if (mask.parentNode) mask.parentNode.removeChild(mask);
+          resolve(item.value);
+        });
+        card.appendChild(btn);
+      });
+      mask.addEventListener('click', function (e) {
+        if (e.target !== card && card.contains && card.contains(e.target)) return;
+        if (e.target !== mask) return;
+        if (mask.parentNode) mask.parentNode.removeChild(mask);
+        resolve(2);
+      });
+      mask.appendChild(card);
+      global.document.body.appendChild(mask);
+    });
+  }
+
+  function handoffToast (text) {
+    if (text && NW.util && typeof NW.util.toast === 'function') NW.util.toast(text);
+  }
+
   /* --------------------------- 页内窗口入口 --------------------------- */
   function openAppWindow (key, url, options) {
     var title = (options && options.title) || '';
@@ -833,7 +902,11 @@
     encryptAndSaveViewsb3: async () => { throw new Error('网页版暂不支持只读分享（.viewsb3）'); },
 
     setLocale: () => ({ strings: {} }),
-    setChanged: () => {},
+    /* 未保存更改标记：gui 每次工程状态变化时调用；保存成功由桥接层清除。
+       平板端返回条据此弹出「未保存更改」确认框 */
+    setChanged: (changed) => {
+      global.__NW_DIRTY = changed !== false;
+    },
     setIsFullScreen: (isFullScreen) => {
       if (isFullScreen && global.document.documentElement.requestFullscreen) {
         global.document.documentElement.requestFullscreen().catch(() => {});
@@ -986,6 +1059,47 @@
       });
       return Promise.resolve(true);
     },
+    /* 更多菜单 → 接续：弹方向选择（发送到电脑 / 发送到手机），再执行。
+       【0.0.14】此前只调 editorSend（发送到手机），且在未保存时静默失败，
+       表现为「接续点不开」。现统一走 chooseAndSend，两条路都可用。 */
+    openHandoff: () => {
+      /* 【0.0.20】不再走 NWHandoff.chooseAndSend（原生 promptAction 在
+         编辑器桥回调中不稳定）：先弹本页顶层方向选择，再直连原生桥执行。 */
+      return chooseHandoffTarget().then(function (choice) {
+        if (choice !== 0 && choice !== 1) return false;
+        var bridge = global.NWHarmony;
+        if (!(bridge && typeof bridge.invoke === 'function')) {
+          handoffToast('鸿蒙接续服务未就绪');
+          return false;
+        }
+        if (choice === 0) {
+          return bridge.invoke('handoff', 'scanAndSend', { filePath: '', fileName: '', kind: '' })
+            .then(function (r) {
+              if (r && r.error) { handoffToast(r.error); return false; }
+              return true;
+            }).catch(function (e) { handoffToast((e && e.message) || '扫码发送失败'); return false; });
+        }
+        return bridge.invoke('handoff', 'listSendCandidates', {}).then(function (res) {
+          var files = (res && res.files) || [];
+          var path = files.length > 0 ? String(files[0].path || '') : '';
+          if (path.length === 0) { handoffToast('请先在编辑器保存一次项目'); return false; }
+          return bridge.invoke('handoff', 'startSession', { mode: 'send', filePath: path })
+            .then(function (r) {
+              if (!r || !r.success) { handoffToast((r && r.error) || '开启接续会话失败'); return false; }
+              if (global.NWWindow && typeof global.NWWindow.open === 'function') {
+                global.NWWindow.open({
+                  key: 'handoff-qr-' + Date.now(),
+                  title: '扫码接续',
+                  url: new URL('../handoff/handoff-qr.html', global.location.href).href,
+                  width: 460,
+                  height: 560
+                });
+              }
+              return true;
+            }).catch(function (e) { handoffToast((e && e.message) || '开启接续失败'); return false; });
+        }).catch(function (e) { handoffToast((e && e.message) || '读取项目失败'); return false; });
+      }).catch(function () { return false; });
+    },
 
     /* ---- 媒体设备 / 自定义 ---- */
     getPreferredMediaDevices: async () => {
@@ -1009,26 +1123,52 @@
     },
 
     /* ---- 系统状态 ---- */
+    /* 【0.0.19】顶栏 CPU/RAM 必须与任务管理器同源：任务管理器走原生
+       system.getStats（ArkTS PerformanceManager），此前顶栏用页面内
+       cpuEstimate + performance.memory 估算，两者必然对不上。这里优先
+       使用同一份原生数据，桥不可用时才回退估算。 */
     getSystemStats: async () => {
-      var usedMemory = 0;
-      var totalMemory = 0;
-      var perfMemory = global.performance && global.performance.memory;
-      if (perfMemory) {
-        usedMemory = perfMemory.usedJSHeapSize || 0;
-        totalMemory = perfMemory.jsHeapSizeLimit || 0;
-      } else if (global.navigator.deviceMemory) {
-        totalMemory = global.navigator.deviceMemory * 1024 * 1024 * 1024;
-      }
-      var ramUsedMB = Math.max(0, Math.round(usedMemory / 1024 / 1024));
-      var cpuPercent = Math.round(cpuEstimate * 10) / 10;
-      return {
-        cpuPercent: cpuPercent,
-        ramUsedMB: ramUsedMB,
-        usedMemory: usedMemory,
-        totalMemory: totalMemory,
-        cpuUsage: cpuPercent,
-        memory: { used: usedMemory, total: totalMemory }
+      var fallback = function () {
+        var usedMemory = 0;
+        var totalMemory = 0;
+        var perfMemory = global.performance && global.performance.memory;
+        if (perfMemory) {
+          usedMemory = perfMemory.usedJSHeapSize || 0;
+          totalMemory = perfMemory.jsHeapSizeLimit || 0;
+        } else if (global.navigator.deviceMemory) {
+          totalMemory = global.navigator.deviceMemory * 1024 * 1024 * 1024;
+        }
+        var ramUsedMB = Math.max(0, Math.round(usedMemory / 1024 / 1024));
+        var cpuPercent = Math.round(cpuEstimate * 10) / 10;
+        return {
+          cpuPercent: cpuPercent,
+          ramUsedMB: ramUsedMB,
+          usedMemory: usedMemory,
+          totalMemory: totalMemory,
+          cpuUsage: cpuPercent,
+          memory: { used: usedMemory, total: totalMemory }
+        };
       };
+      if (!(global.NWHarmony && typeof global.NWHarmony.invoke === 'function')) return fallback();
+      try {
+        var result = await global.NWHarmony.invoke('system', 'getStats', {});
+        var stats = (result && result.system) || result || {};
+        var usedMB = Number(stats.memoryUsedMB) || 0;
+        var totalMB = Number(stats.memoryTotalMB) || 0;
+        var cpu = Number(stats.cpuPercent) || 0;
+        if (usedMB === 0 && totalMB === 0 && cpu === 0) return fallback();
+        return {
+          cpuPercent: cpu,
+          ramUsedMB: usedMB,
+          usedMemory: usedMB * 1024 * 1024,
+          totalMemory: totalMB * 1024 * 1024,
+          cpuUsage: cpu,
+          memory: { used: usedMB * 1024 * 1024, total: totalMB * 1024 * 1024 },
+          ramTotalMB: totalMB
+        };
+      } catch (_e) {
+        return fallback();
+      }
     },
     getTopBarDeviceStats: () => storage.getSettings().topBarDeviceStats !== false,
     // 顶栏设备占用开关：本地存储变化或跨窗口广播时推进菜单栏实时显隐
@@ -1141,7 +1281,23 @@
     sendTheme: () => {},
     notifyThemeChanged: (theme) => { if (NW.host) NW.host.notifyAppearanceChanged(); },
     onRequestSpriteStats: (cb) => { callbacks.spriteStats.push(cb); },
-    sendSpriteStats: (data) => { resolveRequest(data && data.requestId, data); },
+    sendSpriteStats: (data) => {
+      resolveRequest(data && data.requestId, data);
+      // 同步角色数据到原生缓存：任务管理器是独立子窗口，跨窗口 RPC 发现存在竞态，
+      // 原生 system.getStats 的 sprites 作为可靠回退源供其直连读取。
+      try {
+        var bridge = global.NWHarmony;
+        if (bridge && data && data.sprites) {
+          // 先更新本页缓存：harmony-bridge 覆盖的 editor.getSpriteStats 读的就是它，
+          // 任务管理器经 RPC 取角色数据时即可拿到 VM 真实值，不再停在「获取角色数据中」。
+          if (typeof bridge.reportSpriteStats === 'function') bridge.reportSpriteStats(data.sprites);
+          if (typeof bridge.invoke === 'function') {
+            bridge.invoke('system', 'reportSpriteStats', { sprites: data.sprites })
+              .catch(function () { /* 原生未就绪时忽略，RPC 通道仍可用 */ });
+          }
+        }
+      } catch (e) { /* 非桥环境忽略 */ }
+    },
     // 图片编辑器「导出到 Scratch 项目」：把图片导入为造型 / 新角色
     onImportCostume: (cb) => { callbacks.importCostume.push(cb); },
     sendImportCostumeResult: (data) => { resolveRequest(data && data.requestId, data); },
@@ -1178,8 +1334,22 @@
     sendSoloStageControl: (data) => { resolveRequest(data && data.requestId, data); },
     sendSoloStageRunStatus: () => {},
 
-    openCollaborationHost: () => collab.openHost(),
-    openCollaborationJoin: () => collab.openJoin(),
+    /* 【0.0.16】协作入口必须打开上游独立协作窗口（collaboration.html），
+       保留上游协作 UI 原样。此前这里直接调 collab.openHost()（只改内部 state、
+       不打开窗口）与 collab.openJoin()（被 collab-lan.js 覆盖成空函数），
+       表现为「发起/加入协作点不动」。窗口 key 带 host/join 便于 shim 判定初始视图。 */
+    openCollaborationHost: () => {
+      openAppWindow('collaboration-host', new URL('../collaboration/collaboration.html', global.location.href).href, {
+        title: '多人协作', width: 560, height: 720
+      });
+      return Promise.resolve(true);
+    },
+    openCollaborationJoin: () => {
+      openAppWindow('collaboration-join', new URL('../collaboration/collaboration.html', global.location.href).href, {
+        title: '多人协作', width: 560, height: 720
+      });
+      return Promise.resolve(true);
+    },
     endCollaboration: () => collab.end(),
     leaveCollaboration: () => collab.leave(),
     openCollaborationChat: () => {},

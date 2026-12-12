@@ -47,6 +47,7 @@
         --tint-pink-bg: rgba(255, 90, 160, 0.14);    --tint-pink-fg: #ff8ab8;
         --tint-teal-bg: rgba(32, 191, 180, 0.14);    --tint-teal-fg: #5ad4c8;
         --tint-indigo-bg: rgba(99, 122, 244, 0.16);  --tint-indigo-fg: #97abff;
+        --tint-cyan-bg: rgba(10, 132, 255, 0.16);    --tint-cyan-fg: #64b5ff;
         --update-dot-bg: rgba(94, 214, 151, 0.28);
         --update-dot-color: #5ed697;
       }
@@ -91,6 +92,7 @@
         --tint-pink-bg: rgba(255, 90, 160, 0.12);    --tint-pink-fg: #d84a8f;
         --tint-teal-bg: rgba(32, 191, 180, 0.12);    --tint-teal-fg: #0f9488;
         --tint-indigo-bg: rgba(99, 122, 244, 0.12);  --tint-indigo-fg: #4c63d2;
+        --tint-cyan-bg: rgba(10, 132, 255, 0.12);    --tint-cyan-fg: #0a67cf;
         --update-dot-bg: rgba(36, 138, 61, 0.18);
         --update-dot-color: #248a3d;
       }
@@ -389,6 +391,7 @@
       .icon-pink   { background: var(--tint-pink-bg);   color: var(--tint-pink-fg); }
       .icon-teal   { background: var(--tint-teal-bg);   color: var(--tint-teal-fg); }
       .icon-indigo { background: var(--tint-indigo-bg); color: var(--tint-indigo-fg); }
+      .icon-cyan   { background: var(--tint-cyan-bg);   color: var(--tint-cyan-fg); }
       .btn-text {
         flex: 1;
         min-width: 0;
@@ -562,6 +565,7 @@
 
       /* ===== 右下角圆形按钮 ===== */
       #github-button,
+      #handoff-button,
       #settings-button {
         position: fixed;
         z-index: 2;
@@ -581,8 +585,22 @@
         transition: background 0.15s ease,
                     color 0.15s ease, border-color 0.15s ease, transform 0.2s ease;
       }
-      #github-button { right: 84px; }
+      #handoff-button { right: 84px; }
+      #github-button { right: 146px; }
       #settings-button { right: 26px; }
+      /* 鸿蒙专属入口：仅在 HarmonyOS 显示，其它平台隐藏 */
+      .harmony-only { display: none; }
+      body.is-harmony .harmony-only { display: flex; }
+      #handoff-button svg {
+        width: 22px;
+        height: 22px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.7;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      #handoff-button:hover,
       #github-button:hover,
       #settings-button:hover {
         background: var(--card-hover);
@@ -593,6 +611,7 @@
       #settings-button:hover {
         transform: rotate(40deg);
       }
+      #handoff-button:focus-visible,
       #github-button:focus-visible,
       #settings-button:focus-visible {
         outline: 2px solid var(--focus-ring);
@@ -614,7 +633,7 @@
         position: fixed;
         z-index: 2;
         bottom: 26px;
-        right: 146px;
+        right: 208px;
         height: 46px;
         padding: 0 18px 0 9px;
         border: 1px solid var(--card-border);
@@ -1253,6 +1272,16 @@
       </span>
     </a>
 
+    <button id="handoff-button" title="" aria-expanded="false" aria-controls="handoff-panel">
+      <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <rect x="2.5" y="4.5" width="12" height="9" rx="1.6"/>
+        <path d="M8.5 17.5h-5"/>
+        <path d="M6 13.5v4"/>
+        <rect x="16.5" y="9" width="5.5" height="10.5" rx="1.6"/>
+        <path d="M18.2 17.2h2.1"/>
+      </svg>
+    </button>
+
     <a id="github-button" href="https://github.com/Shiyuan-318/NeoWarp" title="" target="_blank" rel="noopener noreferrer">
       <svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
         <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/>
@@ -1330,6 +1359,12 @@
           collabHostDesc: '邀请伙伴一起编辑项目',
           collabJoin: '加入协作',
           collabJoinDesc: '加入局域网内的协作房间',
+          handoff: '接续',
+          handoffDesc: '手机平板电脑互传项目',
+          nearShare: '碰一碰分享',
+          nearShareDesc: '鸿蒙碰一碰 / 隔空传送发送项目',
+          mobilePreview: '手机预览',
+          mobilePreviewDesc: '在手机上预览与控制舞台',
           collabModalTitle: '发起协作',
           collabModalSubtitle: '选择要协作的项目',
           collabOpenFile: '打开 sb3 文件',
@@ -1359,6 +1394,12 @@
           collabHostDesc: 'Invite others to edit together',
           collabJoin: 'Join Collaboration',
           collabJoinDesc: 'Join a room on your LAN',
+          handoff: 'Handoff',
+          handoffDesc: 'Transfer projects across devices',
+          nearShare: 'Tap to Share',
+          nearShareDesc: 'Send projects via HarmonyOS tap / grab & drop',
+          mobilePreview: 'Mobile Preview',
+          mobilePreviewDesc: 'Preview and control the stage on a phone',
           collabModalTitle: 'Start Collaboration',
           collabModalSubtitle: 'Choose a project to collaborate on',
           collabOpenFile: 'Open an sb3 File',
@@ -1380,6 +1421,11 @@
       const strings = STRINGS[lang];
 
       document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+
+      // 鸿蒙专属「碰一碰分享」入口：仅在 HarmonyOS 桥可用时显示
+      if (window.NWHarmony && window.NWHarmony.available) {
+        document.body.classList.add('is-harmony');
+      }
 
       // ===== 主题（浅色/深色，跟随桌面设置） =====
       const applyTheme = (theme) => {
@@ -1950,6 +1996,17 @@
       document.getElementById('btn-image-editor').addEventListener('click', () => {
         HomePreload.openImageEditor();
       });
+
+      // ===== 接续：右下角浮动入口（GitHub 左侧），三端互传 =====
+      const handoffBtn = document.getElementById('handoff-button');
+      if (handoffBtn) {
+        handoffBtn.title = strings.handoff;
+        handoffBtn.addEventListener('click', () => {
+          HomePreload.openHandoff();
+        });
+      }
+
+      // 鸿蒙专属碰一碰/隔空传送由原生常驻监听，不提供主页入口。
 
       // ===== 发起协作 / 加入协作 =====
       const collabModal = document.getElementById('collab-modal');

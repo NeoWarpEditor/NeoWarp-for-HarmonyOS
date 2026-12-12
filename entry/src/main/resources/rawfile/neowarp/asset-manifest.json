@@ -1,7 +1,7 @@
 {
-  "version": "0.0.3",
-  "generatedAt": 1796462096404,
-  "fileCount": 2314,
+  "version": "0.0.4",
+  "generatedAt": 1796995090201.523,
+  "fileCount": 2318,
   "files": {
     "LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "NEOWARP_README.md": "56b2b2b915926f4a788f59f87c9145947f142590516d2860efbd090e007a8f8f",
@@ -25,9 +25,8 @@
     "addons/static/assets/ef4a998a82a8567de018baa4607bc6a0.svg": "fdc638a535324d9d28c5681c33ab6d2b6730979d576616bca4e730f5e058de5b",
     "addons/static/assets/f9160a2aebcabb880e07487397616871.svg": "1a272bd7974eaf84783f779e622768d887423e5e43a86c77ff36a2d68de98521",
     "ai/Logo.png": "c8a3726f8489fd5d46d59d9b7221763e4aef9555b3e94c191ad5e5f135a83ddb",
-    "ai/ai-assistant.css": "7e14c21966c1cc601139aaf5dae8bffac5eda0e93a0b839b4c1ece2d6b78b2d7",
-    "ai/ai-assistant.html": "7562e09147e2d9b396656dcd6606f4363a430b24e396e95967fa5a72d2349b13",
-    "ai/ai-assistant.js": "65cd9c010546e0c8a914225ef806cbede7ca52f6378fece208934fc50231c00a",
+    "ai/ai-assistant.css": "cac8905e4ed4586c2436b450356eaf1090e8cf5546c598daf703d8ff6032464e",
+    "ai/ai-assistant.html": "7096bb55d41a4c0000e6b122a97875ec3d4911b7f777fbc8c54a2d62b38387e6",
     "ai/qrcode.min.js": "bb2365e4902f4f84852cf4025e6f6a60325a682aeafa43fb63b7fc8f098d1ef2",
     "ai/remote-bridge.js": "62d880d1e2d82bdf6323b35331497b8d219981e634fdc2bdb4a215e7068e0cd2",
     "art/icon.png": "c8a3726f8489fd5d46d59d9b7221763e4aef9555b3e94c191ad5e5f135a83ddb",
@@ -48,7 +47,7 @@
     "assets/vendor/qrcode.min.js": "bb2365e4902f4f84852cf4025e6f6a60325a682aeafa43fb63b7fc8f098d1ef2",
     "collaboration/collaboration.html": "f726e72e4e947bf07c2107bc5b08483157a9df21a45eec9ed960fec3fa14112a",
     "contact/contact.html": "a1dff67eaa8aeda4f38e474e7b097e373dce779c9169b809b9578a3677f24700",
-    "desktop-settings/desktop-settings.html": "3a31a07c049cee54f2f3f79e7f8557e79a107da1c55e587bd67c32ea466e42c3",
+    "desktop-settings/desktop-settings.html": "e419e9320211312005db25d8ee98ec64e1b3c97539f78fcbfdcf4f8ce015e617",
     "detached-stage/index.html": "b8794273de6eb5c2f135516dd8b5479f1d6780b4003863ab414322e12046a5f8",
     "extension-editor/ai-panel.html": "294148dd3da828439cf3afdd9dbe2b179755810a930f8faf62dce684cbda5cda",
     "extension-editor/ai-panel.js": "ef43d57fbde08023985c7fc3a6794bc0aa7bbb9a1d43ed51868fc0611837143e",
@@ -2317,6 +2316,10 @@
     "task-manager/task-manager.html": "c9f2fcb09040d8d689301ddecbc27284e8f4dab2bff6aa1dda521025cd469d36",
     "todo-list/todo-list.html": "69edb9ea973fafc085a7ac764f123ede97703d5915f2374b2a72b741082a9526",
     "version.json": "2998bfad537bcef6f57dbedd5c0f32c45b958fee06989d7edac48f99b9008b8f",
-    "offline-manifest.json": "db8e91b9c85a2e26f394ba1d95f72531f8b500aafd503ca0394039e124d3bd94"
+    "offline-manifest.json": "db8e91b9c85a2e26f394ba1d95f72531f8b500aafd503ca0394039e124d3bd94",
+    "extension-editor/blocks-preview.css": "local",
+    "extension-editor/blocks-preview.html": "local",
+    "extension-editor/blocks-preview.js": "local",
+    "extension-editor/blocks-render.js": "local"
   }
 }

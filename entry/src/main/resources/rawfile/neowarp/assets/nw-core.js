@@ -1,6 +1,6 @@
 /* NeoWarp Web Runtime — 由 web/build.mjs 自动生成，请勿直接修改 */
 (function () {
-  window.NW_VERSION = "2.3.0";
+  window.NW_VERSION = "0.0.4"; /* 鸿蒙版 HAP 版本，与 AppScope/app.json5 保持一致 */
   window.NW_MONACO_CDNS = ["https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs","https://unpkg.com/monaco-editor@0.52.2/min/vs"];
 })();
 /* ===== 00-util.js ===== */
@@ -79,6 +79,11 @@
   function resolveTheme () {
     var fromSetting = normalizeTheme(readLocal('tw:theme', null));
     if (fromSetting) return fromSetting;
+    // system 模式：优先用原生通过鸿蒙 API 读到的系统真实色值缓存；
+    // 该缓存由 harmony-bridge 启动时及系统配置变化时写入 tw:system-color。
+    // 这样即便个别 ArkWeb 的 matchMedia 不跟随系统，也能拿到正确结果。
+    var fromSystem = normalizeTheme(readLocal('tw:system-color', null));
+    if (fromSystem) return fromSystem;
     try {
       return global.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
     } catch (e) {
@@ -792,7 +797,19 @@
   }
 
   function takePendingFile () {
-    return openDB(PENDING_DB, 1, PENDING_STORE).then(function (db) {
+    /* 【修复大文件打开成新项目】编辑器 GUI 启动时可能早于 harmony-bridge.js
+       的 autoOpenHandoffFile 完成（98.6MB sb3 的 fetch + IndexedDB 写入很慢）。
+       先等接续文件就绪信号再读取；加 15s 超时兜底，避免异常时 GUI 永远等待。 */
+    var ready = (typeof global !== 'undefined' && global.__NW_HANDOFF_READY) || Promise.resolve();
+    var withTimeout = new Promise(function (resolve) {
+      var done = false;
+      var finish = function () { if (!done) { done = true; resolve(true); } };
+      Promise.resolve(ready).then(finish, finish);
+      setTimeout(finish, 15000);
+    });
+    return withTimeout.then(function () {
+      return openDB(PENDING_DB, 1, PENDING_STORE);
+    }).then(function (db) {
       return new Promise(function (resolve) {
         var value = null;
         var tx = db.transaction(PENDING_STORE, 'readwrite');
@@ -1037,6 +1054,46 @@
     getAiModelConfigs: function () { return storage.getAiModelConfigs(); },
     saveAiModelConfigs: function (payload) { return storage.saveAiModelConfigs(payload); },
 
+    /* ------------- AI 工作流设置（Plan / Spec / Goal，同步 2.5.0） ------------- */
+    getWorkflowSettings: function () {
+      var stored = storage.getSettings();
+      return {
+        workflow: stored.aiWorkflow || 'none',
+        docsDir: stored.aiWorkflowDocsDir || ''
+      };
+    },
+    saveWorkflowSettings: function (payload) {
+      var data = payload || {};
+      var workflow = ['none', 'plan', 'spec', 'goal'].indexOf(data.workflow) >= 0 ? data.workflow : 'none';
+      storage.setSetting('aiWorkflow', workflow);
+      storage.setSetting('aiWorkflowDocsDir', String(data.docsDir || ''));
+      emit('desktop', 'workflowSettings', { workflow: workflow, docsDir: data.docsDir || '' });
+      return true;
+    },
+
+    /* 扫码连接数上限：桌面版调 phoneSync.setMaxClients；网页版仅持久化 */
+    setPhoneMaxClients: function (max) {
+      var value = parseInt(max, 10);
+      if (!isFinite(value) || value < 1 || value > 16) value = 4;
+      storage.setSetting('phoneMaxClients', value);
+      return true;
+    },
+
+    /* AI 页「打开桌面设置」：窗口已开则原地跳到对应分区，否则带参打开 */
+    openDesktopSettings: function (section) {
+      var target = String(section || '');
+      if (target) {
+        util.writeLocal('neowarp:settingsNavigate', target);
+        emit('desktop', 'navigateTo', { section: target });
+      }
+      var opened = openRoute('desktop-settings');
+      if (!opened && target) {
+        // 窗口已在（NWWindow 返回已有句柄或 null 时）也保留 pending，页面 init 会读取
+        return true;
+      }
+      return !!opened;
+    },
+
     enumerateMediaDevices: async function () {
       try {
         if (!global.navigator.mediaDevices || !global.navigator.mediaDevices.enumerateDevices) return [];
@@ -1162,15 +1219,43 @@
 
     /** AI 面板 -> 扩展编辑器：取当前编辑器里的代码 */
     getCode: function () {
-      return requestEditor('getCode', {}, 30000);
+      return requestEditor('get-code', {}, 30000);
     },
 
     insertCode: function (code) {
-      return requestEditor('insertCode', { code: code }, 30000);
+      return requestEditor('insert-code', code, 30000);
     },
 
     replaceCode: function (code) {
-      return requestEditor('replaceCode', { code: code }, 30000);
+      return requestEditor('replace-code', code, 30000);
+    },
+
+    // AI 局部编辑（replace / insert / patch）——同步上游 popoutApplyEdit
+    applyEdit: function (edit) {
+      return requestEditor('apply-edit', edit, 30000);
+    },
+
+    // 编辑器「接续」：弹方向选择（发送到电脑 / 发送到手机）再执行（与编辑器菜单一致）
+    openHandoff: function () {
+      if (global.NWHandoff && typeof global.NWHandoff.chooseAndSend === 'function') {
+        return Promise.resolve(global.NWHandoff.chooseAndSend()).then(function (r) {
+          return !!(r && r.success && !r.cancelled);
+        });
+      }
+      return Promise.resolve(false);
+    },
+
+    // 积木预览弹窗：以独立 OS 子窗口打开 blocks-preview.html
+    popoutBlocks: function () {
+      var opened = false;
+      if (global.NWWindow && typeof global.NWWindow.has === 'function' &&
+          global.NWWindow.has('blocks-preview')) {
+        if (global.NWWindow.focus) global.NWWindow.focus('blocks-preview');
+        opened = true;
+      } else if (typeof global.NWOpenRoute === 'function') {
+        opened = !!global.NWOpenRoute('blocks-preview');
+      }
+      return Promise.resolve(opened);
     },
 
     reportState: function (nextState) {
@@ -1190,7 +1275,7 @@
   var editorPending = new Map();
   var editorSeq = 0;
 
-  function requestEditor (kind, payload, timeout) {
+  function requestEditor (type, payload, timeout) {
     return new Promise(function (resolve, reject) {
       if (!hasExtensionEditor()) {
         reject(new Error('扩展编辑器窗口未打开'));
@@ -1202,10 +1287,12 @@
         reject(new Error('扩展编辑器响应超时'));
       }, timeout || 30000);
       editorPending.set(requestId, { resolve: resolve, timer: timer });
+      // 上游 2.5.0 协议：editorRequest 携带 type（'get-code'/'insert-code'/
+      // 'replace-code'/'apply-edit'/'handoff-state'/'save-code'）与 payload。
       NW.host.emit('extepop', 'editorRequest', {
         requestId: requestId,
-        kind: kind,
-        payload: payload || {}
+        type: type,
+        payload: payload
       });
     });
   }
@@ -1228,6 +1315,11 @@
   NW.host.register('extepop', {
     respondEditor: function (requestId, result) {
       return NW.host.resolveEditorResponse(requestId, result);
+    },
+    // 积木预览：停靠面板取当前扩展的积木信息。Web 版用轻量降级（返回空集合），
+    // 避免没有 VM 沙箱解析时报错；独立预览弹窗由 blocks-preview.html 自行渲染。
+    getBlocksInfo: function () {
+      return { ok: true, extensions: [] };
     }
   });
 })(window);
@@ -1251,6 +1343,7 @@
     'desktop-settings': { url: 'desktop-settings/desktop-settings.html', title: '设置', width: 1020, height: 720, resizable: false, minimizable: false, maximizable: false },
     'ai-assistant': { url: 'ai/ai-assistant.html', title: 'AI 助手', newTab: true },
     'extension-editor': { url: 'extension-editor/extension-editor.html', title: '扩展编辑器', newTab: true },
+    'blocks-preview': { url: 'extension-editor/blocks-preview.html', title: '积木预览', width: 520, height: 720 },
     'image-editor': { url: 'image-editor/index.html', title: '图片编辑器', newTab: true },
     'todo-list': { url: 'todo-list/todo-list.html', title: '待办清单', newTab: true },
     'task-manager': { url: 'task-manager/task-manager.html', title: '任务管理器', newTab: true },
@@ -1262,7 +1355,10 @@
     'packager': { url: 'gui/migrate-helper.html', title: '打包器', newTab: true },
     'detached-stage': { url: 'detached-stage/index.html', title: '分离舞台', newTab: true },
     'addons': { url: 'addons/addons.html', title: '附加组件设置', newTab: true },
-    'collaboration': { url: 'collaboration/collaboration.html', title: '多人协作', newTab: true, width: 560, height: 720 }
+    'collaboration': { url: 'collaboration/collaboration.html', title: '多人协作', newTab: true, width: 560, height: 720 },
+    'handoff': { url: 'handoff/handoff.html', title: '接续', newTab: true, width: 980, height: 720 },
+    // 鸿蒙专属：碰一碰快速分享 / 隔空传送（Share Kit）；桌面/安卓无此原生服务
+    'near-share': { url: 'share/near-share.html', title: '碰一碰分享', newTab: true, width: 520, height: 700 }
   };
 
   function openRoute (key, options) {
@@ -1308,9 +1404,8 @@
       openWindow: function (key, options) {
         return !!openRoute(key, options);
       },
-      openDesktopSettings: function () {
-        return !!openRoute('desktop-settings');
-      },
+      // openDesktopSettings 由前面 1030 行注册的版本提供（支持 section 分区直达），
+      // 此处不得再注册同名方法覆盖，否则 AI「在应用设置中管理模型」点击无效果。
       openExtensionEditor: function () {
         return !!openRoute('extension-editor');
       },

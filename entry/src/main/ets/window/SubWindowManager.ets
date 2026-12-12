@@ -55,8 +55,27 @@ export class SubWindowManager implements WindowHost {
   // 全局 router 在异步桥接回调（非组件上下文）中调用可能静默失败，
   // 这正是「平板上点新建窗口/编辑器没反应」的根因之一。
   private uiRouter: Router | null = null;
+  // 平板返回条颜色跟随当页顶部：页面组件注册的回调（key → setter）
+  private topColorCallbacks: Map<string, (color: string) => void> = new Map();
 
   private constructor() {}
+
+  /** 页面组件注册返回条颜色 setter；页面销毁时注销 */
+  registerTopColorSink(key: string, sink: (color: string) => void): void {
+    this.topColorCallbacks.set(key, sink);
+  }
+
+  unregisterTopColorSink(key: string): void {
+    this.topColorCallbacks.delete(key);
+  }
+
+  /** Web 上报的当页顶部颜色 → 染到对应窗口的返回条上 */
+  setTopColor(key: string, color: string): void {
+    const sink = this.topColorCallbacks.get(key);
+    if (sink !== undefined) {
+      sink(color);
+    }
+  }
 
   /**
    * 是否 2in1 PC 形态。仅 2in1 支持带系统装饰（标题栏三键）的自由子窗口；

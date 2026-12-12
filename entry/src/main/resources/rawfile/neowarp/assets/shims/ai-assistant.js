@@ -71,12 +71,12 @@
         : Promise.resolve(null);
     },
 
-    applyProject: function (projectJSON) {
-      return editor('applyProject', [projectJSON], 120000);
+    applyProject: function (projectJSON, sessionId) {
+      return editor('applyProject', [projectJSON, sessionId], 120000);
     },
 
-    applySprite: function (spriteJSON, targetId) {
-      return editor('applySprite', [spriteJSON, targetId], 120000);
+    applySprite: function (spriteJSON, targetId, sessionId) {
+      return editor('applySprite', [spriteJSON, targetId, sessionId], 120000);
     },
 
     getSpriteLibrary: function () {
@@ -85,8 +85,8 @@
         : Promise.resolve(null);
     },
 
-    callTool: function (toolName, params) {
-      return editor('callTool', [toolName, params], 300000);
+    callTool: function (toolName, params, meta) {
+      return editor('callTool', [toolName, params, meta], 300000);
     },
 
     /* -------------------- 统一的 AI 模型配置存储 -------------------- */
@@ -102,8 +102,81 @@
       rpc.on('desktop', 'aiModelConfigs', callback);
     },
 
-    openDesktopSettings: function () {
-      return desktop('openDesktopSettings', [], false);
+    openDesktopSettings: function (section) {
+      return desktop('openDesktopSettings', [section || ''], false);
+    },
+
+    /* ---------------- AI 工作流设置（Plan / Spec / Goal） ----------------
+     * 与桌面版一致：复用全局设置的 aiWorkflow / aiWorkflowDocsDir 两个字段。
+     * 文档落盘走原生桥（ai.saveWorkflowDoc），写入应用沙箱的
+     * ai-workflow-docs/<任务名>/ 目录；docsDir 为空表示不落盘。 */
+    getWorkflowSettings: function () {
+      return desktop('getWorkflowSettings', [], { workflow: 'none', docsDir: '' });
+    },
+
+    saveWorkflowSettings: function (payload) {
+      return desktop('saveWorkflowSettings', [payload || {}], { workflow: 'none', docsDir: '' });
+    },
+
+    onWorkflowSettingsChanged: function (callback) {
+      rpc.on('desktop', 'workflowSettings', callback);
+    },
+
+    pickWorkflowDocsDir: function () {
+      if (!rpc.isAvailable()) {
+        return Promise.resolve({ success: false, error: '需要原生桥接支持' });
+      }
+      return rpc.call('ai', 'pickWorkflowDocsDir', [{}]).catch(function (error) {
+        return { success: false, error: (error && error.message) || String(error) };
+      });
+    },
+
+    saveWorkflowDoc: function (payload) {
+      if (!rpc.isAvailable()) {
+        return Promise.resolve({ success: false, error: '需要原生桥接支持' });
+      }
+      var data = payload || {};
+      return rpc.call('ai', 'saveWorkflowDoc', [{
+        folder: data.folder || '',
+        file: data.file || '',
+        content: data.content || ''
+      }]).catch(function (error) {
+        return { success: false, error: (error && error.message) || String(error) };
+      });
+    },
+
+    openWorkflowDocsDir: function () {
+      // 沙箱目录没有系统文件管理器入口，提示保存位置即可
+      return desktop('getWorkflowSettings', [], { docsDir: '' }).then(function (s) {
+        util.toast('工作流文档保存在应用目录 ai-workflow-docs/' + (s && s.docsDir ? '' : '（未开启落盘）'));
+        return { success: true };
+      });
+    },
+
+    /* ---------------- 导出对话 JSONL（复用系统保存框） ---------------- */
+    exportConversationJsonl: function (payload) {
+      var data = payload || {};
+      if (!data.content) {
+        return Promise.resolve({ success: false, error: '导出内容为空' });
+      }
+      if (!rpc.isAvailable()) {
+        return Promise.resolve({ success: false, error: '需要原生桥接支持' });
+      }
+      // 文本 → UTF-8 → base64（原生侧统一按字节落盘）
+      var bytes = new global.TextEncoder().encode(data.content);
+      var binary = '';
+      for (var i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+      var b64 = global.btoa(binary);
+      return rpc.call('ai', 'exportConversationJsonl', [{
+        defaultName: data.defaultName || 'conversation.jsonl',
+        contentBase64: b64
+      }]).catch(function (error) {
+        return { success: false, error: (error && error.message) || String(error) };
+      });
+    },
+
+    setPhoneMaxClients: function (max) {
+      return desktop('setPhoneMaxClients', [max], false);
     },
 
     /* ------------------------ 主题与语言 ------------------------ */

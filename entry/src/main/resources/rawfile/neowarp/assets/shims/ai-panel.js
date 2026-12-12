@@ -46,6 +46,11 @@
       return extepopCall('replaceCode', [code], 30000);
     },
 
+    // AI 局部编辑（replace / insert / patch）——同步上游 2.5.0
+    popoutApplyEdit: function (edit) {
+      return extepopCall('applyEdit', [edit], 30000).catch(function () { return false; });
+    },
+
     popoutGetAiModelConfigs: function () {
       return desktopCall('getAiModelConfigs', [], storage.getAiModelConfigs());
     },

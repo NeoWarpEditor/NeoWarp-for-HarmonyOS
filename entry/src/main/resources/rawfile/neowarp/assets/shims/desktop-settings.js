@@ -46,6 +46,7 @@
       updateCheckerAllowed: true,
       updateChecker: stored.updateChecker,
       uiTheme: stored.uiTheme,
+      locale: util.resolveLocale(),
       toolbarHeight: stored.toolbarHeight === 'narrow' ? 'narrow' : 'normal',
       microphone: stored.microphone,
       camera: stored.camera,
@@ -56,6 +57,11 @@
       exitFullscreenOnEscape: stored.exitFullscreenOnEscape,
       richPresenceAvailable: false,
       richPresence: stored.richPresence,
+      // 同步上游 2.5.0 新增设置项（鸿蒙上仅持久化，无系统级效果）
+      compactWindowStyle: stored.compactWindowStyle !== false,
+      contextMenuGlass: stored.contextMenuGlass === true,
+      crashDumps: stored.crashDumps || 'off',
+      fileAssociations: [],
       codeAreaBackgroundImage: util.readLocal('neowarp:codeBg', null),
       stageAreaBackgroundImage: util.readLocal('neowarp:stageBg', null),
       topBarDeviceStats: stored.topBarDeviceStats,
@@ -120,12 +126,42 @@
         util.writeLocal('tw:theme', 'system');
       }
       NW.applyThemeToDocument(util.resolveTheme());
+      // 【跟随系统】把选择应用到 HarmonyOS 应用级颜色模式：
+      // light/dark 固定，system → COLOR_MODE_NOT_SET（真正跟随系统）。
+      // 只有原生色模式改变，ArkWeb 的 prefers-color-scheme 才会跟着变，
+      // resolveTheme()/matchMedia 在 system 模式下才能拿到正确结果。
+      if (NW.host && NW.host.theme && typeof NW.host.theme.applyColorMode === 'function') {
+        NW.host.theme.applyColorMode({ theme: uiTheme }).catch(function () {});
+      }
       if (NW.host) NW.host.notifyAppearanceChanged();
       util.broadcast('theme', { theme: util.resolveTheme() });
       return Promise.resolve(null);
     },
 
     setUpdateChecker: function (value) { storage.setSetting('updateChecker', value); return Promise.resolve(null); },
+
+    /* 语言切换：与编辑器 tw:locale 打通，写回后宿主会自动广播 locale 事件 */
+    setLocale: function (locale) {
+      if (!locale) return Promise.resolve(null);
+      util.writeLocal('tw:locale', String(locale));
+      if (NW.host) NW.host.notifyAppearanceChanged();
+      util.broadcast('locale', { locale: String(locale) });
+      return Promise.resolve(null);
+    },
+
+    /* 分区跳转（AI 页「打开桌面设置」直达指定分区）：
+       1) 监听宿主广播；2) 读取 openDesktopSettings 留下的 pending（窗口刚开时广播会丢） */
+    onNavigateTo: function (callback) {
+      if (typeof callback !== 'function') return;
+      rpc.on('desktop', 'navigateTo', callback);
+      try {
+        var pending = util.readLocal('neowarp:settingsNavigate', null);
+        if (pending) {
+          util.writeLocal('neowarp:settingsNavigate', null);
+          setTimeout(function () { callback({ section: pending }); }, 60);
+        }
+      } catch (e) { /* 存储不可用时忽略 */ }
+    },
 
     // 顶部工具栏高度：storage 的变更事件会带动编辑器立即切换
     setToolbarHeight: function (toolbarHeight) {
@@ -169,6 +205,31 @@
       return Promise.resolve(null);
     },
     setShowRecentProjects: function (value) { storage.setSetting('showRecentProjects', value); return Promise.resolve(null); },
+
+    /* ------------- 上游 2.5.0 新增设置（鸿蒙上仅持久化） ------------- */
+    setCompactWindowStyle: function (value) {
+      storage.setSetting('compactWindowStyle', value === true);
+      return Promise.resolve(null);
+    },
+    setContextMenuGlass: function (value) {
+      storage.setSetting('contextMenuGlass', value === true);
+      return Promise.resolve(null);
+    },
+    setCrashDumps: function (value) {
+      storage.setSetting('crashDumps', String(value || 'off'));
+      return Promise.resolve(null);
+    },
+    openCrashDumps: function () {
+      util.toast('鸿蒙版暂不支持崩溃转储');
+      return Promise.resolve(null);
+    },
+    getFileAssociations: function () {
+      // 文件关联是 Windows 桌面概念，鸿蒙版恒为空列表
+      return Promise.resolve([]);
+    },
+    setFileAssociation: function () {
+      return Promise.resolve([]);
+    },
 
     openUserData: function () {
       util.toast('网页版数据保存在浏览器本地存储中');

@@ -13,6 +13,7 @@ import { NativeServices } from '../bridge/NativeServices';
 import { Runtime } from '../common/Runtime';
 import { WindowBus } from '../common/WindowBus';
 import { BRIDGE_OBJECT_NAME, VIRTUAL_ORIGIN } from '../common/Constants';
+import { HandoffManager } from '../handoff/HandoffManager';
 
 @Entry
 @Component
@@ -37,6 +38,8 @@ struct Index {
     this.bridge.warmup().catch((_e: Object): void => {
       // 预热失败不影响正常请求拦截
     });
+    // 接续弹窗必须跟随当前可见页面：主页重新可见时把上下文切回主窗口
+    HandoffManager.get().setActiveUIContext(this.getUIContext());
   }
 
   aboutToDisappear(): void {
@@ -58,6 +61,10 @@ struct Index {
         .onlineImageAccess(true)
         .mixedMode(MixedMode.None)
         .zoomAccess(false)
+        // 固定文本缩放为 100%：ArkWeb 默认跟随系统「字体大小/显示大小」辅助设置，
+        // 用户在系统上调大字号后某些页面整体 UI（Scratch GUI 大量用 rem/em）会被放大，
+        // 表现为「偶尔打开页面 UI 过大」。锁定 100 保证与 Windows 版一致的视觉尺寸。
+        .textZoomRatio(100)
         .horizontalScrollBarAccess(false)
         .verticalScrollBarAccess(false)
         .backgroundColor(Color.White)
@@ -83,10 +90,12 @@ struct Index {
         })
         .onPageEnd(() => {
           this.runtime.webReady = true;
-          // 文件关联：等价于桌面版通过 .sb3 拉起应用
-          if (this.runtime.pendingOpenUri.length > 0 && this.bridge !== null) {
-            this.bridge.emit('native', 'openUri', JSON.stringify({ uri: this.runtime.pendingOpenUri }));
+          // 文件关联（华为文档 viewData + FileOpen）：冷启动由 EntryAbility
+          // 保存 want.uri，页面就绪后复制进沙箱并用对应编辑器打开。
+          if (this.runtime.pendingOpenUri.length > 0) {
+            const uri: string = this.runtime.pendingOpenUri;
             this.runtime.pendingOpenUri = '';
+            HandoffManager.get().importExternalFile(uri);
           }
         })
         .width('100%')

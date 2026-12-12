@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>接续 - NeoWarp</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: data: https://assets.scratch.mit.edu https://cdn.assets.scratch.mit.edu https://extensions.turbowarp.org https://extensions.neowarp.org; style-src 'self' 'unsafe-inline' data:; img-src 'self' data: blob: https://assets.scratch.mit.edu https://cdn.assets.scratch.mit.edu https://extensions.turbowarp.org https://extensions.neowarp.org; font-src 'self' data: https://assets.scratch.mit.edu https://cdn.assets.scratch.mit.edu https://extensions.turbowarp.org https://extensions.neowarp.org; media-src 'self' data: blob: https://assets.scratch.mit.edu https://cdn.assets.scratch.mit.edu https://extensions.turbowarp.org https://extensions.neowarp.org; worker-src 'self' blob:; connect-src 'self' data: blob: ws: wss: http: https:; form-action 'self'; base-uri 'self'; object-src 'none'">
+  <meta name="neowarp-offline" content="harmonyos-api26">
+  <script src="../assets/nw-core.js"></script>
+  <script src="../assets/harmony-bridge.js"></script>
+  <script src="./qrcode.min.js"></script>
+  <style>
+    :root {
+      --bg: #0d0d0f;
+      --panel: rgba(255, 255, 255, 0.055);
+      --panel-strong: rgba(255, 255, 255, 0.09);
+      --border: rgba(255, 255, 255, 0.12);
+      --text: #f5f5f7;
+      --text-dim: rgba(245, 245, 247, 0.62);
+      --accent: #0a84ff;
+      --accent-soft: rgba(10, 132, 255, 0.18);
+      --green: #30d158;
+      --red: #ff453a;
+      --radius: 18px;
+    }
+    /* 深色为默认；浅色由 JS 依据应用主题设置 html[data-theme="light"]。
+       这样与顶栏/协作页共用同一主题来源（tw:theme 设置 → 系统偏好）。 */
+    html[data-theme="light"] {
+      --bg: #f2f2f7;
+      --panel: rgba(255, 255, 255, 0.72);
+      --panel-strong: rgba(255, 255, 255, 0.92);
+      --border: rgba(0, 0, 0, 0.09);
+      --text: #1d1d1f;
+      --text-dim: rgba(29, 29, 31, 0.55);
+      --accent-soft: rgba(10, 132, 255, 0.12);
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { height: 100%; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, 'SF Pro Text', 'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei', sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    header { padding: 22px 26px 4px; flex-shrink: 0; }
+    header .row { display: flex; align-items: center; gap: 12px; }
+    header h1 { font-size: 24px; font-weight: 800; letter-spacing: -0.4px; }
+    header .badge {
+      font-size: 12px; padding: 4px 12px; border-radius: 999px;
+      background: var(--panel); border: 1px solid var(--border);
+      color: var(--text-dim); font-weight: 600;
+    }
+    header .badge.on { color: var(--green); border-color: rgba(48, 209, 88, 0.4); background: rgba(48, 209, 88, 0.12); }
+    header .sub { color: var(--text-dim); font-size: 13px; margin-top: 4px; }
+    .tabs { display: flex; gap: 10px; padding: 14px 26px 6px; flex-shrink: 0; }
+    .tab {
+      flex: 0 0 auto;
+      padding: 10px 22px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--text-dim);
+      font-size: 14px; font-weight: 600;
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+    .tab.active { background: var(--accent); border-color: transparent; color: #fff; }
+    main { flex: 1; overflow-y: auto; padding: 8px 26px 30px; }
+    .view { display: none; max-width: 720px; }
+    .view.active { display: block; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+      margin-bottom: 14px;
+      backdrop-filter: blur(24px);
+    }
+    .card h2 { font-size: 16px; font-weight: 700; margin-bottom: 4px; }
+    .card .desc { color: var(--text-dim); font-size: 13px; margin-bottom: 16px; }
+    .big-btn {
+      display: flex; align-items: center; gap: 12px;
+      width: 100%; padding: 14px 16px;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      background: var(--panel-strong);
+      color: var(--text);
+      font-size: 15px; font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.12s ease, opacity 0.12s ease;
+      margin-bottom: 10px;
+      text-align: left;
+    }
+    .big-btn:active { transform: scale(0.985); opacity: 0.85; }
+    .big-btn.primary { background: var(--accent); border-color: transparent; color: #fff; }
+    .big-btn.primary .btn-icon { background: rgba(255,255,255,0.2); color: #fff; }
+    .big-btn.danger { background: rgba(255, 69, 58, 0.16); border-color: rgba(255,69,58,0.35); color: var(--red); }
+    .btn-icon {
+      width: 38px; height: 38px; border-radius: 11px;
+      display: flex; align-items: center; justify-content: center;
+      background: var(--accent-soft); color: var(--accent); flex-shrink: 0;
+    }
+    .btn-icon svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .btn-title { display: block; }
+    .btn-sub { display: block; font-size: 12px; color: var(--text-dim); font-weight: 400; }
+    .qr-wrap { display: flex; flex-direction: column; align-items: center; padding: 16px 0 6px; }
+    .qr-box {
+      width: 224px; height: 224px;
+      background: #fff; border-radius: 16px; padding: 14px;
+      display: flex; align-items: center; justify-content: center;
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+    }
+    .qr-box svg { width: 100%; height: 100%; }
+    .qr-hint { color: var(--text-dim); font-size: 12px; margin-top: 14px; text-align: center; max-width: 380px; }
+    .session-meta {
+      display: flex; flex-wrap: wrap; gap: 8px; justify-content: center;
+      margin-top: 10px; font-size: 12px; color: var(--text-dim);
+    }
+    .session-meta span {
+      padding: 3px 10px; border-radius: 999px;
+      background: var(--panel-strong); border: 1px solid var(--border);
+    }
+    .progress-wrap { margin: 12px 0 4px; }
+    .progress-track { height: 8px; border-radius: 999px; background: var(--panel-strong); overflow: hidden; }
+    .progress-fill {
+      height: 100%; width: 0%;
+      background: linear-gradient(90deg, var(--accent), var(--green));
+      border-radius: 999px; transition: width 0.2s ease;
+    }
+    .progress-labels {
+      display: flex; justify-content: space-between;
+      font-size: 12px; color: var(--text-dim); margin-top: 6px;
+    }
+    .log {
+      font-family: 'SF Mono', Menlo, Consolas, monospace;
+      font-size: 12px; color: var(--text-dim);
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 14px; padding: 12px;
+      max-height: 170px; overflow-y: auto;
+      white-space: pre-wrap; word-break: break-all;
+    }
+    .file-row {
+      display: flex; align-items: center; gap: 10px;
+      padding: 12px 14px; border-radius: 13px;
+      border: 1px solid var(--border);
+      background: var(--panel-strong);
+      margin-bottom: 8px;
+    }
+    .file-name { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .file-size { font-size: 12px; color: var(--text-dim); flex-shrink: 0; }
+    .file-tag {
+      font-size: 11px; padding: 2px 8px; border-radius: 999px;
+      background: var(--accent-soft); color: var(--accent); flex-shrink: 0;
+    }
+    .empty { color: var(--text-dim); font-size: 13px; text-align: center; padding: 18px 0; }
+    .hidden { display: none !important; }
+    .state-line { font-size: 13px; color: var(--text-dim); margin: 10px 0 4px; min-height: 18px; }
+    .state-line.ok { color: var(--green); }
+    .state-line.err { color: var(--red); }
+    .file-row-clickable { cursor: pointer; transition: background 0.15s ease, transform 0.12s ease; }
+    .file-row-clickable:hover { background: var(--panel); }
+    .file-row-clickable:active { transform: scale(0.99); }
+    .file-row-clickable .file-name::after {
+      content: '›'; margin-left: 8px; color: var(--accent); font-size: 18px; font-weight: 700;
+    }
+
+    /* ===== 横屏 / 平板适配 ===== */
+    @media (orientation: landscape) {
+      header { padding: 12px 20px 0; }
+      header h1 { font-size: 20px; }
+      header .sub { display: none; }
+      .tabs { padding: 8px 20px 4px; }
+      .tab { padding: 7px 18px; font-size: 13px; }
+      main { padding: 6px 20px 16px; }
+      .view { max-width: 960px; }
+      .card { padding: 14px 16px; margin-bottom: 10px; }
+      /* 接收页：二维码/进度 与 开始/历史 并排，充分利用横屏宽度 */
+      #view-receive.active {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        grid-template-areas:
+          "start qr"
+          "files qr";
+        gap: 12px;
+        align-items: start;
+        max-width: 1100px;
+      }
+      #receive-start-card { grid-area: start; margin-bottom: 0; }
+      #receive-qr-card { grid-area: qr; margin-bottom: 0; }
+      #receive-files-card { grid-area: files; margin-bottom: 0; }
+      .qr-box { width: 168px; height: 168px; padding: 10px; }
+      .qr-wrap { padding: 6px 0 2px; }
+      .big-btn { padding: 11px 14px; margin-bottom: 8px; }
+      /* 事件日志在横屏放右侧窄列，随主区滚动 */
+      main > .card:last-child { max-width: 1100px; }
+      .log { max-height: 120px; }
+    }
+    /* 矮屏（横屏手机）进一步压缩，保证内容可滚动不溢出 */
+    @media (orientation: landscape) and (max-height: 480px) {
+      header { padding: 8px 16px 0; }
+      header h1 { font-size: 18px; }
+      .tabs { padding: 4px 16px 2px; }
+      main { padding: 4px 16px 10px; }
+      .card { padding: 10px 14px; }
+      .card h2 { font-size: 14px; }
+      .card .desc { margin-bottom: 10px; }
+      .qr-box { width: 140px; height: 140px; }
+      .big-btn { padding: 9px 12px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="row">
+      <h1>接续</h1>
+      <span class="badge" id="session-badge">未开启</span>
+    </div>
+    <div class="sub">同一 Wi-Fi 下，手机、平板、电脑互传项目——无需登录、不经云端</div>
+  </header>
+
+  <nav class="tabs" id="tabs">
+    <button class="tab active" data-view="receive" id="tab-receive">本机接收</button>
+    <button class="tab" data-view="scan" id="tab-scan">扫码接续</button>
+  </nav>
+
+  <main>
+    <!-- 本机接收（服务器 receive） -->
+    <section class="view active" id="view-receive">
+      <div class="card" id="receive-start-card">
+        <h2>接收其他设备的文件</h2>
+        <div class="desc">开启后展示二维码，其他设备（手机 / 平板 / 电脑版 NeoWarp）扫码即可把 .sb3 项目或 .js 扩展发到本机，接收后自动用对应编辑器打开。</div>
+        <button class="big-btn primary" id="btn-start-receive">
+          <span class="btn-icon"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg></span>
+          <span><span class="btn-title">开启接收会话</span><span class="btn-sub">局域网 HTTP 服务器 · 10 分钟有效</span></span>
+        </button>
+        <button class="big-btn danger hidden" id="btn-stop-receive">
+          <span class="btn-icon"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></span>
+          <span><span class="btn-title">停止会话</span></span>
+        </button>
+      </div>
+      <div class="card hidden" id="receive-qr-card">
+        <h2>请使用 NeoWarp 扫码连接</h2>
+        <div class="qr-wrap">
+          <div class="qr-box" id="qr-box"></div>
+          <div class="qr-hint">二维码包含一次性会话令牌，10 分钟后过期或关闭会话即失效；不要截图外传。</div>
+          <div class="session-meta" id="receive-meta"></div>
+        </div>
+        <div class="progress-wrap hidden" id="receive-progress">
+          <div class="progress-track"><div class="progress-fill" id="receive-progress-fill"></div></div>
+          <div class="progress-labels"><span id="receive-progress-name">—</span><span id="receive-progress-bytes">—</span></div>
+        </div>
+      </div>
+      <div class="card" id="receive-files-card">
+        <h2>接收历史</h2>
+        <div class="desc">保存于应用沙箱 handoff 目录。点击任意文件可在对应编辑器中重新打开。</div>
+        <div id="received-list"><div class="empty">暂无文件</div></div>
+      </div>
+    </section>
+
+    <!-- 扫码接续（客户端，对标 Android 版） -->
+    <section class="view" id="view-scan">
+      <div class="card">
+        <h2>扫描其他设备的二维码</h2>
+        <div class="desc">扫描电脑版 / 其他设备 NeoWarp 的接续二维码后，按对方会话模式自动选择发送或接收。</div>
+        <button class="big-btn" id="btn-scan-send">
+          <span class="btn-icon"><svg viewBox="0 0 24 24"><path d="M12 21V9M7 14l5-5 5 5M4 3h16"/></svg></span>
+          <span><span class="btn-title">扫码发送文件</span><span class="btn-sub">选本机文件 → 上传到对方（需对方确认）</span></span>
+        </button>
+        <button class="big-btn" id="btn-scan-receive">
+          <span class="btn-icon"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg></span>
+          <span><span class="btn-title">扫码接收项目</span><span class="btn-sub">下载对方当前项目（需对方允许）</span></span>
+        </button>
+        <button class="big-btn danger hidden" id="btn-cancel-scan">
+          <span class="btn-icon"><svg viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg></span>
+          <span><span class="btn-title">取消传输</span></span>
+        </button>
+        <div class="state-line hidden" id="scan-state"></div>
+        <div class="progress-wrap hidden" id="scan-progress">
+          <div class="progress-track"><div class="progress-fill" id="scan-progress-fill"></div></div>
+          <div class="progress-labels"><span id="scan-progress-name">—</span><span id="scan-progress-bytes">—</span></div>
+        </div>
+      </div>
+    </section>
+
+    <div class="card">
+      <h2>事件</h2>
+      <div class="log" id="event-log"></div>
+    </div>
+  </main>
+
+  <script>
+  (function () {
+    'use strict';
+    var el = function (id) { return document.getElementById(id); };
+
+    /* 主题：跟随应用设置（tw:theme）→ 系统偏好，与顶栏/协作页一致 */
+    function applyTheme () {
+      var theme = 'dark';
+      try {
+        var raw = localStorage.getItem('tw:theme');
+        if (raw === 'light' || raw === 'dark') theme = raw;
+        else if (raw) {
+          var parsed = JSON.parse(raw);
+          if (parsed && (parsed.gui === 'light' || parsed.gui === 'dark')) theme = parsed.gui;
+        } else if (window.matchMedia && !window.matchMedia('(prefers-color-scheme: dark)').matches) {
+          theme = 'light';
+        }
+      } catch (e) { /* 保持默认深色 */ }
+      document.documentElement.setAttribute('data-theme', theme);
+    }
+    applyTheme();
+    // 主题切换事件（设置页改主题后 emit desktop/theme）
+    if (window.NW && window.NW.rpc && window.NW.rpc.on) {
+      window.NW.rpc.on('desktop', 'theme', function (d) {
+        document.documentElement.setAttribute('data-theme', (d && d.theme) === 'light' ? 'light' : 'dark');
+      });
+    }
+
+    var NWHandoff = window.NWHandoff;
+    function formatBytes(bytes) {
+      var v = Number(bytes) || 0;
+      if (v < 1024) return v + ' B';
+      if (v < 1024 * 1024) return (v / 1024).toFixed(1) + ' KB';
+      return (v / 1024 / 1024).toFixed(1) + ' MB';
+    }
+    function appendLog(text) {
+      var log = el('event-log');
+      var time = new Date();
+      var pad = function (x) { return x < 10 ? '0' + x : '' + x; };
+      var stamp = pad(time.getHours()) + ':' + pad(time.getMinutes()) + ':' + pad(time.getSeconds());
+      log.textContent += '[' + stamp + '] ' + text + '\n';
+      log.scrollTop = log.scrollHeight;
+    }
+    function setBadge(on, mode) {
+      var badge = el('session-badge');
+      if (!on) { badge.textContent = '未开启'; badge.classList.remove('on'); return; }
+      badge.textContent = mode === 'send' ? '可下载' : '接收中';
+      badge.classList.add('on');
+    }
+    function setProgress(prefix, name, cur, total) {
+      el(prefix + '-progress').classList.remove('hidden');
+      el(prefix + '-progress-name').textContent = name || '—';
+      var pct = total > 0 ? Math.min(100, Math.round(cur / total * 100)) : 0;
+      el(prefix + '-progress-fill').style.width = pct + '%';
+      el(prefix + '-progress-bytes').textContent = formatBytes(cur) + ' / ' + formatBytes(total);
+    }
+    function hideProgress(prefix) {
+      el(prefix + '-progress').classList.add('hidden');
+    }
+    function renderQr(container, url) {
+      var box = el(container);
+      box.innerHTML = '';
+      try {
+        var qr = qrcode(0, 'M');
+        qr.addData(url);
+        qr.make();
+        box.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
+      } catch (e) {
+        box.textContent = '二维码生成失败';
+      }
+    }
+
+    /* ------------------------------ 标签页 ------------------------------ */
+    var tabs = document.querySelectorAll('.tab');
+    Array.prototype.forEach.call(tabs, function (tab) {
+      tab.addEventListener('click', function () {
+        Array.prototype.forEach.call(tabs, function (x) { x.classList.remove('active'); });
+        tab.classList.add('active');
+        var name = tab.getAttribute('data-view');
+        ['receive', 'scan'].forEach(function (v) {
+          el('view-' + v).classList.toggle('active', v === name);
+        });
+        if (name === 'receive') refreshReceived();
+      });
+    });
+
+    /* --------------------------- 已接收文件列表 --------------------------- */
+    function refreshReceived() {
+      NWHandoff.listReceived().then(function (data) {
+        var list = el('received-list');
+        list.innerHTML = '';
+        var files = (data && data.files) || [];
+        if (files.length === 0) { list.innerHTML = '<div class="empty">暂无文件</div>'; return; }
+        files.forEach(function (f) {
+          var row = document.createElement('div');
+          row.className = 'file-row file-row-clickable';
+          row.setAttribute('role', 'button');
+          row.setAttribute('tabindex', '0');
+          var name = document.createElement('span');
+          name.className = 'file-name';
+          name.textContent = f.name;
+          var tag = document.createElement('span');
+          tag.className = 'file-tag';
+          tag.textContent = f.kind === 'extension' ? '扩展' : '项目';
+          var size = document.createElement('span');
+          size.className = 'file-size';
+          size.textContent = formatBytes(f.size);
+          var open = function () {
+            appendLog('正在打开「' + f.name + '」…');
+            NWHandoff.openReceived(f.name, f.kind).then(function (r) {
+              if (r && r.error) appendLog('打开失败：' + r.error);
+              else appendLog('已在编辑器打开「' + f.name + '」');
+            }).catch(function (e) {
+              appendLog('打开失败：' + (e && e.message ? e.message : e));
+            });
+          };
+          row.addEventListener('click', open);
+          row.addEventListener('keydown', function (e) {
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
+          });
+          row.appendChild(name);
+          row.appendChild(tag);
+          row.appendChild(size);
+          list.appendChild(row);
+        });
+      }).catch(function () { /* 桥不可用时静默 */ });
+    }
+
+    /* --------------------------- 本机接收会话 --------------------------- */
+    function applyStartResult(result) {
+      if (!result || !result.success) {
+        appendLog('会话启动失败：' + (result && result.error ? result.error : '未知错误'));
+        return;
+      }
+      setBadge(true, 'receive');
+      var urls = result.urls || [];
+      if (urls.length > 0) renderQr('qr-box', urls[0]);
+      var meta = el('receive-meta');
+      meta.innerHTML = '';
+      var portSpan = document.createElement('span');
+      portSpan.textContent = '端口 ' + result.port;
+      meta.appendChild(portSpan);
+      if (result.expiresAt > 0) {
+        var expires = new Date(result.expiresAt);
+        var pad = function (x) { return x < 10 ? '0' + x : '' + x; };
+        var expSpan = document.createElement('span');
+        expSpan.textContent = '有效期至 ' + pad(expires.getHours()) + ':' + pad(expires.getMinutes());
+        meta.appendChild(expSpan);
+      }
+      el('receive-qr-card').classList.remove('hidden');
+      el('btn-start-receive').classList.add('hidden');
+      el('btn-stop-receive').classList.remove('hidden');
+      appendLog('会话已开启（接收，端口 ' + result.port + '）');
+    }
+    el('btn-start-receive').addEventListener('click', function () {
+      appendLog('正在开启会话…');
+      NWHandoff.startServer('receive', '').then(function (r) {
+        applyStartResult(r);
+      }).catch(function (e) {
+        appendLog('会话启动失败：' + (e && e.message ? e.message : e));
+      });
+    });
+    el('btn-stop-receive').addEventListener('click', function () {
+      NWHandoff.stopServer().then(function () {
+        setBadge(false);
+        el('receive-qr-card').classList.add('hidden');
+        el('btn-stop-receive').classList.add('hidden');
+        el('btn-start-receive').classList.remove('hidden');
+        hideProgress('receive');
+        appendLog('会话已停止');
+      });
+    });
+
+    /* --------------------------- 扫码接续（客户端） --------------------------- */
+    var scanBusy = false;
+    function setScanState(text, cls) {
+      var line = el('scan-state');
+      line.classList.remove('hidden');
+      line.classList.remove('ok', 'err');
+      if (cls) line.classList.add(cls);
+      line.textContent = text;
+    }
+    function finishScan() {
+      scanBusy = false;
+      el('btn-cancel-scan').classList.add('hidden');
+    }
+    el('btn-scan-send').addEventListener('click', function () {
+      if (scanBusy) return;
+      scanBusy = true;
+      el('btn-cancel-scan').classList.remove('hidden');
+      NWHandoff.cancelClient(false);
+      // 先取候选文件（仅用于展示提示），但无论有没有都先调用 scanSend —— 
+      // 原生侧会先弹扫码界面，扫描后再校验文件，避免「点击扫码发送没反应」。
+      setScanState('正在扫码…', '');
+      NWHandoff.scanSend('', '', '').then(function (r) {
+        if (r && r.error) setScanState(r.error, 'err');
+        else setScanState('已发送到对方设备', 'ok');
+      }).catch(function (e) {
+        setScanState('发送失败：' + (e && e.message ? e.message : e), 'err');
+      }).finally(finishScan);
+    });
+    el('btn-scan-receive').addEventListener('click', function () {
+      if (scanBusy) return;
+      scanBusy = true;
+      el('btn-cancel-scan').classList.remove('hidden');
+      NWHandoff.cancelClient(false);
+      setScanState('正在扫码…', '');
+      NWHandoff.scanReceive().then(function (r) {
+        if (r && r.error) setScanState(r.error, 'err');
+        else setScanState('已接收并在编辑器打开', 'ok');
+      }).catch(function (e) {
+        setScanState('接收失败：' + (e && e.message ? e.message : e), 'err');
+      }).finally(finishScan);
+    });
+    el('btn-cancel-scan').addEventListener('click', function () {
+      NWHandoff.cancelClient(true).then(function () {
+        setScanState('正在取消…', '');
+      });
+    });
+
+    /* --------------------------- 原生状态事件 --------------------------- */
+    document.addEventListener('nw-handoff-status', function (event) {
+      var e = event.detail || {};
+      switch (e.type) {
+        case 'offer':
+          appendLog('收到接续请求「' + (e.fileName || '') + '」，等待本机确认…');
+          break;
+        case 'offer-approved':
+          appendLog('对方请求已确认，开始接收');
+          break;
+        case 'offer-denied':
+          appendLog('已拒绝对方请求');
+          break;
+        case 'receiving':
+          setProgress('receive', e.fileName, e.receivedBytes || 0, e.sizeBytes || 0);
+          break;
+        case 'transfer-progress':
+          if (e.direction === 'upload') setProgress('receive', e.fileName, e.currentBytes, e.totalBytes);
+          else if (e.direction === 'download') setProgress('receive', '—', e.currentBytes, e.totalBytes);
+          break;
+        case 'client-progress':
+          setProgress('scan', e.fileName, e.currentBytes, e.totalBytes);
+          break;
+        case 'transfer-interrupted':
+          appendLog('传输中断，等待对方续传（已收 ' + formatBytes(e.currentBytes || 0) + '）');
+          break;
+        case 'completed':
+          appendLog('已接收「' + (e.fileName || '') + '」');
+          hideProgress('receive');
+          refreshReceived();
+          break;
+        case 'opened':
+          appendLog('「' + (e.fileName || '') + '」已在编辑器打开');
+          break;
+        case 'error':
+          appendLog('错误：' + (e.message || ''));
+          break;
+        case 'session-stopped':
+          setBadge(false);
+          break;
+        case 'client-connecting':
+          appendLog('正在连接 ' + (e.baseUrl || '') + '…');
+          setScanState('连接对方设备…', '');
+          break;
+        case 'client-project':
+          appendLog('对方项目：' + (e.projectName || '') + '（' + (e.deviceName || '') + '）');
+          setScanState('开始下载：' + (e.projectName || ''), '');
+          break;
+        case 'client-sent':
+          appendLog('已发送「' + (e.fileName || '') + '」');
+          hideProgress('scan');
+          setScanState('已发送到对方设备', 'ok');
+          break;
+        case 'client-received':
+          appendLog('已接收「' + (e.fileName || '') + '」');
+          hideProgress('scan');
+          refreshReceived();
+          break;
+        default:
+          break;
+      }
+    });
+
+    /* ------------------------------ 初始化 ------------------------------ */
+    NWHandoff.info().then(function (info) {
+      setBadge(info && info.running, info && info.mode);
+      if (info && info.running && info.mode === 'receive') {
+        el('receive-qr-card').classList.remove('hidden');
+        el('btn-start-receive').classList.add('hidden');
+        el('btn-stop-receive').classList.remove('hidden');
+        var urls = info.urls || [];
+        if (urls.length > 0) renderQr('qr-box', urls[0]);
+      }
+    }).catch(function () { /* 桥不可用时保持默认 */ });
+    refreshReceived();
+    appendLog('接续就绪：请确保设备与对方连接同一 Wi-Fi');
+  })();
+  </script>
+</body>
+</html>

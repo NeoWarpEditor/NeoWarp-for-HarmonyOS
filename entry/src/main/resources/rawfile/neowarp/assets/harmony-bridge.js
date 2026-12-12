@@ -35,15 +35,71 @@
   }
 
   /* ------------------------------- 调用封装 ------------------------------- */
+  /* 【根因修复 · 双通道返回】
+     华为开发者文档：javaScriptProxy 的 asyncMethodList 方法「无法获取返回值」，
+     JS 侧 .then() 拿到的常是 0 而非 ArkTS return 的 JSON —— 这正是真机
+     接续/协作/任务管理器「[0] 原生服务暂不可用」的根因（编辑器 CPU/RAM 走
+     runJavaScript 事件推送所以正常）。
+     解决：每次调用带 requestId，原生处理完用 runJavaScript 调
+     window.__nwBridgeResolve(requestId, json) 把结果推回；这里按 id 配对 Promise。
+     同时保留返回值为兼容路径：谁先带合法 envelope 到达谁生效，另一路忽略。 */
+  var bridgeSeq = 0;
+  var bridgePending = Object.create(null); // requestId -> { resolve, reject, timer, settled }
+
+  function settleBridge (id, text, ns, method) {
+    var p = bridgePending[id];
+    if (!p || p.settled) return;
+    var envelope;
+    try { envelope = JSON.parse(text); } catch (e) {
+      p.settled = true; clearTimeout(p.timer); delete bridgePending[id];
+      p.reject(new Error('桥返回非法响应：' + String(text).slice(0, 120)));
+      return;
+    }
+    // 返回值通道可能给出 0 / 空值（asyncMethodList 无返回值），忽略之，等回调通道
+    if (!envelope || typeof envelope !== 'object' || envelope.ok === undefined) return;
+    p.settled = true; clearTimeout(p.timer); delete bridgePending[id];
+    if (!envelope.ok) {
+      var code = envelope.code;
+      var msg = envelope.message || ('原生服务错误（' + code + '）');
+      p.reject(new Error('[' + code + '] ' + msg));
+      return;
+    }
+    if (!envelope.data) { p.resolve(null); return; }
+    try { p.resolve(JSON.parse(envelope.data)); } catch (e) { p.resolve(envelope.data); }
+  }
+
+  // 原生 runJavaScript 主通道入口（必须在脚本加载早期挂上）
+  global.__nwBridgeResolve = function (id, text) {
+    settleBridge(String(id), text, '', '');
+  };
+
   function invokeRaw (nat, ns, method, payload) {
-    return Promise.resolve(nat.invoke(ns, method, payload)).then(function (text) {
-      var envelope;
-      try { envelope = JSON.parse(text); } catch (e) { throw new Error('桥返回非法 JSON: ' + text); }
-      if (!envelope || !envelope.ok) {
-        throw new Error('[' + (envelope && envelope.code) + '] ' + (envelope && envelope.message));
-      }
-      if (!envelope.data) return null;
-      try { return JSON.parse(envelope.data); } catch (e) { return envelope.data; }
+    return new Promise(function (resolve, reject) {
+      var id = 'nwbr-' + (++bridgeSeq) + '-' + Date.now();
+      var timer = setTimeout(function () {
+        var p = bridgePending[id];
+        if (p && !p.settled) {
+          p.settled = true; delete bridgePending[id];
+          p.reject(new Error('[bridge] 原生响应超时：' + ns + '.' + method));
+        }
+      }, 30000);
+      bridgePending[id] = { resolve: resolve, reject: reject, timer: timer, settled: false };
+      // 传四个参数（含 requestId）：原生同时兼容数组打包与独立参数两种形态
+      Promise.resolve()
+        .then(function () { return nat.invoke(ns, method, payload, id); })
+        .then(function (text) {
+          // 兼容通道：仅当返回值是合法 envelope 时才生效；0/空值忽略，等回调通道
+          settleBridge(id, text, ns, method);
+        }, function (rejectReason) {
+          var p = bridgePending[id];
+          if (!p || p.settled) return;
+          p.settled = true; clearTimeout(p.timer); delete bridgePending[id];
+          var detail = (rejectReason && rejectReason.message) || rejectReason;
+          if (!detail || detail === 0 || String(detail).indexOf('[0] 0') >= 0) {
+            detail = '原生服务暂不可用（' + ns + '.' + method + '），请稍后重试';
+          }
+          p.reject(new Error('[bridge] ' + detail));
+        });
     });
   }
 
@@ -115,7 +171,9 @@
       saveAs: function (a) { return invoke('fs', 'saveAs', a || {}); },
       listRecent: function () { return invoke('fs', 'listRecent', {}); },
       readAsset: function (a) { return invoke('fs', 'readAsset', a || {}); },
-      writeAsset: function (a) { return invoke('fs', 'writeAsset', a || {}); }
+      writeAsset: function (a) { return invoke('fs', 'writeAsset', a || {}); },
+      // 扩展编辑器保存后同步候选文件，供原生的接续发送立即找到（否则反复提示保存）
+      cacheSendFile: function (a) { return invoke('fs', 'cacheSendFile', a || {}); }
     });
     host.register('system', {
       getStats: function () { return invoke('system', 'getStats', {}); },
@@ -124,7 +182,10 @@
     });
     host.register('theme', {
       get: function () { return invoke('theme', 'get', {}); },
-      set: function (a) { return invoke('theme', 'set', a || {}); }
+      set: function (a) { return invoke('theme', 'set', a || {}); },
+      /* 把主题选择应用到 HarmonyOS 应用级颜色模式，使 matchMedia 真正跟随系统 */
+      applyColorMode: function (a) { return invoke('theme', 'applyColorMode', a || {}); },
+      getSystemColor: function () { return invoke('theme', 'getSystemColor', {}); }
     });
     host.register('window', {
       open: function (a) { return invoke('window', 'open', a || {}); },
@@ -164,6 +225,13 @@
       join: function (o) { return invoke('collab', 'join', o); },
       leave: function () { return invoke('collab', 'leave', {}); },
       sendProject: function (o) { return invoke('collab', 'sendProject', o); }
+    });
+
+    // AI 工作流文档与对话导出（同步上游 2.5.0 的 AI 设置页）
+    host.register('ai', {
+      pickWorkflowDocsDir: function () { return invoke('ai', 'pickWorkflowDocsDir', {}); },
+      saveWorkflowDoc: function (o) { return invoke('ai', 'saveWorkflowDoc', o || {}); },
+      exportConversationJsonl: function (o) { return invoke('ai', 'exportConversationJsonl', o || {}); }
     });
 
     // ArkTS 通过 NWHost.emit 推事件；包装一层让顶层页面自身也能收到（BroadcastChannel 不会自发自收）
@@ -246,11 +314,231 @@
         var offset = 0;
         chunks.forEach(function (c) { merged.set(c, offset); offset += c.length; });
         chunks.length = 0;
-        return invoke('fs', 'saveAs', { name: name, data: bytesToBase64(merged) });
+        return invoke('fs', 'saveAs', { name: name, data: bytesToBase64(merged) }).then(function (r) {
+          // 保存成功 = 内容已持久化，清除本窗口的未保存标记（返回确认框用）
+          global.__NW_DIRTY = false;
+          return r;
+        });
       },
       abort: function () { chunks.length = 0; return Promise.resolve(); }
     });
   }
+
+  /* ------------------- 平板端返回条：颜色跟随当页顶部 ------------------- */
+  /* 页面加载与主题切换后，把视口顶部实际渲染的背景色上报给原生，
+     由原生把应用内返回条染成同一颜色，与页面视觉无缝衔接。 */
+  (function installTopColorReporter () {
+    /* 顶部栏取色要点（真机反馈「全黑」的修复）：
+       1) 不能只在 y=2 单点取样——沉浸式下 y=2 常落在透明层/系统手势区，
+          向上遍历得到的 body 往往是深色底 → 返回条全黑；
+       2) 沿视口顶部多条水平线密集采样，收集所有祖先链上的实心背景色；
+       3) 排除近黑/纯黑（返回条要跟随「工具栏颜色」而不是页面底色），
+          优先取出现次数最多、且有一定亮度的颜色；
+       4) 实在没有亮色时退回 CSS 主题变量，最后才用中性灰兜底，绝不回传纯黑。 */
+    function parseRgb (text) {
+      var m = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+))?\s*\)$/.exec(text || '');
+      if (m && Number(m[4] === undefined ? 1 : m[4]) > 0.25) {
+        return [Number(m[1]), Number(m[2]), Number(m[3])];
+      }
+      var hex = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(text || '');
+      if (hex) {
+        var h = hex[1];
+        if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+        var r = parseInt(h.substring(0, 2), 16);
+        var g = parseInt(h.substring(2, 4), 16);
+        var b = parseInt(h.substring(4, 6), 16);
+        if (h.length === 8 && parseInt(h.substring(6, 8), 16) < 64) return null;
+        return [r, g, b];
+      }
+      return null;
+    }
+    function luminance (rgb) {
+      return 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
+    }
+    function toCss (rgb) {
+      return 'rgb(' + Math.round(rgb[0]) + ', ' + Math.round(rgb[1]) + ', ' + Math.round(rgb[2]) + ')';
+    }
+    function collectFromNode (node, counts) {
+      for (var depth = 0; node && depth < 8; depth++) {
+        try {
+          var rgb = parseRgb(global.getComputedStyle(node).backgroundColor);
+          if (rgb) {
+            var key = Math.round(rgb[0]) + ',' + Math.round(rgb[1]) + ',' + Math.round(rgb[2]);
+            counts[key] = counts[key] || { rgb: rgb, n: 0 };
+            counts[key].n++;
+          }
+        } catch (e) { /* 节点已卸载 */ }
+        node = node.parentElement;
+      }
+    }
+    /* 顶栏颜色按用户明确要求：跟随主题，深色=纯黑，浅色=纯白。
+       不再做 Web 多点采样（采样会取到工具栏中间色、半透明像素或深层节点，
+       导致平板返回条颜色错乱）。主题判定与 nw-core.js util.resolveTheme 一致：
+       先读 tw:theme 设置 → html[data-theme] → 系统 prefers-color-scheme。 */
+    function isLightTheme () {
+      try {
+        var raw = global.localStorage ? global.localStorage.getItem('tw:theme') : null;
+        if (raw === 'light' || raw === 'dark') return raw === 'light';
+        if (raw) {
+          try {
+            var parsed = JSON.parse(raw);
+            if (parsed && (parsed.gui === 'light' || parsed.gui === 'dark')) return parsed.gui === 'light';
+          } catch (e) { /* 非 JSON 忽略 */ }
+        }
+        if (global.document && global.document.documentElement) {
+          var attr = global.document.documentElement.getAttribute('data-theme');
+          if (attr === 'light') return true;
+          if (attr === 'dark') return false;
+        }
+        if (global.matchMedia) return !global.matchMedia('(prefers-color-scheme: dark)').matches;
+      } catch (e) { /* 判定失败按深色兜底 */ }
+      return false;
+    }
+    function pickTopColor () {
+      return isLightTheme() ? '#FFFFFF' : '#000000';
+    }
+    function windowKey () {
+      var m = String(global.location.hash || '').match(/nwwin=([^&]+)/);
+      return m !== null ? decodeURIComponent(m[1]) : '';
+    }
+    var lastReport = '';
+    function reportTopColor () {
+      var key = windowKey();
+      if (!key) return;
+      var color = pickTopColor();
+      if (!color || color === lastReport) return;
+      lastReport = color;
+      invoke('window', 'topColor', { key: key, color: color }).catch(function () { /* 原生未就绪 */ });
+    }
+    function scheduleReport () {
+      setTimeout(reportTopColor, 60);
+      setTimeout(reportTopColor, 900);
+    }
+    if (global.document) {
+      if (global.document.readyState === 'complete') scheduleReport();
+      else global.addEventListener('load', scheduleReport);
+      // 主题/暗色切换等 html 属性与 class 变化时重报
+      try {
+        new MutationObserver(scheduleReport).observe(global.document.documentElement, {
+          attributes: true, attributeFilter: ['class', 'data-nw-ui', 'data-theme', 'style']
+        });
+      } catch (e) { /* 观察器不可用则仅靠 load 时机 */ }
+    }
+  })();
+
+  /* ------------------- 平板端返回确认：未保存更改标记 ------------------- */
+  /* 编辑器由 EditorPreload.setChanged 维护；扩展编辑器/图片编辑器等通用页面
+     在用户实际输入时置 dirty。保存成功（makeWritable.close）自动清除。 */
+  (function installDirtyGuard () {
+    if (!global.__NW_DIRTY) global.__NW_DIRTY = false;
+    function markDirty () {
+      if (global.__NW_DIRTY) return;
+      var path = String(global.location.pathname || '');
+      // 编辑类页面：Scratch 编辑器 / 扩展编辑器 / 图片编辑器。
+      // 用前缀精确匹配，避免 /index.html 误命中主页。
+      var isEditor =
+        /(^|\/)gui\/gui\.html$/.test(path) ||
+        /(^|\/)extension-editor\//.test(path) ||
+        /(^|\/)image-editor\//.test(path);
+      if (!isEditor) return;
+      global.__NW_DIRTY = true;
+    }
+    // 键盘输入、表单 input、内容可编辑区域
+    global.addEventListener('keydown', function (e) {
+      var t = e.target;
+      if (!t) return;
+      var tag = String(t.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || t.isContentEditable) markDirty();
+    }, true);
+    global.addEventListener('input', markDirty, true);
+    global.addEventListener('change', markDirty, true);
+    // 图片编辑器用 canvas 画笔/拖拽编辑：pointer 事件不触发 input，必须单独监听
+    global.addEventListener('pointerdown', function (e) {
+      var t = e.target;
+      if (!t) return;
+      var tag = String(t.tagName || '').toLowerCase();
+      if (tag === 'canvas' || tag === 'svg') markDirty();
+    }, true);
+    // 画布上按住拖动绘制
+    global.addEventListener('pointermove', function (e) {
+      if (!e.buttons) return; // 仅按住时算编辑
+      var t = e.target;
+      if (t && (String(t.tagName || '').toLowerCase() === 'canvas')) markDirty();
+    }, true);
+
+    /* Scratch 编辑器的权威未保存信号：VM 的 PROJECT_CHANGED。
+       GUI 的 componentDidUpdate 会调 EditorPreload.setChanged(projectChanged)，
+       但某些交互（如直接改积木）不经过该 prop 变化时，靠 VM 事件兜底。 */
+    try {
+      if (global.vm && typeof global.vm.on === 'function') {
+        global.vm.on('PROJECT_CHANGED', function () {
+          var path = String(global.location.pathname || '');
+          if (/(^|\/)gui\/gui\.html$/.test(path)) global.__NW_DIRTY = true;
+        });
+      }
+    } catch (e) { /* VM 尚未就绪：DOM 事件监听仍生效 */ }
+
+    /* 原生退出确认读取的统一入口：多信号兜底，避免单点失效。 */
+    global.__NW_HAS_UNSAVED = function () {
+      if (global.__NW_DIRTY === true) return true;
+      try {
+        if (global.vm && typeof global.vm.props === 'object' &&
+            global.vm.props.projectChanged === true) return true;
+      } catch (e) { /* 无 props */ }
+      return false;
+    };
+
+    /* 退出确认的「保存并返回」【0.0.17 重做】：
+       旧实现只派发 Ctrl+S，但上游 GUI 根本没绑定 Ctrl+S 快捷键，且原生 600ms
+       后无条件关窗 → 表现为"点保存并返回，实际没保存就返回了"，新项目也无从
+       选择保存位置。
+       新实现：直接用 GUI 暴露的 window.vm.saveProjectSb3() 生成 sb3 字节，
+       经原生 fs.saveAs 落盘（原生 DocumentViewPicker 弹出保存位置选择），
+       保存成功后才 global.close() 关闭本窗口；用户取消选择器则保留页面，不丢代码。 */
+    global.__NW_SAVE_AND_RETURN = function () {
+      var vm = global.vm;
+      if (!vm || typeof vm.saveProjectSb3 !== 'function') {
+        // 非 Scratch 编辑器（扩展/图片编辑器）：保存由各自 setChanged 流程负责，
+        // 这里兜底派发一次 Ctrl+S 并保留页面，避免误关。
+        try {
+          var ev = new global.KeyboardEvent('keydown', {
+            key: 's', code: 'KeyS', ctrlKey: true, metaKey: true, bubbles: true, cancelable: true
+          });
+          (global.document.body || global.document.documentElement).dispatchEvent(ev);
+        } catch (e) { /* no-op */ }
+        return;
+      }
+      var projectName = 'project.sb3';
+      try {
+        var title = String(global.document.title || '');
+        if (title && title !== 'NeoWarp' && /\S/.test(title)) {
+          projectName = title.split(/[\/\\]/).pop().replace(/[\\/:*?"<>|]/g, '_') || 'project.sb3';
+          if (!/\.sb3$/i.test(projectName)) projectName += '.sb3';
+        }
+      } catch (e) { /* 用默认名 */ }
+
+      Promise.resolve()
+        .then(function () { return vm.saveProjectSb3(); })
+        .then(function (blob) {
+          if (blob && typeof blob.arrayBuffer === 'function') return blob.arrayBuffer();
+          if (blob && blob.buffer instanceof ArrayBuffer) return blob.buffer;
+          throw new Error('无法读取项目数据');
+        })
+        .then(function (buf) {
+          var bytes = new Uint8Array(buf);
+          // 原生 fs.saveAs 内建 DocumentViewPicker：让用户选择保存位置后写盘
+          return invoke('fs', 'saveAs', { name: projectName, data: bytesToBase64(bytes) });
+        })
+        .then(function (r) {
+          if (r && r.cancelled) return; // 用户取消：保留页面
+          global.__NW_DIRTY = false;
+          // 保存真正落盘后才关闭窗口（带 #nwwin key 时精确关闭）
+          try { global.close && global.close(); } catch (e) { /* no-op */ }
+        })
+        .catch(function () { /* 保存失败：保留页面，绝不丢代码 */ });
+    };
+  })();
+
 
   /* --------------------------- 在线状态语义修正 --------------------------- */
   /* ArkWeb 无 INTERNET 权限，navigator.onLine 可能恒为 false，导致 GUI 误判为
@@ -262,8 +550,7 @@
         configurable: true,
         get: function () { return true; }
       });
-    }
-  } catch (e) { /* 只读实现下忽略 */ }
+    }  } catch (e) { /* 只读实现下忽略 */ }
 
   /* --------------------------- 离线强保证（渲染层） --------------------------- */
   // 1) Service Worker 在 file/resource 下不可用，且缓存职责已由原生拦截层承担
@@ -318,7 +605,34 @@
       if (payload && payload.theme) {
         try { global.localStorage.setItem('tw:theme', payload.theme); } catch (e) { /* no-op */ }
       }
+      // 系统深浅色变化：刷新系统色缓存并立即重应用主题（跟随系统模式生效）
+      if (payload && payload.systemTheme) {
+        try { global.localStorage.setItem('tw:system-color', payload.systemTheme); } catch (e) { /* no-op */ }
+        if (global.NW && typeof global.NW.applyThemeToDocument === 'function') {
+          var raw = null;
+          try { raw = global.localStorage.getItem('tw:theme'); } catch (e2) { /* no-op */ }
+          if (!raw || raw === 'system') global.NW.applyThemeToDocument(payload.systemTheme);
+        }
+      }
     });
+
+    /* 启动时用鸿蒙 API 读取系统真实深浅色写入缓存，供 resolveTheme 在
+       「跟随系统」模式使用；getSystemColor 走原生 context.config.colorMode。 */
+    function syncSystemColor () {
+      if (!global.NW || !global.NW.host || !global.NW.host.theme ||
+          typeof global.NW.host.theme.getSystemColor !== 'function') return;
+      global.NW.host.theme.getSystemColor().then(function (r) {
+        var theme = r && r.theme ? r.theme : null;
+        if (theme !== 'light' && theme !== 'dark') return;
+        try { global.localStorage.setItem('tw:system-color', theme); } catch (e) { /* no-op */ }
+        var raw = null;
+        try { raw = global.localStorage.getItem('tw:theme'); } catch (e2) { /* no-op */ }
+        if ((!raw || raw === 'system') && global.NW && typeof global.NW.applyThemeToDocument === 'function') {
+          global.NW.applyThemeToDocument(theme);
+        }
+      }).catch(function () { /* 原生未就绪，matchMedia 兜底 */ });
+    }
+    syncSystemColor();
 
     rpc.on('native', 'taskStats', function (stats) {
       if (!stats) return;
@@ -633,4 +947,128 @@
       invoke('perf', 'notifyVisibility', { visible: true }).catch(function () { /* no-op */ });
     });
   }
+
+  /* ==========================================================================
+   * 多设备协同「接续」（协议 v1）
+   *
+   * 三端融合：本机既可作服务器（桌面能力：展示二维码收/发文件），
+   * 也可作扫码客户端（对标 NeoWarp for Android：扫码上传/下载）。
+   * 原生实现见 ets/handoff/*；协议见《handoff-protocol.md》。
+   * ========================================================================== */
+
+  (function installHandoff () {
+    global.NWHandoff = {
+      available: true,
+      startServer: function (mode, filePath) {
+        return invoke('handoff', 'startSession', { mode: mode, filePath: filePath || '' });
+      },
+      stopServer: function () { return invoke('handoff', 'stopSession', {}); },
+      restart: function () { return invoke('handoff', 'restartSession', {}); },
+      info: function () { return invoke('handoff', 'info', {}); },
+      scanSend: function (filePath, fileName, kind) {
+        return invoke('handoff', 'scanAndSend',
+          { filePath: filePath || '', fileName: fileName || '', kind: kind || 'scratch' });
+      },
+      scanReceive: function () { return invoke('handoff', 'scanAndReceive', {}); },
+      /* 编辑器「更多 → 接续」：以最近保存的项目开 send 会话并弹接续窗口 */
+      editorSend: function () { return invoke('handoff', 'editorSend', {}); },
+      /* 编辑器「接续」统一入口【0.0.15】：交给原生弹方向选择并执行。
+         【根因】此前 Web 弹窗在 Scratch 编辑器被遮挡（点了没反应），且
+         'handoff.editorSend' 漏加进原生桥白名单，导致发送从未真正执行。
+         原生 editorHandoff 一次性完成：弹三按钮 → 发送到电脑(扫码上传) /
+         发送到手机(出二维码) → 打开接续窗口。返回 {success,cancelled,mode,error}。 */
+      chooseAndSend: function () {
+        return invoke('handoff', 'editorHandoff', {}).then(function (r) {
+          return {
+            success: !!(r && r.success),
+            cancelled: !!(r && r.cancelled),
+            mode: r && r.mode,
+            error: r && r.error
+          };
+        }).catch(function (e) { return { success: false, error: e && e.message }; });
+      },
+      cancelClient: function (cancelled) {
+        return invoke('handoff', 'cancelClient', { cancelled: !!cancelled });
+      },
+      listReceived: function () { return invoke('handoff', 'listReceived', {}); },
+      /* 从「接收历史」点击文件：在对应编辑器打开 */
+      openReceived: function (name, kind) {
+        return invoke('handoff', 'openReceived', { name: name || '', kind: kind || '' });
+      },
+      listSendCandidates: function () { return invoke('handoff', 'listSendCandidates', {}); },
+      /* 原生状态事件入口：转发为 CustomEvent，页面用 document 监听 */
+      _onStatus: function (event) {
+        if (typeof global.dispatchEvent === 'function') {
+          global.dispatchEvent(new CustomEvent('nw-handoff-status', { detail: event }));
+        }
+      }
+    };
+
+    /* 编辑器页面：接收完成自动加载（原生拦截器注入 __NW_HANDOFF_OPEN，
+       此处 fetch 沙箱文件写入 pending DB，gui 启动时经 getInitialFile 载入）。
+
+       【修复大文件打开成新项目】98.6MB 的 sb3 fetch + 写入 IndexedDB 很慢，
+       GUI 的 index.js 往往先跑起来调 getInitialFile()->takePendingFile()，
+       此时 pending DB 还是空的，于是新建了空项目。这里把整个 fetch+put 过程
+       作为 Promise 暴露到 global.__NW_HANDOFF_READY，takePendingFile() 会先
+       等它完成再读取，确保大文件写入完毕后 GUI 才拿到内容。 */
+    function autoOpenHandoffFile () {
+      var pending = global.__NW_HANDOFF_OPEN;
+      if (!pending || !pending.name) return Promise.resolve(false);
+      if (!NW.storage || typeof NW.storage.putPendingFile !== 'function') return Promise.resolve(false);
+      // 页面本身在 https://neowarp.local/gui/gui.html，origin 根即 rawfile/neowarp/
+      var url = '/handoff-files/' + encodeURIComponent(pending.name);
+      return fetch(url).then(function (r) {
+        if (!r.ok) throw new Error('handoff 文件读取失败（' + r.status + '）');
+        return r.arrayBuffer();
+      }).then(function (buf) {
+        return NW.storage.putPendingFile({ buffer: new Uint8Array(buf), name: pending.name })
+          .then(function () { return true; });
+      }).catch(function (e) {
+        if (NW.util && NW.util.toast) NW.util.toast('自动打开接续文件失败：' + (e && e.message));
+        return false;
+      });
+    }
+    try {
+      var path = global.location && global.location.pathname || '';
+      if (path.indexOf('/gui/gui.html') >= 0 || path.indexOf('/gui/') >= 0) {
+        // 暴露"接续文件已写入 pending DB"的完成信号，供 takePendingFile 等待，
+        // 避免 GUI 抢在大文件写入完成前读取到空值而新建项目。
+        global.__NW_HANDOFF_READY = autoOpenHandoffFile();
+        // 窄工具栏高度（data-toolbar-height）切换后重算舞台尺寸：
+        // CSS 高度变化不触发 window.resize，scratch-gui 的舞台布局会保持旧尺寸
+        // 造成画面错位/黑边。属性变化时补发一次 resize 让 GUI 重排。
+        try {
+          var resizeDebounce = null;
+          new MutationObserver(function () {
+            if (resizeDebounce !== null) clearTimeout(resizeDebounce);
+            resizeDebounce = setTimeout(function () {
+              resizeDebounce = null;
+              global.dispatchEvent(new Event('resize'));
+            }, 80);
+          }).observe(global.document.documentElement, {
+            attributes: true, attributeFilter: ['data-toolbar-height']
+          });
+        } catch (e2) { /* 观察器不可用时依赖手动切换页面 */ }
+      }
+    } catch (e) { /* 非页面环境跳过 */ }
+  })();
+
+  /* ==========================================================================
+   * 鸿蒙专属：碰一碰快速分享 / 隔空传送（Share Kit）
+   *
+   * 仅鸿蒙 HAP 提供。与接续（handoff）、手机预览完全独立：这里只把当前
+   * projects 目录的 sb3/js 项目经系统分享发出去，不占用任何 HTTP/MQTT 会话。
+   * 原生实现见 ets/share/NearShareManager.ets。
+   * ========================================================================== */
+  (function installNearShare () {
+    global.NWNearShare = {
+      available: true,
+      status: function () { return invoke('nearshare', 'status', {}); },
+      listFiles: function () { return invoke('nearshare', 'listFiles', {}); },
+      enable: function (kind) { return invoke('nearshare', 'enable', { kind: kind || 'both' }); },
+      disable: function () { return invoke('nearshare', 'disable', {}); },
+      select: function (name) { return invoke('nearshare', 'select', { name: name || '' }); }
+    };
+  })();
 })(window);

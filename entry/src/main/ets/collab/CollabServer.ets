@@ -105,18 +105,33 @@ export class CollabServer {
     this.opts = opts;
     this.callbacks = cb;
     this.roomId = util.generateRandomUUID(false);
-    this.server = socket.constructTCPSocketServerInstance();
-    this.bindServerEvents(this.server);
-    const addr: socket.NetAddress = { address: '0.0.0.0', port: opts.port };
-    try {
-      await this.server.listen(addr);
-      this.listening = true;
-      this.startHeartbeat();
-      return true;
-    } catch (_e) {
-      this.server = null;
-      return false;
+
+    // 端口候选：用户指定端口优先，被占用时向后试探 9 个端口。
+    // 真机上 8080 常被其它应用占用，固定端口会直接导致「协作用不了」。
+    const requested: number = opts.port > 0 ? opts.port : 8080;
+    const candidates: number[] = [requested];
+    for (let i = 1; i <= 9; i++) {
+      const next: number = requested + i;
+      if (next <= 65535) candidates.push(next);
     }
+    for (let i = 0; i < candidates.length; i++) {
+      const srv: socket.TCPSocketServer = socket.constructTCPSocketServerInstance();
+      this.bindServerEvents(srv);
+      const addr: socket.NetAddress = { address: '0.0.0.0', port: candidates[i] };
+      try {
+        await srv.listen(addr);
+        this.server = srv;
+        // 回写实际端口：邀请地址 / discover 都据此生成，必须与监听端口一致
+        opts.port = candidates[i];
+        this.listening = true;
+        this.startHeartbeat();
+        return true;
+      } catch (_e) {
+        try { await srv.close(); } catch (_ignored) { /* no-op */ }
+      }
+    }
+    this.server = null;
+    return false;
   }
 
   private bindServerEvents(srv: socket.TCPSocketServer): void {

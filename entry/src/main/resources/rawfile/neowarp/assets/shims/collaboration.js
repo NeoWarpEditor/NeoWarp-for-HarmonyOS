@@ -1,0 +1,227 @@
+/* ==========================================================================
+ * CollaborationPreload —— 让上游 collaboration.js 原样运行的鸿蒙适配层
+ *
+ * 上游 Electron 版通过 ipcRenderer.invoke/on 与协作窗口通信（见
+ * src-preload/collaboration.js）。这里用 NW.host 的原生桥（invoke）与
+ * NW.rpc.on 事件总线等价复刻同一份 API，上游渲染脚本零改动。
+ *
+ * 关键差异：Electron 的 startHost/joinConnect 是「发起即返回、结果走事件」，
+ * 而鸿蒙原生 invoke 直接 Promise 返回结果。shim 在 Promise resolve 后主动
+ * 触发对应的 onHostStarted/onJoinConnected 回调，抹平语义差异。
+ * ========================================================================== */
+(function (global) {
+  'use strict';
+
+  var rpc = global.NW && global.NW.rpc;
+
+  function invoke(method, args) {
+    // NWHarmony.invoke 是 harmony-bridge.js 暴露的封装，第三参接收对象（内部自行 JSON.stringify）。
+    // 带就绪重试：shim 先于 harmony-bridge.js 加载，调用时桥可能尚未注入。
+    return new Promise(function (resolve, reject) {
+      var tries = 0;
+      (function attempt() {
+        var bridge = global.NWHarmony;
+        if (bridge && typeof bridge.invoke === 'function') {
+          bridge.invoke('collab', method, args || {}).then(resolve, reject);
+        } else if (++tries > 100) {
+          reject(new Error('collab bridge unavailable'));
+        } else {
+          setTimeout(attempt, 20);
+        }
+      })();
+    });
+  }
+
+  /* ---- 事件订阅表：原生事件名 -> 上游回调名 ---- */
+  var listeners = Object.create(null);
+
+  function on(name, cb) {
+    (listeners[name] || (listeners[name] = [])).push(cb);
+  }
+
+  function fire(name, data) {
+    (listeners[name] || []).forEach(function (cb) {
+      try { cb(data); } catch (e) { /* 单个回调异常不影响其它 */ }
+    });
+  }
+
+  // 订阅原生 collab 事件并转译为上游回调语义
+  if (rpc && typeof rpc.on === 'function') {
+    // 成员加入/离开（主机侧与客户端侧统一）
+    rpc.on('collab', 'member-joined', function (d) {
+      fire('memberJoined', d);
+      fire('clientJoin', d);
+    });
+    rpc.on('collab', 'member-left', function (d) {
+      fire('memberLeft', d);
+      fire('clientLeave', d);
+    });
+    rpc.on('collab', 'chat', function (d) {
+      fire('chatMessage', d);
+    });
+    // 客户端加入成功
+    rpc.on('collab', 'joined', function (d) {
+      fire('joinConnected', {
+        success: true,
+        username: (d && d.nickname) || '',
+        avatar: (d && d.avatar) || '🙂',
+        hostName: (d && d.hostName) || '主机',
+        hostAvatar: (d && d.hostAvatar) || '🏠',
+        onlineCount: (d && d.onlineCount) || 2,
+        members: (d && d.members) || []
+      });
+    });
+    // 协作结束
+    rpc.on('collab', 'left', function (d) {
+      fire('collaborationEnded', { reason: 'connection-lost', detail: (d && d.reason) || '' });
+    });
+    rpc.on('collab', 'collaboration-ended', function (d) {
+      fire('collaborationEnded', d || { reason: 'host-ended' });
+    });
+    rpc.on('collab', 'permission-denied', function (d) {
+      fire('permissionDenied', d);
+    });
+    // 主题变化
+    rpc.on('desktop', 'theme', function (d) {
+      fire('themeChanged', d);
+    });
+  }
+
+  function resolveTheme() {
+    try {
+      var raw = global.localStorage && global.localStorage.getItem('tw:theme');
+      if (raw === 'light' || raw === 'dark') return raw;
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        if (parsed && (parsed.gui === 'light' || parsed.gui === 'dark')) return parsed.gui;
+      }
+      if (global.matchMedia) {
+        return global.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      }
+    } catch (e) { /* 忽略 */ }
+    return 'light';
+  }
+
+  global.CollaborationPreload = {
+    getMode: function () {
+      // 初始视图：优先显式 #collab-mode=host|join；
+      // 其次从原生子窗口注入的 #nwwin=collaboration-host|join 判定（编辑器入口打开）。
+      // 缺省 join。
+      var mode = 'join';
+      try {
+        var hash = String(global.location.hash || '');
+        var m = hash.match(/collab-mode=(host|join)/);
+        if (m) {
+          mode = m[1];
+        } else {
+          var w = hash.match(/nwwin=collaboration-(host|join)/);
+          if (w) mode = w[1];
+        }
+      } catch (e) { /* 忽略 */ }
+      return Promise.resolve(mode);
+    },
+
+    getTheme: function () { return Promise.resolve(resolveTheme()); },
+
+    getLocalIP: function () {
+      return invoke('getLocalIP', {}).then(function (r) {
+        return (r && r.ip) || '127.0.0.1';
+      }).catch(function () { return '127.0.0.1'; });
+    },
+
+    discoverSessions: function (port) {
+      // 鸿蒙端局域网发现能力有限：返回本机房间（如已开房），否则空列表
+      return invoke('discover', { port: port || 8080 }).then(function (r) {
+        var rooms = (r && r.rooms) || [];
+        var sessions = rooms.map(function (room) {
+          return {
+            ip: room.ip || '',
+            port: room.port || port || 8080,
+            hostName: room.hostName || room.nickname || '主机',
+            avatar: room.avatar || '🏠',
+            onlineCount: room.onlineCount || 1
+          };
+        });
+        return { success: true, sessions: sessions };
+      }).catch(function () { return { success: false, sessions: [] }; });
+    },
+
+    startHost: function (password, port, permissions, nickname, avatar) {
+      var info = {
+        password: password || '',
+        port: port || 8080,
+        permissions: JSON.stringify(permissions || {}),
+        hostName: nickname || '主机',
+        hostAvatar: avatar || '🏠'
+      };
+      return invoke('startHost', info).then(function (r) {
+        // 原生直接返回房间信息 → 主动触发 onHostStarted
+        var okFlag = !!(r && (r.id || r.port || r.success !== false));
+        fire('hostStarted', {
+          success: okFlag,
+          error: okFlag ? '' : ((r && r.error) || '启动失败'),
+          nickname: nickname || '主机',
+          avatar: avatar || '🏠',
+          onlineCount: 1,
+          members: [{ username: nickname || '主机', avatar: avatar || '🏠', isSelf: true }],
+          address: (r && r.ip) || ''
+        });
+        return r;
+      }).catch(function (e) {
+        fire('hostStarted', { success: false, error: (e && e.message) || '启动失败' });
+        throw e;
+      });
+    },
+
+    joinConnect: function (ip, port, password, nickname, avatar) {
+      return invoke('join', {
+        ip: ip, port: port || 8080, password: password || '',
+        nickname: nickname || '协作者', avatar: avatar || '🙂'
+      }).then(function (r) {
+        // 成功事件也由原生 'joined' 推送；这里兜底触发一次
+        fire('joinConnected', {
+          success: true,
+          username: nickname || '协作者',
+          avatar: avatar || '🙂',
+          hostName: (r && r.hostName) || '主机',
+          hostAvatar: (r && r.hostAvatar) || '🏠',
+          onlineCount: (r && r.onlineCount) || 2,
+          members: (r && r.members) || []
+        });
+        return r;
+      }).catch(function (e) {
+        fire('joinConnected', { success: false, error: (e && e.message) || '连接失败' });
+        throw e;
+      });
+    },
+
+    endHost: function () { return invoke('endHost', {}); },
+    leave: function () { return invoke('leave', {}); },
+    sendMessage: function (text) { return invoke('sendChat', { text: text }); },
+
+    closeWindow: function () {
+      if (global.NWHarmony && typeof global.NWHarmony.close === 'function') {
+        global.NWHarmony.close();
+      } else if (global.NW && global.NW.host && global.NW.host.call) {
+        global.NW.host.call('window', 'close', {});
+      } else {
+        global.close && global.close();
+      }
+    },
+
+    /* ---- 事件订阅 API ---- */
+    onHostStarted: function (cb) { on('hostStarted', cb); },
+    onJoinConnected: function (cb) { on('joinConnected', cb); },
+    onChatMessage: function (cb) { on('chatMessage', cb); },
+    onClientJoin: function (cb) { on('clientJoin', cb); },
+    onClientLeave: function (cb) { on('clientLeave', cb); },
+    onMemberJoined: function (cb) { on('memberJoined', cb); },
+    onMemberLeft: function (cb) { on('memberLeft', cb); },
+    onCollaborationEnded: function (cb) { on('collaborationEnded', cb); },
+    onPermissionDenied: function (cb) { on('permissionDenied', cb); },
+    onFocusChat: function (cb) { on('focusChat', cb); },
+    onEndRequested: function (cb) { on('endRequested', cb); },
+    onLeaveRequested: function (cb) { on('leaveRequested', cb); },
+    onThemeChanged: function (cb) { on('themeChanged', cb); }
+  };
+})(window);

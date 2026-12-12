@@ -1,0 +1,23 @@
+// HarmonyOS API26 文件打开关联：自定义 UTD 类型声明。
+// 华为文档《如何处理自定义文件类型》：TypeId 必须为 bundleName + 类型名，
+// FilenameExtensions 必须以 . 开头；module.json5 的 skills.uris.type 使用这里的 TypeId。
+{
+  "UniformDataTypeDeclarations": [
+    {
+      "TypeId": "org.neowarp.harmony.scratch",
+      "BelongingToTypes": ["general.file"],
+      "FilenameExtensions": [".sb3", ".viewsb3", ".np1"],
+      "MIMETypes": ["application/x-scratch.sb3", "application/x-neowarp.viewsb3", "application/x-scratch.np1"],
+      "Description": "Scratch / NeoWarp 项目文件",
+      "ReferenceURL": "https://neowarp.org"
+    },
+    {
+      "TypeId": "org.neowarp.harmony.packager",
+      "BelongingToTypes": ["general.file"],
+      "FilenameExtensions": [".npnp"],
+      "MIMETypes": ["application/x.neowarp.npnp"],
+      "Description": "NeoWarp 打包项目文件",
+      "ReferenceURL": "https://neowarp.org"
+    }
+  ]
+}

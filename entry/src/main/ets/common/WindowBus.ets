@@ -38,4 +38,15 @@ export class WindowBus {
       });
     });
   }
+
+  /** 定向注入：只发给指定窗口（如编辑器保存后只清自己的 dirty 标记） */
+  sendTo(id: string, script: string): void {
+    const controller = this.controllers.get(id);
+    if (controller === undefined) {
+      return;
+    }
+    controller.runJavaScript(script).catch((_e: Object): void => {
+      // 页面尚未就绪时丢弃
+    });
+  }
 }

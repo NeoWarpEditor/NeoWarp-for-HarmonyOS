@@ -13,20 +13,24 @@
 import { webview } from '@kit.ArkWeb';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
+import { fileIo as fs } from '@kit.CoreFileKit';
 import { NativeServices } from './NativeServices';
 import { PerformanceManager } from '../common/PerformanceManager';
 import { WindowBus } from '../common/WindowBus';
+import { HandoffManager } from '../handoff/HandoffManager';
 import {
   DeviceSnapshot, TaskStats, SpriteStat,
   ALLOWED_BRIDGE_METHODS, OFFLINE_CSP, RAWFILE_ROOT,
   VIRTUAL_ORIGIN, ASSET_CDN_HOSTS, EXTENSION_HOSTS,
-  errEnvelope, BRIDGE_ERR_UNKNOWN_METHOD, BRIDGE_ERR_OFFLINE
+  errEnvelope, BRIDGE_ERR_UNKNOWN_METHOD, BRIDGE_ERR_OFFLINE, BRIDGE_ERR_IO, BRIDGE_ERR_BAD_ARGS
 } from '../common/Constants';
 
 const CACHE_LIMIT: number = 96;
 const TEXT_TYPES: string[] = [
   '.html', '.js', '.css', '.json', '.svg', '.txt', '.webmanifest', '.map', '.wasm'
 ];
+/** 接续沙箱文件经虚拟域名伺服的最大体积（与协议 sb3 上限一致） */
+const HANDOFF_FILE_MAX_BYTES: number = 512 * 1024 * 1024;
 
 interface AssetManifest {
   version: string;
@@ -56,15 +60,75 @@ export class HarmonyBridge {
     this.perf = perf;
   }
 
-  /** javaScriptProxy 暴露的唯一方法（asyncMethodList: ['invoke']） */
-  async invoke(ns: string, method: string, argsJson: string): Promise<string> {
-    const key: string = ns + '.' + method;
-    if (!ALLOWED_BRIDGE_METHODS.includes(key)) {
-      return JSON.stringify(errEnvelope(BRIDGE_ERR_UNKNOWN_METHOD, 'method not whitelisted: ' + key));
+  /**
+   * javaScriptProxy 暴露的唯一方法（asyncMethodList: ['invoke']）。
+   *
+   * 【根因修复 · 双通道返回】
+   * 华为开发者文档明确：javaScriptProxy 的 asyncMethodList 方法「无法获取返回值」，
+   * JS 侧 .then() 拿到的是 0 而非 ArkTS return 的 JSON —— 这正是真机
+   * 接续/协作/任务管理器「[0] 原生服务暂不可用」的根因（编辑器 CPU/RAM 走
+   * runJavaScript 事件推送故正常）。参数也可能被 ArkWeb 打包成数组。
+   *
+   * 因此采用双通道：
+   *  1) 主通道：处理完后用 runJavaScript 把 envelope 推回 Web 的
+   *     window.__nwBridgeResolve(requestId, json)，Web 侧按 requestId 配对 Promise；
+   *     这是与编辑器 CPU/RAM 相同的、真机已证明可靠的通道。
+   *  2) 兼容通道：仍有 return（供部分版本能从 Promise 拿到返回值时使用）。
+   *
+   * 参数兼容：数组打包 invoke(['ns','method','{}','reqId']) 与
+   * 独立参数 invoke('ns','method','{}','reqId') 两种形态都解包。
+   */
+  async invoke(p1: string[] | string, p2?: string, p3?: string, p4?: string): Promise<string> {
+    let ns: string = '';
+    let method: string = '';
+    let argsJson: string = '{}';
+    let requestId: string = '';
+    if (Array.isArray(p1)) {
+      ns = p1.length > 0 ? String(p1[0]) : '';
+      method = p1.length > 1 ? String(p1[1]) : '';
+      argsJson = p1.length > 2 ? String(p1[2]) : '{}';
+      requestId = p1.length > 3 ? String(p1[3]) : '';
+    } else {
+      ns = typeof p1 === 'string' ? p1 : '';
+      method = typeof p2 === 'string' ? p2 : '';
+      argsJson = typeof p3 === 'string' ? p3 : '{}';
+      requestId = typeof p4 === 'string' ? p4 : '';
     }
-    const args: string = argsJson === undefined || argsJson === null ? '{}' : argsJson;
-    const envelope = await this.services.dispatch(key, args);
-    return JSON.stringify(envelope);
+    let resultJson: string;
+    try {
+      if (ns.length === 0 || method.length === 0) {
+        resultJson = JSON.stringify(errEnvelope(BRIDGE_ERR_BAD_ARGS, 'ns/method must be non-empty string'));
+      } else {
+        const key: string = ns + '.' + method;
+        if (!ALLOWED_BRIDGE_METHODS.includes(key)) {
+          resultJson = JSON.stringify(errEnvelope(BRIDGE_ERR_UNKNOWN_METHOD, 'method not whitelisted: ' + key));
+        } else {
+          const args: string = argsJson.length > 0 ? argsJson : '{}';
+          const envelope = await this.services.dispatch(key, args);
+          resultJson = envelope === undefined || envelope === null
+            ? JSON.stringify(errEnvelope(BRIDGE_ERR_IO, 'dispatch returned no envelope'))
+            : JSON.stringify(envelope);
+        }
+      }
+    } catch (e) {
+      const err = e as Error;
+      const message: string = err !== undefined && err.message ? err.message : 'native dispatch error';
+      try {
+        resultJson = JSON.stringify(errEnvelope(BRIDGE_ERR_IO, message));
+      } catch (_ignored) {
+        resultJson = '{"ok":false,"code":2001,"message":"native dispatch error","data":""}';
+      }
+    }
+    // 主通道：runJavaScript 推回结果（真机唯一可靠通道）
+    if (requestId.length > 0) {
+      const script: string =
+        'if (window.__nwBridgeResolve) {' +
+        'window.__nwBridgeResolve(' + JSON.stringify(requestId) + ',' + JSON.stringify(resultJson) + ');' +
+        '}';
+      this.controller.runJavaScript(script).catch((_e: Object) => { /* Web 未就绪时丢弃 */ });
+    }
+    // 兼容通道：仍返回结果字符串
+    return resultJson;
   }
 
   /** 反向事件推送：Web 侧 NWHost.emit 已由 30-host.js 注册 */
@@ -162,6 +226,12 @@ export class HarmonyBridge {
     // 2) 扩展托管域名（turbowarp/neowarp extensions）→ extensions/**
     if (this.isExtensionUrl(url)) {
       return this.respondAsset(this.extensionPath(url));
+    }
+
+    // 2.5) 接续接收文件：neowarp.local/handoff-files/<name> → 沙箱 filesDir/handoff/<name>
+    //      编辑器通过该路径流式加载接收的 sb3/js（避免 base64 过桥的体积与内存问题）
+    if (url.indexOf('/handoff-files/') >= 0) {
+      return this.respondHandoffFile(url);
     }
 
     // 3) 本页面虚拟域名及任何含 neowarp/ 的本地 URL → rawfile 相对路径
@@ -332,6 +402,75 @@ export class HarmonyBridge {
     return path;
   }
 
+  /**
+   * 伺服接续接收的沙箱文件（编辑器自动加载接收项目用）。
+   * 只允许 basename，杜绝路径穿越；响应 no-store 防止旧内容缓存。
+   */
+  private respondHandoffFile(url: string): WebResourceResponse | null {
+    let name: string = url.substring(url.indexOf('/handoff-files/') + '/handoff-files/'.length);
+    const query: number = name.indexOf('?');
+    if (query >= 0) name = name.substring(0, query);
+    const slash: number = name.lastIndexOf('/');
+    if (slash >= 0) name = name.substring(slash + 1);
+    try {
+      name = decodeURIComponent(name);
+    } catch (_e) { /* 保留原名 */ }
+    if (name.length === 0 || name.indexOf('..') >= 0 || name.indexOf('\\') >= 0) {
+      return this.emptyResponse();
+    }
+    const path: string = `${HandoffManager.get().saveDir()}/${name}`;
+    try {
+      const stat = fs.statSync(path);
+      if (stat.size <= 0 || stat.size > HANDOFF_FILE_MAX_BYTES) {
+        return this.emptyResponse();
+      }
+      // 【0.0.11 修复分块读取写错 buffer】fs.readSync 单次不保证读满整个文件，
+      // 必须按 offset 分块循环读满。旧实现有两处致命 bug：
+      //   1) 整块时用 buffer.slice(position, position+take) 造了一个「拷贝」，
+      //      readSync 写入的是这个临时 buffer，循环结束后被丢弃，目标 buffer
+      //      对应区段仍是全 0 → 除最后一块外所有数据丢失，zip 必然损坏；
+      //   2) readSync 的 options.offset 是「文件内读取偏移」而非「buffer 内写入偏移」，
+      //      旧实现把 position 同时当两者用，语义错误。
+      // 正确做法：只用一个目标 buffer，用 Uint8Array 子视图指向其对应区段，
+      // readSync 的 options.offset 传文件内偏移 position，数据直接落入目标 buffer。
+      const buffer: ArrayBuffer = new ArrayBuffer(stat.size);
+      const file = fs.openSync(path, fs.OpenMode.READ_ONLY);
+      // readSync 的 options.offset 是「写入 buffer 的偏移」，文件从当前偏移顺序读，
+      // 读取后文件指针自动前进 readLen。因此 position 同时作为写入偏移与已读计数，
+      // 数据是顺序拼进同一个 buffer 的，全程无拷贝、无 slice。
+      let position: number = 0;
+      const chunk: number = 4 * 1024 * 1024;
+      while (position < stat.size) {
+        const take: number = Math.min(chunk, stat.size - position);
+        const readLen: number = fs.readSync(file.fd, buffer, {
+          offset: position, length: take
+        });
+        if (readLen <= 0) break; // 提前 EOF，避免死循环
+        position += readLen;
+      }
+      fs.closeSync(file);
+      const response = new WebResourceResponse();
+      response.setResponseMimeType('application/octet-stream');
+      response.setResponseHeader([
+        { headerKey: 'Access-Control-Allow-Origin', headerValue: '*' },
+        { headerKey: 'Cache-Control', headerValue: 'no-store' },
+        { headerKey: 'X-NeoWarp-Handoff-File', headerValue: name }
+      ]);
+      // 【0.0.12 根因修复】接续文件是 sb3（ZIP）等二进制，绝不能设文本编码。
+      // 一旦调用 UTF-8 编码设置，ArkWeb 会把字节按 UTF-8 解码成字符串，
+      // ZIP 的 0x50 0x4B 等字节被替换字符 \uFFFD 破坏，编辑器拿到的就是乱码，
+      // JSON.parse 报错 "Unexpected token ... is not valid JSON"（真机截图实证）。
+      // 与 respondAsset 的二进制分支保持一致：直接传 ArrayBuffer，不设 encoding。
+      response.setResponseData(buffer);
+      response.setResponseCode(200);
+      response.setReasonMessage('OK');
+      response.setResponseIsReady(true);
+      return response;
+    } catch (_e) {
+      return this.emptyResponse();
+    }
+  }
+
   private respondAsset(relative: string): WebResourceResponse | null {
     const full: string = RAWFILE_ROOT + relative;
     let bytes: Uint8Array | undefined = this.cache.get(full);
@@ -361,7 +500,26 @@ export class HarmonyBridge {
     if (this.isTextAsset(relative)) {
       // 文本资源：按 UTF-8 解码为字符串（索引 HTML/JS/CSS/JSON/SVG 等）
       response.setResponseEncoding('utf-8');
-      response.setResponseData(this.textFromBytes(bytes));
+      let text: string = this.textFromBytes(bytes);
+      // 编辑器页面：注入接续待打开文件（接收完成自动加载）。
+      // 【0.0.11 根因修复】注入点必须在 harmony-bridge.js 之前！
+      // gui.html 中 <script src="harmony-bridge.js"> 是同步脚本，浏览器解析到它时
+      // 立即执行 installHandoff()，其中 autoOpenHandoffFile() 同步读取
+      // window.__NW_HANDOFF_OPEN。若注入点放在 </head> 前（harmony-bridge.js 之后），
+      // 读取时该变量尚不存在 → return false → pending DB 从未写入 → GUI 新建空项目。
+      // 因此把 payload 插到 <head> 之后、所有 <script> 之前，保证消费时变量已就绪。
+      if (relative === 'gui/gui.html') {
+        const pending = HandoffManager.get().peekPendingOpen();
+        if (pending !== null) {
+          const payload: string =
+            `<script>window.__NW_HANDOFF_OPEN={name:${JSON.stringify(pending.name)},` +
+            `kind:${JSON.stringify(pending.kind)}};</script>`;
+          const headOpen: number = text.indexOf('<head>');
+          const insertAt: number = headOpen >= 0 ? headOpen + '<head>'.length : 0;
+          text = text.substring(0, insertAt) + payload + text.substring(insertAt);
+        }
+      }
+      response.setResponseData(text);
     } else {
       // 二进制资源：直接传 ArrayBuffer，保持字节原样（PNG/JPG/WEBP/字体/音频/WASM/ZIP）
       // 若误用 UTF-8 解码，0x89PNG 等字节会被替换字符破坏，导致所有图片/图标/声音加载失败。

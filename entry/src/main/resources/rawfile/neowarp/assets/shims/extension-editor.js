@@ -58,10 +58,32 @@
     return handle.getFile().then(function (file) { return file.text(); });
   }
 
+  /* 保存成功后把 js 内容同步一份到原生沙箱 projects 目录并置为 currentFilePath。
+     扩展编辑器的文件存于 IndexedDB(vfs) 或用户目录，原生 listSendCandidates 扫不到，
+     导致「发送到手机」反复提示"请先保存"。同步后用 bytesToBase64 过桥（file 桥收 base64）。 */
+  function syncHandoffCandidate (name, content) {
+    try {
+      var bridge = global.NWHarmony;
+      if (!bridge || typeof bridge.invoke !== 'function') return;
+      var bytes = new TextEncoder().encode(String(content || ''));
+      bridge.invoke('fs', 'cacheSendFile', { name: name || 'extension.js', data: bytesToBase64(bytes) })
+        .catch(function () { /* 同步失败不影响保存本身 */ });
+    } catch (e) { /* 非桥环境忽略 */ }
+  }
+
+  function bytesToBase64 (bytes) {
+    var CHUNK = 0x8000, binary = '';
+    for (var i = 0; i < bytes.length; i += CHUNK) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + CHUNK, bytes.length)));
+    }
+    return btoa(binary);
+  }
+
   function writeFileRef (ref, name, content) {
     if (isVfsRef(ref)) {
       vfsCache.set(ref, content);
       return storage.vfsPut(ref, content).then(function () {
+        syncHandoffCandidate(name, content);
         return { path: ref, name: name };
       });
     }
@@ -70,6 +92,7 @@
     return handle.createWritable().then(function (writable) {
       return writable.write(content).then(function () { return writable.close(); });
     }).then(function () {
+      syncHandoffCandidate(name, content);
       return { path: ref, name: name };
     }).catch(function (error) {
       return { error: '写入失败：' + ((error && error.message) || error) };
@@ -171,17 +194,28 @@
     }).catch(function () { return null; });
   }
 
+  // 界面语言：优先系统语言，中文环境（zh*）视为中文，其余也默认中文
+  // （HarmonyOS 离线包面向中文用户；此前未返回该字段导致 AI 面板/扩展编辑器
+  //  一律回退到英文，表现为「扩展编辑器没适配中文」）。
+  function resolveLocale () {
+    var lang = '';
+    try { lang = String(global.navigator && global.navigator.language || ''); } catch (e) { lang = ''; }
+    if (/^en\b/i.test(lang)) return 'en-US';
+    return 'zh-CN';
+  }
+
   function buildInitial () {
+    var locale = resolveLocale();
     var params = new URLSearchParams(global.location.search);
     if (params.get('file')) {
       try {
-        return Promise.resolve({ file: JSON.parse(decodeURIComponent(params.get('file'))) });
+        return Promise.resolve({ file: JSON.parse(decodeURIComponent(params.get('file'))), locale: locale });
       } catch (e) {
-        return Promise.resolve({ file: null, error: '参数解析失败' });
+        return Promise.resolve({ file: null, error: '参数解析失败', locale: locale });
       }
     }
     return takeInitialFiles().then(function (file) {
-      return { file: file, memoryFiles: pendingExternalFiles.slice() };
+      return { file: file, memoryFiles: pendingExternalFiles.slice(), locale: locale };
     });
   }
 
@@ -209,12 +243,14 @@
           return writeFileRef(ref, handle.name || name, content);
         }).catch(function (error) {
           if (error && error.name === 'AbortError') return null;
-          // 浏览器不支持或用户拒绝时退回下载
+          // 浏览器不支持或用户拒绝时退回下载；仍同步接续候选，避免「保存后仍提示保存」
           downloadText(name, content);
+          syncHandoffCandidate(name, content);
           return { path: makeVfsRef(name), name: name, downloaded: true };
         });
       }
       downloadText(name, content);
+      syncHandoffCandidate(name, content);
       return Promise.resolve({ path: makeVfsRef(name), name: name, downloaded: true });
     },
 
@@ -324,6 +360,15 @@
 
     /* --------------------------- AI 面板弹出/停靠 --------------------------- */
     popoutAi: function (popoutState) {
+      // AI 弹窗的 locale 取宿主扩展编辑器的语言（见 ai-panel.js 的 getPopoutInitial）。
+      // 此前 state 不含 locale，弹窗一律回退英文，表现为「扩展编辑器 AI 全英文」。
+      var state = popoutState || {};
+      if (typeof state === 'object') {
+        var withLocale = {};
+        Object.keys(state).forEach(function (k) { withLocale[k] = state[k]; });
+        withLocale.locale = resolveLocale();
+        popoutState = withLocale;
+      }
       return extepopCall('open', [popoutState], 10000).then(function (result) {
         return !!result;
       });
@@ -343,6 +388,56 @@
 
     sendEditorResponse: function (requestId, result) {
       return extepopCall('respondEditor', [requestId, result], 10000);
+    },
+
+    /* --------------------------- 同步上游 2.5.0 新增能力 --------------------------- */
+    // 扩展编辑器「接续」：走原生方向选择（发送到电脑 / 发送到手机）。
+    // 【0.0.15】失败时 toast 错误，避免「点了没反应」；与 Scratch 编辑器一致。
+    openHandoff: function () {
+      if (global.NWHandoff && typeof global.NWHandoff.chooseAndSend === 'function') {
+        return Promise.resolve(global.NWHandoff.chooseAndSend()).then(function (r) {
+          if (r && !r.cancelled && r.error && global.NW && global.NW.util && global.NW.util.toast) {
+            global.NW.util.toast(r.error);
+          }
+          return !!(r && r.success && !r.cancelled);
+        }).catch(function () { return false; });
+      }
+      return Promise.resolve(false);
+    },
+
+    // 积木预览弹窗：打开独立子窗口，停靠面板由 blocks-render.js 本地渲染
+    popoutBlocks: function () {
+      if (rpc.isAvailable()) {
+        return rpc.call('extepop', 'popoutBlocks', []).catch(function () { return false; });
+      }
+      return Promise.resolve(false);
+    },
+    onBlocksPopoutClosed: function (callback) {
+      rpc.on('extepop', 'blocksPopoutClosed', callback);
+    },
+    getBlocksInfo: function () {
+      if (rpc.isAvailable()) {
+        return rpc.call('extepop', 'getBlocksInfo', []).catch(function () {
+          return { ok: true, extensions: [] };
+        });
+      }
+      return Promise.resolve({ ok: true, extensions: [] });
+    },
+
+    // 积木预览弹窗侧（blocks-preview.html）：初始化信息 + 取积木数据
+    getBlocksPopoutInitial: function () {
+      return Promise.resolve({ locale: resolveLocale() });
+    },
+    onBlocksPopoutInit: function (callback) {
+      rpc.on('extepop', 'blocksPopoutInit', callback);
+    },
+    popoutGetBlocks: function () {
+      if (rpc.isAvailable()) {
+        return rpc.call('extepop', 'getBlocksInfo', []).catch(function () {
+          return { ok: true, extensions: [] };
+        });
+      }
+      return Promise.resolve({ ok: true, extensions: [] });
     },
 
     closeWindow: function () {

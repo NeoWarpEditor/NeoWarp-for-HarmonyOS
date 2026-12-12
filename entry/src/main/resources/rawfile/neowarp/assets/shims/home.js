@@ -176,11 +176,25 @@
       return Promise.resolve(true);
     },
 
+    /* 多设备协同「接续」：三端互传入口。
+       打开接续窗口（本机收发 + 扫码接续客户端） */
+    openHandoff: function () {
+      NW.openRoute('handoff');
+      return Promise.resolve(true);
+    },
+
+    /* 鸿蒙专属碰一碰/隔空传送由原生常驻监听，无需 Web 入口。 */
+
+    /* 手机预览：复用上游产物窗口 */
+    openMobilePreview: function () {
+      NW.openRoute('mobile-preview');
+      return Promise.resolve(true);
+    },
+
     /* SOLO 与 AI 助手共用同一个页面（桌面版只是用不同协议区分窗口），
-       网页版直接打开 AI 助手窗口，自主建站能力需要有编辑器上下文时才可用 */
+       鸿蒙版可直接与 AI 对话协作，无需提示先打开编辑器 */
     openSolo: function () {
       NW.openRoute('ai-assistant', { title: 'NeoWarp SOLO' });
-      util.toast('SOLO 自主建站需先打开编辑器；网页版可直接与 AI 对话协作');
       return Promise.resolve(true);
     },
     /* 多人协作：鸿蒙版复刻桌面版内置信令服务器，弹独立子窗口。

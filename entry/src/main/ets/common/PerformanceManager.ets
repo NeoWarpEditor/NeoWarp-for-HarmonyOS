@@ -119,16 +119,28 @@ export class PerformanceManager {
     let threadCount: number = 1;
 
     try {
-      // API 26: hidebug.getCpuUsage() 返回的是比例（0.5 表示 50%），
-      // 而 task-manager 以百分比展示，需 ×100，否则 CPU 常年显示 0~1。
-      cpuPercent = hidebug.getCpuUsage() * 100;
+      // 鸿蒙系统专属 API（PerformanceAnalysisKit · HiDebug，起始版本 12 / API 26 可用）：
+      //  - getSystemCpuUsage() 返回系统级 CPU 使用率（比例，0.2879 表示 28.79%）。
+      //    旧实现误用 getCpuUsage()（应用进程级），导致 CPU 常年接近 0。
+      //  - getSystemMemInfo() 返回系统内存（KB）：totalMem / freeMem / availableMem。
+      //    旧实现用 totalMem-freeMem 且只报进程量级，任务管理器显示 RAM 25MB 明显偏小；
+      //    改用 availableMem 计算「已用 = 总量 - 可用」，与系统设置里的内存口径一致。
+      // 两个接口涉及跨进程通信，采样间隔已在策略里限制（≥1s），不在高频路径。
+      cpuPercent = hidebug.getSystemCpuUsage() * 100;
       const mem = hidebug.getSystemMemInfo();
       const totalKB: number = Number(mem.totalMem);
-      const freeKB: number = Number(mem.freeMem);
+      const availableKB: number = Number(mem.availableMem) > 0
+        ? Number(mem.availableMem) : Number(mem.freeMem);
       totalMB = Math.floor(totalKB / 1024);
-      usedMB = Math.floor((totalKB - freeKB) / 1024);
-      // API 26 未暴露进程线程数接口，task-manager 该字段保守取主线程数
-      threadCount = 1;
+      usedMB = Math.floor((totalKB - availableKB) / 1024);
+      // 应用线程数：getAppThreadCpuUsage() 返回所有线程，取其长度即进程线程数。
+      // 该接口同样为鸿蒙专属；不可用时保守取 1，不影响系统级指标。
+      try {
+        const appThreads = hidebug.getAppThreadCpuUsage();
+        threadCount = appThreads.length > 0 ? appThreads.length : 1;
+      } catch (_te) {
+        threadCount = 1;
+      }
     } catch (_e) {
       // 计量接口不可用时退化为差分估算，不抛异常到 Web 层
       const elapsed: number = this.lastSampleTime > 0 ? (now - this.lastSampleTime) : 1000;

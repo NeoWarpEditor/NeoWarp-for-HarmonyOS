@@ -111,9 +111,17 @@ if (!exists(site)) {
 
 /* -------------------------- 2. 全量拷贝 -------------------------- */
 ensure(OUT);
-// 清理旧产物（保留 assets/harmony-bridge.js 源）
+// 清理旧产物（保留 assets/harmony-bridge.js 源、handoff/ 鸿蒙接续页面）：
+// handoff 目录是鸿蒙版自研（协议 v1 三端融合 UI + 二维码库），
+// 上游 dist-web 没有，重建时必须原样保留。
+const HANDOFF_PRESERVE = path.join(OUT, 'handoff');
+let handoffBackup = null;
+if (exists(HANDOFF_PRESERVE)) {
+  handoffBackup = fs.mkdtempSync('/tmp/neowarp-handoff-');
+  copyTree(HANDOFF_PRESERVE, handoffBackup);
+}
 for (const entry of fs.readdirSync(OUT)) {
-  if (entry === 'assets') continue;
+  if (entry === 'assets' || entry === 'handoff') continue;
   fs.rmSync(path.join(OUT, entry), {recursive: true, force: true});
 }
 
@@ -121,6 +129,13 @@ if (mode === 'full') {
   copyTree(site, OUT);
 } else {
   buildSubset();
+}
+
+// handoff 目录还原（含 qrcode.min.js 与手工注入的 bridge 引用）
+if (handoffBackup !== null) {
+  if (exists(HANDOFF_PRESERVE)) fs.rmSync(HANDOFF_PRESERVE, {recursive: true, force: true});
+  copyTree(handoffBackup, HANDOFF_PRESERVE);
+  fs.rmSync(handoffBackup, {recursive: true, force: true});
 }
 
 /* -------------------------- 3. 注入桥接层与 CSP -------------------------- */

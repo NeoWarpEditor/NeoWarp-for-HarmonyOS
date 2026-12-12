@@ -42,16 +42,13 @@
             "actions": ["action.system.home"]
           },
           {
+            // 华为文档《拉起文件处理类应用》：文件管理器“打开方式”按 UTD 匹配。
+            // .sb3/.viewsb3/.np1/.npnp 用本应用 utd.json5 自定义类型；.js 用预置类型。
             "actions": ["ohos.want.action.viewData"],
-            "entities": ["entity.system.default"],
             "uris": [
-              { "scheme": "file", "type": "application/x.scratch.sb3", "linkFeature": "FileOpen" },
-              { "scheme": "file", "type": "application/x.scratch.sb2", "linkFeature": "FileOpen" },
-              { "scheme": "file", "type": "application/x.scratch.sb", "linkFeature": "FileOpen" },
-              { "scheme": "file", "type": "application/x.scratch.np1", "linkFeature": "FileOpen" },
-              { "scheme": "file", "type": "application/x.neowarp.npnp", "linkFeature": "FileOpen" },
-              { "scheme": "file", "type": "application/x.neowarp.viewsb3", "linkFeature": "FileOpen" },
-              { "scheme": "file", "type": "text/javascript", "linkFeature": "FileOpen" }
+              { "scheme": "file", "type": "org.neowarp.harmony.scratch", "linkFeature": "FileOpen" },
+              { "scheme": "file", "type": "org.neowarp.harmony.packager", "linkFeature": "FileOpen" },
+              { "scheme": "file", "type": "general.java-script", "linkFeature": "FileOpen" }
             ]
           }
         ]
@@ -69,6 +66,14 @@
       {
         "name": "ohos.permission.GET_NETWORK_INFO",
         "reason": "$string:perm_internet",
+        "usedScene": {
+          "abilities": ["EntryAbility"],
+          "when": "inuse"
+        }
+      },
+      {
+        "name": "ohos.permission.GET_WIFI_INFO",
+        "reason": "$string:perm_wifi_info",
         "usedScene": {
           "abilities": ["EntryAbility"],
           "when": "inuse"

@@ -9,7 +9,7 @@
  *  - 折叠切换只更新 Runtime.snapshot，不重建任何 Web 组件
  */
 
-import { UIAbility, Want, AbilityConstant } from '@kit.AbilityKit';
+import { UIAbility, Want, AbilityConstant, Configuration } from '@kit.AbilityKit';
 import { window, display } from '@kit.ArkUI';
 import { webview } from '@kit.ArkWeb';
 import { common } from '@kit.AbilityKit';
@@ -18,6 +18,8 @@ import { HarmonyBridge } from '../bridge/HarmonyBridge';
 import { Runtime } from '../common/Runtime';
 import { DeviceProfile } from '../common/DeviceProfile';
 import { SubWindowManager } from '../window/SubWindowManager';
+import { HandoffManager } from '../handoff/HandoffManager';
+import { NearShareManager } from '../share/NearShareManager';
 
 export default class EntryAbility extends UIAbility {
   private runtime: Runtime = Runtime.get();
@@ -43,8 +45,11 @@ export default class EntryAbility extends UIAbility {
   onNewWant(want: Want, _launchParam: AbilityConstant.LaunchParam): void {
     if (want.uri !== undefined && want.uri.length > 0) {
       this.runtime.pendingOpenUri = want.uri;
-      if (this.runtime.webReady && this.runtime.bridge !== null) {
-        this.runtime.bridge.emit('native', 'openUri', JSON.stringify({ uri: want.uri }));
+      if (this.runtime.webReady) {
+        // 热启动：文件管理器再次打开文件时直接导入并打开对应编辑器
+        const uri: string = want.uri;
+        this.runtime.pendingOpenUri = '';
+        HandoffManager.get().importExternalFile(uri);
       }
     }
   }
@@ -96,6 +101,16 @@ export default class EntryAbility extends UIAbility {
 
       SubWindowManager.get().attach(windowStage, this.context as common.UIAbilityContext, win);
 
+      // 接续管理器：应用版本随全局版本更新；UIContext 用于原生确认框
+      const handoff: HandoffManager = HandoffManager.get();
+      handoff.attach(this.context as common.UIAbilityContext, win.getUIContext(), '0.0.4');
+
+      // 鸿蒙专属碰一碰/隔空传送：绑定主窗口 id 后立即常驻注册监听。
+      // 用户无需进入任何页面或点击按钮，应用运行期间始终可触发分享。
+      NearShareManager.get().attach(
+        this.context as common.UIAbilityContext, win.getWindowProperties().id);
+      NearShareManager.get().enable('both');
+
       const rect = win.getWindowProperties().windowRect;
       this.refreshSnapshot(px2vp(rect.width), px2vp(rect.height));
 
@@ -126,6 +141,17 @@ export default class EntryAbility extends UIAbility {
     // 不向 Web 注入形态/主题事件，保持与 Windows 版一致的界面来源
   }
 
+  /**
+   * 系统深浅色变化（用户切系统主题 / 定时自动切换）：当应用颜色模式为跟随系统
+   * （COLOR_MODE_NOT_SET）时，把实际值广播给所有 ArkWeb，使「跟随系统」实时生效。
+   */
+  onConfigurationUpdate(config: Configuration): void {
+    const services: NativeServices | null = this.runtime.services;
+    if (services !== null) {
+      services.notifySystemColorChanged(config);
+    }
+  }
+
   onForeground(): void {
     this.runtime.perf.onForeground();
     if (this.runtime.bridge !== null) {
@@ -145,6 +171,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onWindowStageDestroy(): void {
+    // 常驻监听只在应用真正销毁时注销；窗口重建（折叠/配置变更）不中断分享。
     if (this.foldListenerRegistered) {
       try { display.off('foldStatusChange'); } catch (_e) { /* no-op */ }
       this.foldListenerRegistered = false;
@@ -153,6 +180,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onDestroy(): void {
+    NearShareManager.get().disable();
     this.runtime.webReady = false;
   }
 }

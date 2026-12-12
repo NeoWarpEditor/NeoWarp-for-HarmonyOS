@@ -136,11 +136,11 @@ export const ASSET_MANIFEST: string = 'neowarp/asset-manifest.json';
 /** 原生服务白名单：显式分派，禁止字符串反射到方法 */
 export const ALLOWED_BRIDGE_METHODS: string[] = [
   'fs.openProject', 'fs.saveProject', 'fs.saveAs', 'fs.listRecent', 'fs.deleteRecent',
-  'fs.readAsset', 'fs.writeAsset',
+  'fs.readAsset', 'fs.writeAsset', 'fs.cacheSendFile',
   'crypto.hash', 'crypto.encrypt', 'crypto.decrypt',
-  'system.getStats', 'system.getMemoryInfo', 'system.openExternal',
-  'theme.get', 'theme.set',
-  'window.open', 'window.close', 'window.focus', 'window.setTitle', 'window.fullscreen', 'window.has',
+  'system.getStats', 'system.getMemoryInfo', 'system.openExternal', 'system.reportSpriteStats',
+  'theme.get', 'theme.set', 'theme.applyColorMode', 'theme.getSystemColor',
+  'window.open', 'window.close', 'window.focus', 'window.setTitle', 'window.fullscreen', 'window.has', 'window.topColor',
   'media.enumerateDevices', 'media.requestPermission',
   'perf.setProfile', 'perf.getMetrics', 'perf.notifyVisibility',
   'package.html', 'package.zip',
@@ -151,7 +151,17 @@ export const ALLOWED_BRIDGE_METHODS: string[] = [
   'collab.startHost', 'collab.endHost', 'collab.getInfo', 'collab.getMembers',
   'collab.getOnlineCount', 'collab.pushProject', 'collab.sendChat', 'collab.isRunning',
   'collab.getLocalIP', 'collab.discover',
-  'collab.join', 'collab.leave', 'collab.sendProject'
+  'collab.join', 'collab.leave', 'collab.sendProject',
+  // 多设备协同「接续」（协议 v1：本机收发 + 扫码客户端）
+  'handoff.startSession', 'handoff.stopSession', 'handoff.restartSession', 'handoff.info',
+  'handoff.scanAndSend', 'handoff.scanAndReceive', 'handoff.cancelClient',
+  'handoff.listReceived', 'handoff.openReceived', 'handoff.listSendCandidates', 'handoff.pendingOpen',
+  // 编辑器「接续」入口：原生方向选择 + 发送（0.0.15 补白名单，editorSend 此前漏加导致接续点不开）
+  'handoff.editorSend', 'handoff.editorHandoff',
+  // 鸿蒙专属：碰一碰快速分享 / 隔空传送（Share Kit）
+  'nearshare.status', 'nearshare.listFiles', 'nearshare.enable', 'nearshare.disable', 'nearshare.select',
+  // AI 工作流文档与对话导出（同步上游 2.5.0 AI 设置页）
+  'ai.pickWorkflowDocsDir', 'ai.saveWorkflowDoc', 'ai.exportConversationJsonl'
 ];
 
 /**
