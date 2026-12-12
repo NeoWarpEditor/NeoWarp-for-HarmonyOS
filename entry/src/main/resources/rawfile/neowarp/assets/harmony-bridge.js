@@ -1017,13 +1017,22 @@
       if (!pending || !pending.name) return Promise.resolve(false);
       if (!NW.storage || typeof NW.storage.putPendingFile !== 'function') return Promise.resolve(false);
       // 页面本身在 https://neowarp.local/gui/gui.html，origin 根即 rawfile/neowarp/
+      // .npnp 是桌面端密码加密格式，鸿蒙版没有解密实现。不要写入 pending DB，
+      // 否则 GUI 会把密文当 JSON/ZIP 解析并弹出 SyntaxError。
+      if (/\.npnp$/i.test(pending.name)) {
+        if (NW.util && NW.util.toast) NW.util.toast('鸿蒙版暂不支持 .npnp 加密项目，请用 .sb3 / .np1 / .viewsb3');
+        return Promise.resolve(false);
+      }
       var url = '/handoff-files/' + encodeURIComponent(pending.name);
       return fetch(url).then(function (r) {
         if (!r.ok) throw new Error('handoff 文件读取失败（' + r.status + '）');
         return r.arrayBuffer();
       }).then(function (buf) {
-        return NW.storage.putPendingFile({ buffer: new Uint8Array(buf), name: pending.name })
-          .then(function () { return true; });
+        return NW.storage.putPendingFile({
+          buffer: new Uint8Array(buf),
+          name: pending.name,
+          viewOnly: /\.viewsb3$/i.test(pending.name)
+        }).then(function () { return true; });
       }).catch(function (e) {
         if (NW.util && NW.util.toast) NW.util.toast('自动打开接续文件失败：' + (e && e.message));
         return false;

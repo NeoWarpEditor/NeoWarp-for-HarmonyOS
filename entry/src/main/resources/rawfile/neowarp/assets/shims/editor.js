@@ -34,7 +34,7 @@
   var pendingFileMap = new Map();
 
   var FILE_OPEN_ACCEPTS = [
-    { description: '项目文件', accept: { 'application/json': ['.sb3', '.np1', '.npnp', '.viewsb3', '.sb2', '.sb'] } },
+    { description: '项目文件', accept: { 'application/json': ['.sb3', '.np1', '.viewsb3', '.sb2', '.sb'] } },
     { description: '所有文件', accept: { '*/*': ['*'] } }
   ];
 
@@ -92,6 +92,10 @@
         var handles = await global.showOpenFilePicker({ types: FILE_OPEN_ACCEPTS, multiple: false });
         if (handles && handles.length) {
           var file = await handles[0].getFile();
+          if (/\.npnp$/i.test(file.name || '')) {
+            if (NW.util && NW.util.toast) NW.util.toast('鸿蒙版暂不支持 .npnp 加密项目，请改用 .sb3 / .np1 / .viewsb3');
+            return null;
+          }
           var id = 'file-' + (++fileSeq);
           fileMap.set(id, file);
           handleMap.set(id, handles[0]);
@@ -110,10 +114,15 @@
     return new Promise(function (resolve) {
       var input = global.document.createElement('input');
       input.type = 'file';
-      input.accept = '.sb3,.np1,.npnp,.viewsb3,.sb2,.sb';
+      input.accept = '.sb3,.np1,.viewsb3,.sb2,.sb';
       input.addEventListener('change', function () {
         var file = input.files && input.files[0];
         if (!file) {
+          resolve(null);
+          return;
+        }
+        if (/\.npnp$/i.test(file.name || '')) {
+          if (NW.util && NW.util.toast) NW.util.toast('鸿蒙版暂不支持 .npnp 加密项目，请改用 .sb3 / .np1 / .viewsb3');
           resolve(null);
           return;
         }
@@ -150,12 +159,13 @@
     if (pendingFileMap.has(id)) {
       var pending = pendingFileMap.get(id);
       pendingFileMap.delete(id);
+      var pname = String(pending.name || '');
       return {
         data: new Uint8Array(pending.buffer),
-        name: pending.name,
+        name: pname,
         type: 'file',
-        isEncrypted: false,
-        isViewOnly: false
+        isEncrypted: /\.npnp$/i.test(pname),
+        isViewOnly: !!(pending.viewOnly || /\.viewsb3$/i.test(pname))
       };
     }
     var file = fileMap.get(id);
@@ -882,6 +892,13 @@
     isInitiallyFullscreen: () => false,
     getInitialFile: () => storage.takePendingFile().then(function (pending) {
       if (!pending || !pending.buffer) return null;
+      // .npnp 是 NeoWarp 桌面端的密码加密格式，鸿蒙版尚无解密实现。
+      // 直接喂给 vm.loadProject 会把密文当 JSON/ZIP 解析，产生
+      // "Unexpected token '+' ... is not valid JSON"。这里明确拦截并提示。
+      if (/\.npnp$/i.test(String(pending.name || ''))) {
+        if (NW.util && NW.util.toast) NW.util.toast('鸿蒙版暂不支持 .npnp 加密项目，请用 .sb3 / .np1 / .viewsb3');
+        return null;
+      }
       var id = 'pending-' + (++fileSeq);
       pendingFileMap.set(id, pending);
       return id;
@@ -898,7 +915,7 @@
     startWriteStream: startWriteStream,
 
     encryptAndSave: async () => { throw new Error('网页版暂不支持加密保存（.npnp）'); },
-    decryptNpnpFile: async () => { throw new Error('网页版暂不支持加密文件'); },
+    decryptNpnpFile: async () => { throw new Error('鸿蒙版暂不支持 .npnp 加密项目，请改用 .sb3 / .np1 / .viewsb3'); },
     encryptAndSaveViewsb3: async () => { throw new Error('网页版暂不支持只读分享（.viewsb3）'); },
 
     setLocale: () => ({ strings: {} }),

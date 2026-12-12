@@ -916,6 +916,18 @@ add('0.0.20：Scratch 接续按钮真实点击链路修复',
   editorShim20.includes("new URL('../handoff/handoff-qr.html', global.location.href).href"),
   '上游 handleHandoff 补 autobind 并直连 shim；编辑器顶层方向框直接调原生桥，不再依赖 props/promptAction');
 
+/* ================= 项目加载：.npnp 不支持时明确拦截 ================= */
+const bridgeSrc21 = fs.readFileSync(`${RW}/assets/harmony-bridge.js`, 'utf8');
+const editorShim21 = fs.readFileSync(`${RW}/assets/shims/editor.js`, 'utf8');
+
+add('项目加载：.npnp 不进 JSON 解析且 .viewsb3 标记只读',
+  bridgeSrc21.includes("if (/\\.npnp$/i.test(pending.name))") &&
+  bridgeSrc21.includes("viewOnly: /\\.viewsb3$/i.test(pending.name)") &&
+  editorShim21.includes("if (/\\.npnp$/i.test(String(pending.name || '')))") &&
+  editorShim21.includes("isViewOnly: !!(pending.viewOnly || /\\.viewsb3$/i.test(pname))") &&
+  !editorShim21.includes("'application/json': ['.sb3', '.np1', '.npnp'"),
+  '密文 npnp 不写 pending DB 并提示；viewsb3 带 isViewOnly，避免密文当 JSON 解析报错');
+
 // 工具链版本
 const env = { ...process.env, PATH: `${CLI}/bin:${process.env.JAVA_HOME || ''}/bin:${process.env.PATH}` };
 const hvigorV = sh('hvigorw', ['-v']).trim().split('\n').slice(-1)[0];
