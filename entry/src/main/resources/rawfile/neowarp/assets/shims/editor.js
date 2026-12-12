@@ -6,6 +6,26 @@
 (function (global) {
   'use strict';
 
+  /* ---------- TurboWarp 压缩 project.json 解压（LZString UTF16） ----------
+     TurboWarp / NeoWarp 为绕开 Scratch 的 5MB project.json 限制，会把 zip 内的
+     project.json 用 LZString.compressToUTF16 压缩，真机表现为内容以 "+wN..." 开头。
+     上游 GUI 的 fixZip 直接 JSON.parse，导致 "Unexpected token '+' is not valid JSON"。
+     这里由 vendor/lz-string.min.js 提供官方解压实现，供 gui/index.js 的 fixZip 调用。 */
+  function looksLikeProjectJson (text) {
+    return typeof text === 'string' && /^\s*[\[{]/.test(text);
+  }
+
+  global.__nwDecompressProjectJson = function (text) {
+    if (looksLikeProjectJson(text)) return text;
+    if (typeof text !== 'string' || text.length === 0 || !global.LZString) return text;
+    try {
+      var out = global.LZString.decompressFromUTF16(text);
+      return looksLikeProjectJson(out) ? out : text;
+    } catch (_e) {
+      return text;
+    }
+  };
+
   var NW = global.NW || (global.NW = {});
   var util = NW.util;
   var storage = NW.storage;

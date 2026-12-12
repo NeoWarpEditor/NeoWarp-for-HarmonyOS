@@ -928,6 +928,19 @@ add('项目加载：.npnp 不进 JSON 解析且 .viewsb3 标记只读',
   !editorShim21.includes("'application/json': ['.sb3', '.np1', '.npnp'"),
   '密文 npnp 不写 pending DB 并提示；viewsb3 带 isViewOnly，避免密文当 JSON 解析报错');
 
+/* ================= 接续 sb3：TurboWarp 压缩 project.json 解压 ================= */
+const guiHtmlSrc22 = fs.readFileSync(`${RW}/gui/gui.html`, 'utf8');
+const lzVendorPath22 = `${RW}/assets/vendor/lz-string.min.js`;
+
+add('接续 sb3：压缩 project.json 在 fixZip 前解压（修复 Unexpected token +）',
+  fs.existsSync(lzVendorPath22) &&
+  fs.readFileSync(lzVendorPath22, 'utf8').includes('decompressFromUTF16') &&
+  guiHtmlSrc22.includes('../assets/vendor/lz-string.min.js') &&
+  guiBundle20.includes('window.__nwDecompressProjectJson?window.__nwDecompressProjectJson(s0):s0') &&
+  editorShim21.includes('global.LZString.decompressFromUTF16(text)') &&
+  editorShim21.includes('looksLikeProjectJson(out)'),
+  '官方 LZString UTF16 解压器随包离线加载；GUI fixZip 先解压再 JSON.parse');
+
 // 工具链版本
 const env = { ...process.env, PATH: `${CLI}/bin:${process.env.JAVA_HOME || ''}/bin:${process.env.PATH}` };
 const hvigorV = sh('hvigorw', ['-v']).trim().split('\n').slice(-1)[0];
