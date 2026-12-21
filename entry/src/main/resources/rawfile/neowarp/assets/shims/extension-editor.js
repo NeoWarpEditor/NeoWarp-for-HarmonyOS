@@ -95,6 +95,8 @@
       syncHandoffCandidate(name, content);
       return { path: ref, name: name };
     }).catch(function (error) {
+      // 原生保存框取消（AbortError）不是失败：返回 null 让调用方当作「已取消」处理
+      if (error && error.name === 'AbortError') return null;
       return { error: '写入失败：' + ((error && error.message) || error) };
     });
   }

@@ -6937,6 +6937,58 @@
         });
       }
 
+      // 鸿蒙端退出确认（SubWindow）读取的权威未保存状态：就是文档自身的 docDirty
+      // （所有真正的编辑提交都经 pushHistory → markDirty，保存/打开/新建 → markClean），
+      // 不再靠 pointer/input 事件推断，避免仅平移/缩放或点选工具就误报未保存。
+      window.__NW_PAGE_HAS_UNSAVED = function () { return !!docDirty; };
+      // 返回确认框「保存并返回」：按当前导出设置保存图片，真正落盘后才返回 true；
+      // 取消或失败返回 false，由原生保留窗口，不丢修改。
+      window.__NW_PAGE_SAVE_AND_RETURN = function () {
+        if (!doc) { markClean(); return Promise.resolve(true); }
+        if (!docDirty) return Promise.resolve(true);
+        var payload;
+        try {
+          payload = exportPayload();
+        } catch (error) {
+          toast(IS_ZH ? '保存失败：' + ((error && error.message) || error) : 'Save failed: ' + ((error && error.message) || error));
+          return Promise.resolve(false);
+        }
+        var name = (currentName() || 'image') + '.' + payload.ext;
+        // 鸿蒙原生桥能拿到 {cancelled}，避免把「取消保存」误判为已保存后关窗
+        if (window.NWHarmony && typeof window.NWHarmony.invoke === 'function') {
+          return window.NWHarmony.invoke('fs', 'saveAs', { name: name, data: payload.base64 }).then(function (r) {
+            if (r && r.cancelled) {
+              toast(IS_ZH ? '已取消保存，窗口保持打开' : 'Save cancelled; window kept open');
+              return false;
+            }
+            toast(L.saved);
+            markClean();
+            return true;
+          }, function () {
+            toast(IS_ZH ? '保存失败，窗口保持打开' : 'Save failed; window kept open');
+            return false;
+          });
+        }
+        return IPC.saveFile({
+          defaultName: name,
+          name: name,
+          mime: exportState.format,
+          data: payload.base64,
+          dataUrl: payload.dataUrl
+        }).then(function (result) {
+          if (result === 'saved' || (result && result.name)) {
+            toast(L.saved);
+            markClean();
+            return true;
+          }
+          toast(IS_ZH ? '已取消保存，窗口保持打开' : 'Save cancelled; window kept open');
+          return false;
+        }, function () {
+          toast(IS_ZH ? '保存失败，窗口保持打开' : 'Save failed; window kept open');
+          return false;
+        });
+      };
+
       // ---------- 25. 导出到已打开的 Scratch 项目 ----------
       var scratchProjects = [];
       function setScratchButton (show) {

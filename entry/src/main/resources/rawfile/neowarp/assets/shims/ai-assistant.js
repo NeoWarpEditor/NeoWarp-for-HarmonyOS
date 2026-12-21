@@ -248,10 +248,12 @@
     return Promise.resolve(null);
   }
 
-  function syncSoloState (project) {
+  function syncSoloState (project, sb3Data) {
     try {
       if (global.SoloPreload && typeof global.SoloPreload.adoptProject === 'function') {
-        global.SoloPreload.adoptProject({ project: project, unsaved: false });
+        var payload = { project: project, unsaved: false };
+        if (sb3Data) payload.data = sb3Data;
+        global.SoloPreload.adoptProject(payload);
       }
     } catch (_e) { /* 忽略 */ }
   }
@@ -291,17 +293,19 @@
       syncSoloState(jsProject);
       return Promise.resolve({ success: true, data: { project: jsProject, message: SOLO_CREATED_MESSAGE } });
     }
-    /* sb3 工程：组装空白 sb3 → 编辑器既有「接续自动打开」链路挂载 */
+    /* sb3 工程：组装空白 sb3 → 编辑器 openProjectFromSolo 挂载 */
     var sb3Name = base + '.sb3';
     return buildBlankSb3().then(function (zipBytes) {
-      return editorCallRaw('openProjectFromSolo', [sb3Name, bytesToBase64(zipBytes)], 180000);
-    }).then(function (res) {
-      if (res && res.success === false) {
-        throw new Error((res && res.error) || '编辑器无法打开该工程');
-      }
-      var sb3Project = { type: 'sb3', name: sb3Name, path: sb3Name };
-      syncSoloState(sb3Project);
-      return { success: true, data: { project: sb3Project, message: SOLO_CREATED_MESSAGE } };
+      var zipB64 = bytesToBase64(zipBytes);
+      return editorCallRaw('openProjectFromSolo', [sb3Name, bytesToBase64(zipBytes)], 180000).then(function (res) {
+        if (res && res.success === false) {
+          throw new Error((res && res.error) || '编辑器无法打开该工程');
+        }
+        var sb3Project = { type: 'sb3', name: sb3Name, path: sb3Name };
+        // 连同工程原文一起交给 SOLO 状态，供会话切换时按记录重新打开
+        syncSoloState(sb3Project, zipB64);
+        return { success: true, data: { project: sb3Project, message: SOLO_CREATED_MESSAGE } };
+      });
     }).catch(function (error) {
       return { success: false, error: '创建工程失败：' + ((error && error.message) || error) };
     });

@@ -200,7 +200,9 @@
        导致 remoteServices['editor'] 被最后开的窗口覆盖；项目分析 rpc.call('editor',
        'getProjectCode') 被路由到没有该方法的窗口 → 立即报错 →「无法获取项目数据」。
        任务管理器改走 nativeCall 直连原生，不再依赖这里的 editor 服务。 */
-    var isEditorWindow = !!(global.EditorPreload && typeof global.EditorPreload.getProjectCode === 'function');
+    var isEditorWindow = !!(global.EditorPreload &&
+      typeof global.EditorPreload.getInitialFile === 'function' &&
+      typeof global.EditorPreload.setChanged === 'function');
     if (isEditorWindow) host.register('editor', {
       // 桌面版 task-manager.js:69-91 用 os.cpus() 差分算 CPU；
       // 鸿蒙版改由 ArkTS PerformanceManager 采样，字段做等价映射。
@@ -461,6 +463,9 @@
         chunks.forEach(function (c) { merged.set(c, offset); offset += c.length; });
         chunks.length = 0;
         return invoke('fs', 'saveAs', { name: name, data: bytesToBase64(merged) }).then(function (r) {
+          // 用户在系统保存框点了取消：按 File System Access 语义抛 AbortError，
+          // 让上层（保存按钮 / 保存并返回）知道没有落盘，而不是误判为已保存。
+          if (r && r.cancelled) throw abortError();
           // 保存成功 = 内容已持久化，清除本窗口的未保存标记（返回确认框用）
           global.__NW_DIRTY = false;
           return r;
@@ -573,86 +578,48 @@
   })();
 
   /* ------------------- 平板端返回确认：未保存更改标记 ------------------- */
-  /* 编辑器由 EditorPreload.setChanged 维护；扩展编辑器/图片编辑器等通用页面
-     在用户实际输入时置 dirty。保存成功（makeWritable.close）自动清除。 */
+  /* 未保存状态必须来自「内容真的被改过」，不能用“点过/输入过”这类粗粒度 DOM 事件：
+     Scratch 编辑器界面几乎全是 SVG，任何点击都会触发 pointerdown；图片编辑器画布
+     平移/缩放同样触发 pointerdown —— 旧实现因此无论是否修改都弹保存确认框。
+     现在按页面提供权威信号：
+       - Scratch 编辑器：EditorPreload.setChanged（GUI 的 projectChanged 信号）；
+       - 扩展编辑器 / 图片编辑器：页面内 __NW_PAGE_HAS_UNSAVED() 读取真实脏标记；
+       - __NW_DIRTY 仅作为旧页面/兜底标记保留。保存成功由各自流程清除。 */
   (function installDirtyGuard () {
     if (!global.__NW_DIRTY) global.__NW_DIRTY = false;
-    function markDirty () {
-      if (global.__NW_DIRTY) return;
-      var path = String(global.location.pathname || '');
-      // 编辑类页面：Scratch 编辑器 / 扩展编辑器 / 图片编辑器。
-      // 用前缀精确匹配，避免 /index.html 误命中主页。
-      var isEditor =
-        /(^|\/)gui\/gui\.html$/.test(path) ||
-        /(^|\/)extension-editor\//.test(path) ||
-        /(^|\/)image-editor\//.test(path);
-      if (!isEditor) return;
-      global.__NW_DIRTY = true;
-    }
-    // 键盘输入、表单 input、内容可编辑区域
-    global.addEventListener('keydown', function (e) {
-      var t = e.target;
-      if (!t) return;
-      var tag = String(t.tagName || '').toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || t.isContentEditable) markDirty();
-    }, true);
-    global.addEventListener('input', markDirty, true);
-    global.addEventListener('change', markDirty, true);
-    // 图片编辑器用 canvas 画笔/拖拽编辑：pointer 事件不触发 input，必须单独监听
-    global.addEventListener('pointerdown', function (e) {
-      var t = e.target;
-      if (!t) return;
-      var tag = String(t.tagName || '').toLowerCase();
-      if (tag === 'canvas' || tag === 'svg') markDirty();
-    }, true);
-    // 画布上按住拖动绘制
-    global.addEventListener('pointermove', function (e) {
-      if (!e.buttons) return; // 仅按住时算编辑
-      var t = e.target;
-      if (t && (String(t.tagName || '').toLowerCase() === 'canvas')) markDirty();
-    }, true);
 
-    /* Scratch 编辑器的权威未保存信号：VM 的 PROJECT_CHANGED。
-       GUI 的 componentDidUpdate 会调 EditorPreload.setChanged(projectChanged)，
-       但某些交互（如直接改积木）不经过该 prop 变化时，靠 VM 事件兜底。 */
-    try {
-      if (global.vm && typeof global.vm.on === 'function') {
-        global.vm.on('PROJECT_CHANGED', function () {
-          var path = String(global.location.pathname || '');
-          if (/(^|\/)gui\/gui\.html$/.test(path)) global.__NW_DIRTY = true;
-        });
-      }
-    } catch (e) { /* VM 尚未就绪：DOM 事件监听仍生效 */ }
-
-    /* 原生退出确认读取的统一入口：多信号兜底，避免单点失效。 */
+    /* 原生退出确认读取的统一入口。 */
     global.__NW_HAS_UNSAVED = function () {
-      if (global.__NW_DIRTY === true) return true;
       try {
-        if (global.vm && typeof global.vm.props === 'object' &&
-            global.vm.props.projectChanged === true) return true;
-      } catch (e) { /* 无 props */ }
-      return false;
+        if (typeof global.__NW_PAGE_HAS_UNSAVED === 'function') {
+          return global.__NW_PAGE_HAS_UNSAVED() === true;
+        }
+      } catch (e) { /* 页面判定异常时回退到通用标记 */ }
+      return global.__NW_DIRTY === true;
     };
 
-    /* 退出确认的「保存并返回」【0.0.17 重做】：
-       旧实现只派发 Ctrl+S，但上游 GUI 根本没绑定 Ctrl+S 快捷键，且原生 600ms
-       后无条件关窗 → 表现为"点保存并返回，实际没保存就返回了"，新项目也无从
-       选择保存位置。
-       新实现：直接用 GUI 暴露的 window.vm.saveProjectSb3() 生成 sb3 字节，
-       经原生 fs.saveAs 落盘（原生 DocumentViewPicker 弹出保存位置选择），
-       保存成功后才 global.close() 关闭本窗口；用户取消选择器则保留页面，不丢代码。 */
+    /* 退出确认的「保存并返回」：
+       - 图片编辑器 / 扩展编辑器提供 __NW_PAGE_SAVE_AND_RETURN()，返回 Promise：
+         真正保存落盘后 resolve(true) 才关闭窗口；取消/失败 resolve(false) 保留页面。
+       - Scratch 编辑器【0.0.17 重做】：直接用 GUI 暴露的 window.vm.saveProjectSb3()
+         生成 sb3 字节，经原生 fs.saveAs 落盘（DocumentViewPicker 弹出保存位置选择），
+         保存成功后才 global.close() 关闭本窗口；用户取消选择器则保留页面，不丢代码。 */
     global.__NW_SAVE_AND_RETURN = function () {
+      if (typeof global.__NW_PAGE_SAVE_AND_RETURN === 'function') {
+        Promise.resolve()
+          .then(function () { return global.__NW_PAGE_SAVE_AND_RETURN(); })
+          .then(function (saved) {
+            if (saved === true) {
+              global.__NW_DIRTY = false;
+              try { global.close && global.close(); } catch (e) { /* no-op */ }
+            }
+          })
+          .catch(function () { /* 保存失败/取消：保留页面，绝不丢内容 */ });
+        return;
+      }
       var vm = global.vm;
       if (!vm || typeof vm.saveProjectSb3 !== 'function') {
-        // 非 Scratch 编辑器（扩展/图片编辑器）：保存由各自 setChanged 流程负责，
-        // 这里兜底派发一次 Ctrl+S 并保留页面，避免误关。
-        try {
-          var ev = new global.KeyboardEvent('keydown', {
-            key: 's', code: 'KeyS', ctrlKey: true, metaKey: true, bubbles: true, cancelable: true
-          });
-          (global.document.body || global.document.documentElement).dispatchEvent(ev);
-        } catch (e) { /* no-op */ }
-        return;
+        return; // 无保存能力时保留页面，避免误关丢失内容
       }
       var projectName = 'project.sb3';
       try {
@@ -1016,6 +983,11 @@
       return result;
     };
     ch.__nwMirrored = true;
+    // 镜像建立后主动探路一次：其它窗口会经原生总线回 announce，
+    // 让依赖 rpc.isAvailable() 的 shim 不必等到首次调用才发现远端服务。
+    global.setTimeout(function () {
+      try { rpc.channelPost({ t: 'discover' }); } catch (e) { /* no-op */ }
+    }, 0);
   }
 
   /** 原生转发过来的消息，重新喂回 10-rpc.js / 30-host.js 的通道监听器 */
@@ -1063,6 +1035,11 @@
   };
 
   installBus();
+  // 通道镜像安装完成后再广播一次服务清单：nw-core / shims 加载阶段的 announce
+  // 发生在镜像之前，只能到达本 WebView 内部的 BroadcastChannel，其它窗口收不到。
+  if (host && typeof host.announce === 'function') {
+    try { host.announce(); } catch (e) { /* no-op */ }
+  }
 
   /* -------- AI 模型配置：覆盖各 Preload 方法，直连原生共享 preferences --------
      AI 助手 / 设置页 / 扩展编辑器是独立 ArkWeb 子窗口，localStorage 不互通，
@@ -1299,18 +1276,13 @@
     if (!/([#&]nwwin=solo)(&|$)/.test(hash)) return;
 
     var listeners = { project: [], frame: [] };
+    // 每次打开 SOLO 都是新的工作区。不再从 localStorage 恢复上次的工程快照：
+    // 后台编辑器窗口每次都是新建的空白工程，恢复旧工程名会出现「SOLO 显示已选工程、
+    // 编辑器里却是空白工程」的错配 —— 既读不到原工程，也因 soloProject 非空而
+    // 不再向 AI 提供 create_project 新建工具。
     var state = { project: null, unsaved: false };
-    var STORE_KEY = 'nw:solo:state';
-    try {
-      var saved = JSON.parse(global.localStorage.getItem(STORE_KEY) || 'null');
-      if (saved && saved.project && saved.project.name) {
-        state.project = saved.project;
-      }
-    } catch (_e) { /* 首次进入无缓存 */ }
-
-    function persist () {
-      try { global.localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (_e) { /* no-op */ }
-    }
+    // 本会话内选过/新建过的 sb3 工程原文（name → base64），切换会话时恢复工程用
+    var sb3Cache = Object.create(null);
 
     function emitProject (extra) {
       var payload = {
@@ -1332,7 +1304,7 @@
       if (!rpc || typeof rpc.call !== 'function') {
         return Promise.reject(new Error('需要编辑器桥接'));
       }
-      var deadline = Date.now() + 8000;
+      var deadline = Date.now() + 15000;
       function attempt () {
         return rpc.call('editor', method, args || [], timeout || 60000).catch(function (error) {
           var msg = (error && error.message) || String(error);
@@ -1382,10 +1354,10 @@
             if (!file) return null;
             return Promise.resolve(file.text ? file.text() : '').then(function (text) {
               var name = fileNameOf(file, 'script.js');
+              if (!/\.js$/i.test(name)) name += '.js';
               try { global.localStorage.setItem('nw:solo:js:' + name, text); } catch (_e) { /* no-op */ }
               state.project = { type: 'js', name: name, path: name };
               state.unsaved = false;
-              persist();
               emitProject();
               return state.project;
             });
@@ -1401,9 +1373,9 @@
               if (res && res.success === false) {
                 throw new Error((res && res.error) || '编辑器无法打开该工程');
               }
+              sb3Cache[name] = b64;
               state.project = { type: 'sb3', name: name, path: name };
               state.unsaved = false;
-              persist();
               emitProject();
               return state.project;
             });
@@ -1412,20 +1384,63 @@
       },
 
       adoptProject: function (payload) {
-        var next = payload && payload.project ? payload.project : null;
-        state.project = next;
-        if (payload && typeof payload.unsaved === 'boolean') state.unsaved = payload.unsaved;
-        persist();
-        emitProject();
-        return Promise.resolve(true);
+        // 两种调用形态：
+        //  1) { project, unsaved[, data] }：AI create_project 后同步状态（data 为 sb3 base64）
+        //  2) { path, type }：切换会话时按会话记录恢复工程（需要在后台编辑器真正打开）
+        if (payload && payload.project !== undefined) {
+          var next = payload.project || null;
+          if (next && next.type === 'sb3' && typeof payload.data === 'string' && payload.data) {
+            sb3Cache[next.name || next.path] = payload.data;
+          }
+          state.project = next;
+          if (typeof payload.unsaved === 'boolean') state.unsaved = payload.unsaved;
+          emitProject();
+          return Promise.resolve({ success: true, unsaved: !!state.unsaved });
+        }
+        var target = payload || {};
+        var targetType = target.type || 'sb3';
+        var targetPath = String(target.path || target.name || '');
+        if (!targetPath) return Promise.resolve({ success: false, error: '缺少工程路径' });
+        // 当前工程有未保存改动且要换到别的工程：返回 unsaved 让页面拦住切换，
+        // 由用户先保存，避免静默丢弃 AI 对当前工程的修改。
+        var cur = state.project;
+        var sameTarget = !!cur && cur.type === targetType && (cur.path || cur.name) === targetPath;
+        if (cur && state.unsaved && !sameTarget) {
+          return Promise.resolve({ success: false, unsaved: true, error: '当前工程有未保存的修改' });
+        }
+        if (targetType === 'js') {
+          var jsName = /\.js$/i.test(targetPath) ? targetPath : targetPath + '.js';
+          state.project = { type: 'js', name: jsName, path: jsName };
+          state.unsaved = false;
+          emitProject();
+          return Promise.resolve({ success: true, unsaved: false });
+        }
+        var sb3Name = /\.sb3$/i.test(targetPath) ? targetPath : targetPath + '.sb3';
+        var cached = sb3Cache[targetPath] || sb3Cache[sb3Name];
+        if (!cached) {
+          return Promise.resolve({ success: false, error: '工程文件已失效，请重新选择工程' });
+        }
+        return editorRpc('openProjectFromSolo', [sb3Name, cached], 180000).then(function (res) {
+          if (res && res.success === false) {
+            return { success: false, error: res.error || '编辑器无法打开该工程' };
+          }
+          state.project = { type: 'sb3', name: sb3Name, path: sb3Name };
+          state.unsaved = false;
+          emitProject();
+          return { success: true, unsaved: false };
+        }).catch(function (error) {
+          return { success: false, error: (error && error.message) || String(error) };
+        });
       },
 
       clearProject: function () {
+        if (state.project && state.unsaved) {
+          return Promise.resolve({ success: false, unsaved: true, error: '当前工程有未保存的修改' });
+        }
         state.project = null;
         state.unsaved = false;
-        persist();
         emitProject();
-        return Promise.resolve(true);
+        return Promise.resolve({ success: true, unsaved: false });
       },
 
       saveProject: function () {
@@ -1434,7 +1449,6 @@
         }
         if (state.project.type === 'js') {
           state.unsaved = false;
-          persist();
           emitProject();
           return Promise.resolve({ success: true });
         }
@@ -1448,8 +1462,9 @@
             if (r && r.cancelled) {
               return { success: false, code: 'CANCELED', error: '已取消保存' };
             }
+            // 同步更新会话内缓存的工程原文，切换会话后恢复的是最新保存内容
+            sb3Cache[name] = res.data;
             state.unsaved = false;
-            persist();
             emitProject();
             return { success: true };
           });
@@ -1460,7 +1475,7 @@
 
       setUnsaved: function (unsaved) {
         state.unsaved = unsaved === true;
-        persist();
+        return Promise.resolve(true);
       },
 
       getExtensionApiNotes: function () {

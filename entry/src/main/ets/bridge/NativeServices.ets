@@ -130,9 +130,11 @@ export class NativeServices {
 
   /** 唯一入口：显式分派表 */
   async dispatch(key: string, argsJson: string): Promise<BridgeEnvelope> {
-    // 协作工程同步（sb3 整包 / 大 JSON）不设 2MB 上限，与接续一样不限制项目大小
-    const isCollabProject: boolean = key === 'collab.pushProject' || key === 'collab.sendProject';
-    if (!isCollabProject && argsJson.length > BRIDGE_CHUNK_LIMIT) {
+    // 协作工程同步（sb3 整包 / 大 JSON）与跨窗口 RPC 镜像（bus.publish，SOLO 打开/保存
+    // 工程会携带整份 sb3 base64）不设 2MB 上限，与接续一样不限制项目大小
+    const isUnboundedPayload: boolean =
+      key === 'collab.pushProject' || key === 'collab.sendProject' || key === 'bus.publish';
+    if (!isUnboundedPayload && argsJson.length > BRIDGE_CHUNK_LIMIT) {
       return errEnvelope(BRIDGE_ERR_BAD_ARGS, 'payload exceeds 2MB chunk limit');
     }
     switch (key) {

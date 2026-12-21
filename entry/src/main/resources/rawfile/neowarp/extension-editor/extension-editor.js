@@ -388,6 +388,30 @@
     updateTitle();
   }
 
+  /* 鸿蒙端退出确认读取的权威未保存状态：以各标签页的 dirty 标记为准
+     （Monaco 内容实际变更才置位，保存成功清零），不再用键鼠事件臆测修改。 */
+  window.__NW_PAGE_HAS_UNSAVED = function () {
+    for (var i = 0; i < tabs.length; i++) {
+      if (tabs[i] && tabs[i].dirty) return true;
+    }
+    return false;
+  };
+  /* 返回确认框「保存并返回」：逐个保存所有有改动的标签页，
+     全部落盘后返回 true；任一取消/失败返回 false 并保留窗口，避免丢代码。 */
+  window.__NW_PAGE_SAVE_AND_RETURN = function () {
+    var dirtyTabs = tabs.filter(function (tab) { return tab && tab.dirty; });
+    var index = 0;
+    function saveNext () {
+      if (index >= dirtyTabs.length) return Promise.resolve(true);
+      var tab = dirtyTabs[index++];
+      return saveTab(tab).then(function (saved) {
+        if (!saved) return false;
+        return saveNext();
+      }, function () { return false; });
+    }
+    return saveNext();
+  };
+
   // ── 双击标签名就地重命名 ────────────────────────────────────
   function startRename (tab) {
     if (renamingTabId !== null) return;

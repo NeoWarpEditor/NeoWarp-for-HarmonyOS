@@ -374,14 +374,23 @@ add('修复：管理模型分区跳转不被覆盖',
       !core.includes('openDesktopSettings: function ()');
   })(),
   'openDesktopSettings(section) 带分区直达生效');
-add('修复：图片编辑器未保存确认（canvas pointer 监听）',
+add('修复：未保存确认只在真正修改后显示（权威脏标记）',
   (() => {
     const bridge = fs.readFileSync(`${RW}/assets/harmony-bridge.js`, 'utf8');
-    return bridge.includes("tag === 'canvas' || tag === 'svg'") &&
-      bridge.includes("addEventListener('pointermove'") &&
-      bridge.includes('image-editor');
+    const imgHtml = fs.readFileSync(`${RW}/image-editor/index.html`, 'utf8');
+    const extJs = fs.readFileSync(`${RW}/extension-editor/extension-editor.js`, 'utf8');
+    const scratchOk = bridge.includes('EditorPreload.setChanged') &&
+      fs.readFileSync(`${RW}/assets/shims/editor.js`, 'utf8').includes('setChanged: (changed)');
+    return bridge.includes('__NW_PAGE_HAS_UNSAVED') &&
+      bridge.includes('__NW_PAGE_SAVE_AND_RETURN') &&
+      !bridge.includes("tag === 'canvas' || tag === 'svg'") &&
+      imgHtml.includes('window.__NW_PAGE_HAS_UNSAVED') &&
+      imgHtml.includes('docDirty') &&
+      extJs.includes('window.__NW_PAGE_HAS_UNSAVED') &&
+      extJs.includes('tabs[i].dirty') &&
+      scratchOk;
   })(),
-  'canvas 画笔/拖拽编辑也标记 dirty');
+  'Scratch/图片/扩展编辑器均用各自真实脏标记，仅实际修改后才弹保存确认');
 add('修复：接续会话系统分配端口（避免占用）',
   fs.readFileSync(`${PROJ}/entry/src/main/ets/handoff/HandoffServer.ets`, 'utf8').includes("const candidates: number[] = [0, 53421") &&
   fs.readFileSync(`${PROJ}/entry/src/main/ets/handoff/HandoffServer.ets`, 'utf8').includes('getLocalAddress()'),
@@ -1142,7 +1151,9 @@ const projAnMisc = fs.readFileSync(`${RW}/assets/shims/misc.js`, 'utf8');
 const projAnEditor = fs.readFileSync(`${RW}/assets/shims/editor.js`, 'utf8');
 
 add('0.0.32①：editor 服务仅由 GUI 窗口注册（修复跨窗口路由到错误窗口）',
-  bridgeSrc.includes("var isEditorWindow = !!(global.EditorPreload && typeof global.EditorPreload.getProjectCode === 'function')") &&
+  bridgeSrc.includes("var isEditorWindow = !!(global.EditorPreload &&") &&
+  bridgeSrc.includes("typeof global.EditorPreload.getInitialFile === 'function'") &&
+  bridgeSrc.includes("typeof global.EditorPreload.setChanged === 'function'") &&
   bridgeSrc.includes('if (isEditorWindow) host.register(\'editor\''),
   '避免非编辑器窗口 announce editor 覆盖 remoteServices，导致 getProjectCode 路由失败');
 
@@ -1279,8 +1290,9 @@ add('0.0.35⑦：SOLO 修复（主页先开 editor + AI 页 editor RPC 主动 di
   'SOLO 打开前确保编辑器窗口提供 editor 服务；不再因 isAvailable 竞态短路失败');
 
 add('0.0.35⑧：协作工程同步不再受 2MB 桥接上限限制',
-  nativeSrc35.includes("const isCollabProject: boolean = key === 'collab.pushProject' || key === 'collab.sendProject';") &&
-  nativeSrc35.includes('if (!isCollabProject && argsJson.length > BRIDGE_CHUNK_LIMIT)') &&
+  nativeSrc35.includes("key === 'collab.pushProject' || key === 'collab.sendProject'") &&
+  nativeSrc35.includes('if (!isUnboundedPayload && argsJson.length > BRIDGE_CHUNK_LIMIT)') &&
+  nativeSrc35.includes("key === 'bus.publish'") &&
   serverSrc35.includes('MAX_BUFFER') === false &&
   serverSrc35.includes('AUTH_BUFFER: number = 64 * 1024 * 1024') &&
   serverSrc35.includes('broadcastProject(projectJson: string, targetUsername: string)'),

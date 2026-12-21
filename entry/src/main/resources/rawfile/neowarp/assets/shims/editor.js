@@ -984,7 +984,16 @@
       // "Unexpected end of JSON input"。这里在喂给 vm.loadProject 前拦截：
       // sb3/np1/viewsb3 必须是 zip（PK 头）且至少要有完整 zip 结构（>22 字节 EOCD）。
       var buf = pending.buffer;
-      var bytes = (buf && buf.length !== undefined) ? new Uint8Array(buf) : null;
+      var bytes = null;
+      if (buf) {
+        if (typeof ArrayBuffer !== 'undefined' && buf instanceof ArrayBuffer) {
+          bytes = new Uint8Array(buf);
+        } else if (typeof ArrayBuffer !== 'undefined' && ArrayBuffer.isView(buf)) {
+          bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+        } else if (typeof buf.length === 'number') {
+          bytes = new Uint8Array(buf);
+        }
+      }
       var isSb3 = /\.(sb3|np1|viewsb3)$/i.test(String(pending.name || ''));
       var badZip = !bytes || bytes.length < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4B;
       if (isSb3 && badZip) {
@@ -1377,7 +1386,15 @@
       cacheAnalysisProject(data && data.projectJSON);
       resolveRequest(data && data.requestId, {
         projectJSON: data && data.projectJSON,
-        assetSize: data && data.assetSize
+        // AI 助手 / SOLO 的快照上下文依赖这三个字段（上游 2.5+ 由 GUI 一并回传）：
+        // 此前只转发 projectJSON/assetSize，导致 snapshot 缺失，AI 把已选工程判定为
+        // 「内容暂不可读」，SOLO 因此无法连接到工程。
+        extensionBlocks: data && data.extensionBlocks,
+        snapshot: data && data.snapshot,
+        projectId: data && data.projectId,
+        assetSize: data && data.assetSize,
+        assetCostumeSize: data && data.assetCostumeSize,
+        assetSoundSize: data && data.assetSoundSize
       });
     },
     onApplyProject: (cb) => { callbacks.applyProject.push(cb); },
@@ -1560,6 +1577,24 @@
           var bytes = new Uint8Array(binary.length);
           for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
           var payload = { name: name || 'project.sb3', buffer: bytes.buffer };
+          var vm = global.vm;
+          if (vm && typeof vm.loadProject === 'function') {
+            /* 编辑器已就绪：直接在当前页面加载工程，不再整页 reload。
+               旧实现 reload 期间会重建编辑器 JS 环境，SOLO 紧接着发来的工具调用
+               （AI 创建/打开工程后的下一步操作）全部丢失并一直等到超时，
+               表现为「AI 无法正常创建项目 / SOLO 连不上工程」。 */
+            return Promise.resolve()
+              .then(function () { return vm.loadProject(bytes.buffer); })
+              .then(function () {
+                global.__NW_DIRTY = false;
+                try { vm.emitWorkspaceUpdate(); } catch (_e) { /* no-op */ }
+                return { success: true };
+              })
+              .catch(function (e) {
+                return { success: false, error: '无法加载该工程：' + ((e && e.message) || String(e)) };
+              });
+          }
+          /* VM 尚未就绪时退回启动加载链路：写入待打开缓冲并重载页面 */
           return NW.storage.putPendingFile(payload).then(function (ok) {
             if (!ok) return { success: false, error: '写入待打开工程失败' };
             global.setTimeout(function () {
