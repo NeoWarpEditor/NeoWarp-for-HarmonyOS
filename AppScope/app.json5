@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "org.neowarp.harmony",
     "vendor": "NeoWarp",
-    "versionCode": 39,
-    "versionName": "0.0.39",
+    "versionCode": 5,
+    "versionName": "0.0.5",
     "icon": "$media:app_icon",
     "label": "$string:app_name",
     "debug": false,

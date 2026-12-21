@@ -111,7 +111,7 @@ export default class EntryAbility extends UIAbility {
 
       // 接续管理器：应用版本随全局版本更新；UIContext 用于原生确认框
       const handoff: HandoffManager = HandoffManager.get();
-      handoff.attach(this.context as common.UIAbilityContext, win.getUIContext(), '0.0.39');
+      handoff.attach(this.context as common.UIAbilityContext, win.getUIContext(), '0.0.5');
 
       // 鸿蒙专属碰一碰/隔空传送：绑定主窗口 id 后立即常驻注册监听。
       // 用户无需进入任何页面或点击按钮，应用运行期间始终可触发分享。
