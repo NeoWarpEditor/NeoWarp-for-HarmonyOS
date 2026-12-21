@@ -140,6 +140,10 @@ export const ALLOWED_BRIDGE_METHODS: string[] = [
   'crypto.hash', 'crypto.encrypt', 'crypto.decrypt',
   'system.getStats', 'system.getMemoryInfo', 'system.openExternal', 'system.reportSpriteStats',
   'theme.get', 'theme.set', 'theme.applyColorMode', 'theme.getSystemColor',
+  // AI 模型配置跨窗口共享（原生 preferences，避免各 WebView localStorage 隔离导致列表为空）
+  'ai.getModelConfigs', 'ai.saveModelConfigs',
+  // 项目分析缓存：分片写入沙箱文件，绕开 javaScriptProxy/跨窗口 RPC 的 2MB 限制
+  'analysis.begin', 'analysis.writeChunk',
   'window.open', 'window.close', 'window.focus', 'window.setTitle', 'window.fullscreen', 'window.has', 'window.topColor',
   'media.enumerateDevices', 'media.requestPermission',
   'perf.setProfile', 'perf.getMetrics', 'perf.notifyVisibility',
@@ -161,7 +165,8 @@ export const ALLOWED_BRIDGE_METHODS: string[] = [
   // 鸿蒙专属：碰一碰快速分享 / 隔空传送（Share Kit）
   'nearshare.status', 'nearshare.listFiles', 'nearshare.enable', 'nearshare.disable', 'nearshare.select',
   // AI 工作流文档与对话导出（同步上游 2.5.0 AI 设置页）
-  'ai.pickWorkflowDocsDir', 'ai.saveWorkflowDoc', 'ai.exportConversationJsonl'
+  'ai.pickWorkflowDocsDir', 'ai.saveWorkflowDoc', 'ai.exportConversationJsonl',
+  'ai.getWorkflowSettings', 'ai.saveWorkflowSettings'
 ];
 
 /**

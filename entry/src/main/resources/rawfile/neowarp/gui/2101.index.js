@@ -1,0 +1,1 @@
+"use strict";(self.webpackChunkneowarp=self.webpackChunkneowarp||[]).push([[2101],{28509(s,e,n){async function r(s){s.addon.tab.traps.vm.setCompilerOptions({enabled:!1})}n.r(e),n.d(e,{resources:()=>a}),n.dn(r);const a={"userscript.js":r}}}]);

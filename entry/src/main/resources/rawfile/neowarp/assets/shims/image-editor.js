@@ -9,6 +9,7 @@
   var NW = global.NW || (global.NW = {});
   var util = NW.util;
   var rpc = NW.rpc;
+  var storage = NW.storage;
 
   var IMAGE_TYPES = [
     {
@@ -269,6 +270,34 @@
 
     onProjectsChanged: function (callback) {
       if (typeof callback === 'function') projectsChangedCallbacks.push(callback);
+    },
+
+    /* ------------------------------ AI 模型配置 ------------------------------ */
+    getAiModelConfigs: function () {
+      if (rpc.isAvailable()) {
+        return rpc.call('desktop', 'getAiModelConfigs', []).catch(function () { return storage.getAiModelConfigs(); });
+      }
+      return Promise.resolve(storage.getAiModelConfigs());
+    },
+
+    saveAiModelConfigs: function (payload) {
+      if (rpc.isAvailable()) {
+        return rpc.call('desktop', 'saveAiModelConfigs', [payload]).catch(function () { return storage.saveAiModelConfigs(payload); });
+      }
+      return Promise.resolve(storage.saveAiModelConfigs(payload));
+    },
+
+    onAiModelConfigsChanged: function (callback) {
+      if (typeof callback !== 'function') return;
+      rpc.on('desktop', 'aiModelConfigs', callback);
+      storage.onAiConfigsChanged(callback);
+    },
+
+    openDesktopSettings: function () {
+      if (rpc.isAvailable()) {
+        return rpc.call('desktop', 'openDesktopSettings', []).catch(function () { return false; });
+      }
+      return Promise.resolve(false);
     }
   };
 })(window);

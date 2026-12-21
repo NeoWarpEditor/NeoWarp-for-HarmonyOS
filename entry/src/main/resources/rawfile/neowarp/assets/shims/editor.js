@@ -6,24 +6,51 @@
 (function (global) {
   'use strict';
 
-  /* ---------- TurboWarp 压缩 project.json 解压（LZString UTF16） ----------
+  /* ---------- TurboWarp 压缩 project.json 解压（LZString 全格式） ----------
      TurboWarp / NeoWarp 为绕开 Scratch 的 5MB project.json 限制，会把 zip 内的
-     project.json 用 LZString.compressToUTF16 压缩，真机表现为内容以 "+wN..." 开头。
-     上游 GUI 的 fixZip 直接 JSON.parse，导致 "Unexpected token '+' is not valid JSON"。
-     这里由 vendor/lz-string.min.js 提供官方解压实现，供 gui/index.js 的 fixZip 调用。 */
+     project.json 用 LZString 压缩。真机从手机接续过来的 sb3 里，内容以 "+wN..."
+     开头（compressToUTF16 的首字符恰为 '+'），也可能是 base64 / URI / 原始格式。
+     0.0.5 只在 fixZip 里解压，但「接续自动打开」走 scratch-parser → fixJSON 路径，
+     直接 JSON.parse 压缩串，导致 "Unexpected token '+'" / "Unexpected end of JSON input"。
+     这里尝试 LZString 全部解压方法，逐一用 JSON.parse 校验，返回第一个合法结果。
+     实现由 vendor/lz-string.min.js 提供，fixZip 与 fixJSON 两处都会调用本函数。 */
   function looksLikeProjectJson (text) {
     return typeof text === 'string' && /^\s*[\[{]/.test(text);
   }
 
+  function validProjectJson (text) {
+    if (!looksLikeProjectJson(text)) return false;
+    try { JSON.parse(text); return true; } catch (_e) { return false; }
+  }
+
   global.__nwDecompressProjectJson = function (text) {
-    if (looksLikeProjectJson(text)) return text;
-    if (typeof text !== 'string' || text.length === 0 || !global.LZString) return text;
+    if (typeof text !== 'string' || text.length === 0) return text;
+    if (validProjectJson(text)) return text;
+    var LZ = global.LZString;
+    if (!LZ) return text;
+
+    // 候选文本：原串优先；再补 latin1<->utf8 往返修复版本，应对压缩串在
+    // 手机端以错误编码写入 zip、被 JSZip 按 UTF-8 误读的情况。
+    var candidates = [text];
     try {
-      var out = global.LZString.decompressFromUTF16(text);
-      return looksLikeProjectJson(out) ? out : text;
-    } catch (_e) {
-      return text;
+      var asLatin1 = unescape(encodeURIComponent(text));       // utf8 字节 → latin1 串
+      if (asLatin1 !== text) candidates.push(asLatin1);
+      var asUtf8 = decodeURIComponent(escape(text));           // latin1 串 → utf8
+      if (asUtf8 !== text && candidates.indexOf(asUtf8) < 0) candidates.push(asUtf8);
+    } catch (_e) { /* 编码不可逆时忽略该候选 */ }
+
+    var methods = ['decompressFromUTF16', 'decompressFromBase64',
+      'decompressFromEncodedURIComponent', 'decompress'];
+    for (var c = 0; c < candidates.length; c++) {
+      for (var m = 0; m < methods.length; m++) {
+        if (typeof LZ[methods[m]] !== 'function') continue;
+        try {
+          var out = LZ[methods[m]](candidates[c]);
+          if (validProjectJson(out)) return out;
+        } catch (_e) { /* 换下一个方法 */ }
+      }
     }
+    return text;
   };
 
   var NW = global.NW || (global.NW = {});
@@ -223,6 +250,7 @@
     stageDetached: null,
     stageReattached: null,
     detachedStageInput: null,
+    stageFrameSize: null,
     requestProjectJSON: [],
     applyProject: [],
     applySprite: [],
@@ -402,6 +430,30 @@
       binary += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + CHUNK, bytes.length)));
     }
     return btoa(binary);
+  }
+
+  /* 项目分析缓存写入（分片）：projectJSON 可能是数 MB，直接过桥会撞 2MB 限制。
+     每片原始 1MB（base64 后约 1.33MB），逐片写原生沙箱文件；分析窗口经
+     /analysis-cache/current-project.json 一次性读取。失败静默，不影响主链路。 */
+  function cacheAnalysisProject (projectJSON) {
+    try {
+      if (typeof projectJSON !== 'string' || !projectJSON) return;
+      var bridge = global.NWHarmony;
+      if (!bridge || typeof bridge.invoke !== 'function') return;
+      var bytes = new TextEncoder().encode(projectJSON);
+      var CHUNK = 1024 * 1024; // 1MB 原始 → base64 ~1.33MB，低于 2MB 桥上限
+      bridge.invoke('analysis', 'begin', {}).then(function () {
+        var offset = 0;
+        var tasks = [];
+        for (var i = 0; i < bytes.length; i += CHUNK) {
+          var slice = bytes.subarray(i, Math.min(i + CHUNK, bytes.length));
+          var at = offset;
+          offset += slice.length;
+          tasks.push(bridge.invoke('analysis', 'writeChunk', { offset: at, data: bytesToBase64(slice) }));
+        }
+        return Promise.all(tasks);
+      }).catch(function () { /* 缓存失败不影响项目加载/分析兜底 */ });
+    } catch (_e) { /* no-op */ }
   }
 
   /* ------------------ 手机观看舞台（WebRTC 实时帧流） ------------------ */
@@ -887,23 +939,31 @@
   NW.stageShare = stageShare;
   NW.collab = collab;
 
-  /* -------------------- 局域网协作：项目数据桥（复刻桌面版） --------------------
+  /* -------------------- 局域网协作：项目数据桥（协议 v3） --------------------
      collab-lan.js 已把 collab 的建连/发送方法换成 LAN RPC；这里补上"接收侧"：
-     房主收到 project-request → 让 GUI 导出当前项目（走被覆盖的 deliverProjectJSON 推送）；
-     任一端收到 project-update → 走原有 applyIncomingProject 应用到 VM。 */
+     房主收到项目请求 → 让 GUI 导出当前项目（走被覆盖的 deliverProjectJSON 推送）；
+     任一端收到已验签的 project-update → 仅在协作中应用；主机收到带 from 的参与者
+     更新时先做二次权限校验（v3 6.3），拒绝则丢弃并提示。 */
   (function installCollabLanBridge () {
     if (!NW.rpc || typeof NW.rpc.on !== 'function') return;
     NW.rpc.on('collab', 'project-request', function (d) {
-      if (collab.mode === 'host') requestProjectFromGui(d && d.username);
-    });
-    NW.rpc.on('collab', 'server-message', function (m) {
-      if (m && m.type === 'project-update' && m.project) {
-        // 复用既有的项目载入逻辑（含素材注册 + GUI 回调）
-        applyIncomingProject(strToBuf(JSON.stringify({ project: m.project, assets: [] })));
-      }
+      if (collab.mode === 'host') requestProjectFromGui(d && (d.username || d.targetUsername));
     });
     NW.rpc.on('collab', 'project-update', function (d) {
-      if (d && d.project) applyIncomingProject(strToBuf(JSON.stringify({ project: d.project, assets: [] })));
+      if (!d || !d.project) return;
+      if (!(collab.state && collab.state.isCollaborating)) return;
+      if (d.from && collab.mode === 'host' && global.NW.collabPolicy) {
+        var check = null;
+        try {
+          check = global.NW.collabPolicy.evaluateIncoming(d.project, collab.state.permissions);
+        } catch (e) { check = null; }
+        if (check && check.allowed === false) {
+          util.toast(check.message || '项目更新被主机权限拒绝');
+          return;
+        }
+      }
+      // 复用既有的项目载入逻辑（含素材注册 + GUI 回调）
+      applyIncomingProject(strToBuf(JSON.stringify({ project: d.project, assets: [] })));
     });
   })();
 
@@ -917,6 +977,20 @@
       // "Unexpected token '+' ... is not valid JSON"。这里明确拦截并提示。
       if (/\.npnp$/i.test(String(pending.name || ''))) {
         if (NW.util && NW.util.toast) NW.util.toast('鸿蒙版暂不支持 .npnp 加密项目，请用 .sb3 / .np1 / .viewsb3');
+        return null;
+      }
+      // 0.0.7 校验：接收历史里可能残留 0B / 损坏的 sb3（传输中断留下）。
+      // 空 zip 里没有 project.json，GUI 的 fixJSON 会对空串 JSON.parse('') 抛
+      // "Unexpected end of JSON input"。这里在喂给 vm.loadProject 前拦截：
+      // sb3/np1/viewsb3 必须是 zip（PK 头）且至少要有完整 zip 结构（>22 字节 EOCD）。
+      var buf = pending.buffer;
+      var bytes = (buf && buf.length !== undefined) ? new Uint8Array(buf) : null;
+      var isSb3 = /\.(sb3|np1|viewsb3)$/i.test(String(pending.name || ''));
+      var badZip = !bytes || bytes.length < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4B;
+      if (isSb3 && badZip) {
+        if (NW.util && NW.util.toast) {
+          NW.util.toast('项目文件为空或损坏（' + (bytes ? bytes.length : 0) + ' B），已跳过加载。请在接续页删除后重新接收。');
+        }
         return null;
       }
       var id = 'pending-' + (++fileSeq);
@@ -1240,6 +1314,7 @@
     sendStageFrame: () => {},
     onStageDetached: (cb) => { callbacks.stageDetached = cb; },
     onStageReattached: (cb) => { callbacks.stageReattached = cb; },
+    onStageFrameSize: (cb) => { callbacks.stageFrameSize = cb; },
     onDetachedStageInput: (cb) => { callbacks.detachedStageInput = cb; },
 
     /* ---- 背景图 / 品牌 ---- */
@@ -1296,6 +1371,10 @@
     /* ---- AI / 扩展协作回调 ---- */
     onRequestProjectJSON: (cb) => { callbacks.requestProjectJSON.push(cb); },
     sendProjectJSON: (data) => {
+      // 项目分析缓存：把 projectJSON 分片写入原生沙箱文件，分析窗口经 HTTP 端点
+      // 无大小限制读取。跨窗口 RPC 的 bus 回传会把整个 JSON 内联进 runJavaScript
+      // 脚本，受原生 2MB 桥限制，大项目必然失败。这里走分片写 + HTTP 读绕开。
+      cacheAnalysisProject(data && data.projectJSON);
       resolveRequest(data && data.requestId, {
         projectJSON: data && data.projectJSON,
         assetSize: data && data.assetSize
@@ -1427,10 +1506,15 @@
     var WINDOW_ID = 'editor-' + Math.random().toString(36).slice(2, 8);
 
     NW.host.register('editor', {
-      getProjectCode: function () {
+      // options.snapshotOnly 为 true 时（AI 助手页面）：只要工程快照 snapshot（带编号的 DSL）和
+      // extensionBlocks，不让编辑器再序列化整份工程 JSON，返回整份结果；
+      // 不带参数时（项目分析页面）照旧只返回工程 JSON 的字符串
+      getProjectCode: function (options) {
+        var snapshotOnly = !!(options && options.snapshotOnly);
         return awaitCallback('requestProjectJSON', function (requestId) {
-          return { requestId: requestId };
+          return { requestId: requestId, needJson: !snapshotOnly };
         }, 90000).then(function (result) {
+          if (snapshotOnly) return result || null;
           return (result && result.projectJSON) || null;
         });
       },
@@ -1465,6 +1549,49 @@
         }, function (error) {
           return { success: false, error: (error && error.message) || String(error) };
         });
+      },
+
+      /* -------------------- SOLO 工程桥（AI 页 SOLO 模式） --------------------
+         选中 sb3 时由 SOLO 窗口调用：写入本窗口待打开缓冲并重载，
+         走与「接续自动打开」完全相同的加载链路（含素材资源）。 */
+      openProjectFromSolo: function (name, data) {
+        try {
+          var binary = global.atob(String(data || ''));
+          var bytes = new Uint8Array(binary.length);
+          for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+          var payload = { name: name || 'project.sb3', buffer: bytes.buffer };
+          return NW.storage.putPendingFile(payload).then(function (ok) {
+            if (!ok) return { success: false, error: '写入待打开工程失败' };
+            global.setTimeout(function () {
+              try { global.location.reload(); } catch (_e) { /* no-op */ }
+            }, 250);
+            return { success: true };
+          });
+        } catch (e) {
+          return Promise.resolve({ success: false, error: (e && e.message) || String(e) });
+        }
+      },
+
+      /* SOLO 保存：导出当前编辑器工程为 sb3（base64），由 SOLO 窗口用系统保存框落盘 */
+      exportProjectSb3: function () {
+        try {
+          var vm = global.vm;
+          if (!vm || typeof vm.saveProjectSb3 !== 'function') {
+            return Promise.resolve({ success: false, error: '编辑器尚未就绪' });
+          }
+          return Promise.resolve(vm.saveProjectSb3()).then(function (blob) {
+            if (blob && typeof blob.arrayBuffer === 'function') return blob.arrayBuffer();
+            if (blob instanceof ArrayBuffer) return blob;
+            if (blob && blob.buffer instanceof ArrayBuffer) return blob.buffer;
+            throw new Error('无法读取工程数据');
+          }).then(function (buf) {
+            return { success: true, data: bytesToBase64(new Uint8Array(buf)) };
+          }).catch(function (e) {
+            return { success: false, error: (e && e.message) || String(e) };
+          });
+        } catch (e) {
+          return Promise.resolve({ success: false, error: (e && e.message) || String(e) });
+        }
       },
 
       getSpriteStats: function () {

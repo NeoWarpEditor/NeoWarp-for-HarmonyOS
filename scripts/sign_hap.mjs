@@ -19,7 +19,9 @@ const STORE_PWD = '123456';
 const DIR = `${PROJ}/signing`;
 const DIST = `${PROJ}/dist`;
 const UNSIGNED = `${PROJ}/entry/build/default/outputs/default/entry-default-unsigned.hap`;
-const SIGNED = `${DIST}/NeoWarp-0.0.4-harmony.hap`;
+const APP_JSON5 = fs.readFileSync(`${PROJ}/AppScope/app.json5`, 'utf8');
+const APP_VERSION = (APP_JSON5.match(/"versionName"\s*:\s*"([^"]+)"/) || [])[1] || '0.0.0';
+const SIGNED = `${DIST}/NeoWarp-${APP_VERSION}-harmony.hap`;
 
 fs.mkdirSync(DIR, { recursive: true });
 fs.mkdirSync(DIST, { recursive: true });
@@ -56,7 +58,7 @@ console.log(`应用证书链张数: ${(fs.readFileSync(APP_CHAIN, 'utf8').match(
 // 2. 构造 Provision Profile：bundleName 对齐工程，有效期为当前时间起 10 年
 const template = JSON.parse(fs.readFileSync(`${LIB}/UnsgnedReleasedProfileTemplate.json`, 'utf8'));
 const now = Math.floor(Date.now() / 1000);
-template['version-name'] = '0.0.4';
+template['version-name'] = APP_VERSION;
 template['version-code'] = 1;
 template.uuid = 'a3f1c2d4-7b8e-4c90-9a12-6e5f4d3c2b10';
 template.validity = { 'not-before': now - 86400, 'not-after': now + 10 * 365 * 86400 };

@@ -1,36 +1,50 @@
 /**
- * CollabServer —— HarmonyOS 版局域网协作信令服务器
+ * CollabServer —— HarmonyOS 版局域网协作服务端（协议 v3）
  *
- * 复刻 NeoWarp 桌面版 src-main/collaboration-server.js 的线协议：
- *   - HTTP GET /discover  → 局域网房间发现
- *   - 手写 RFC6455 WebSocket（服务器侧不 mask，客户端 mask 需解 mask）
- *   - 消息：auth / auth-result / chat / project-update /
- *           member-joined / member-left / ping / pong / collaboration-ended
- *
- * 用 ArkTS socket.TCPSocketServer 实现，Windows 桌面版协作者可直接连本服务器。
+ * 对齐桌面版 src-main/collaboration-server.js：
+ *   - HTTP GET /discover（无 CORS、每 IP 60 次/60 秒限流）、其它路径 404 文本
+ *   - WebSocket 升级：路径 /、版本 13、拒绝带 Origin 的升级、连接/单 IP/未认证上限
+ *   - 认证 v3：auth-init -> auth-challenge（PBKDF2 210000 次 + nonce/salt 校验）
+ *             -> auth {proof} -> auth-result {serverProof, permissions, members}
+ *   - 认证后所有入站验签、所有出站签名（MAC 追加在 JSON 末尾）
+ *   - project-update 载荷解码（sb3/json/裸 JSON）+ 语义权限校验 + 拒绝/重发限流
+ *   - 单帧 TEXT、PING/PONG、30s 心跳、65s 空闲断开、认证前 16KB 缓冲上限
  */
-import { socket } from '@kit.NetworkKit';
-import { cryptoFramework } from '@kit.CryptoArchitectureKit';
-import { util } from '@kit.ArkTS';
+import { socket, connection } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { util } from '@kit.ArkTS';
+import {
+  OPCODE_CLOSE, OPCODE_PING, OPCODE_PONG, OPCODE_TEXT,
+  ByteQueue, WsFrame, FrameReadResult, tryReadFrame, buildWsFrame,
+  textEncode, textDecode, wsAccept
+} from './CollabWire';
+import {
+  AUTH_PROTOCOL_VERSION, AUTH_KDF_ITERATIONS, AUTH_SALT_BYTES, AUTH_NONCE_BYTES, AUTH_KEY_BYTES,
+  toHex, fromHex, isHexOfLen, randomBytes, timingSafeEqualBytes,
+  hmacSha256, pbkdf2Sha256, concatBytes
+} from './CollabCrypto';
+import {
+  Permissions, defaultPermissions, parsePermissions, permissionsToObject,
+  isPlainObject, decodeProjectPayload, evaluateProjectUpdate, DecodedProject, PolicyResult
+} from './CollabPolicy';
 
-const MAGIC_STRING: string = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-const OPCODE_TEXT: number = 0x1;
-const OPCODE_CLOSE: number = 0x8;
-const OPCODE_PING: number = 0x9;
-const OPCODE_PONG: number = 0xA;
-const MAX_BUFFER: number = 64 * 1024 * 1024;
-
-interface CollabClientInfo {
-  id: number;
-  conn: socket.TCPSocketConnection;
-  username: string;
-  avatar: string;
-  authenticated: boolean;
-  buffer: number[];
-  closed: boolean;
-  lastSeen: number;
-}
+const MAX_CONNECTIONS: number = 64;
+const MAX_CONNECTIONS_PER_IP: number = 16;
+const MAX_UNAUTHENTICATED: number = 32;
+const PREAUTH_BUFFER: number = 16 * 1024;
+const AUTH_BUFFER: number = 64 * 1024 * 1024;
+const CHALLENGE_TTL_MS: number = 15000;
+const AUTH_FAIL_DELAY_MS: number = 400;
+const MAX_AUTH_INITS: number = 10;
+const MAX_AUTH_FAILURES: number = 3;
+const IP_FAIL_THRESHOLD: number = 5;
+const IP_BAN_MS: number = 60000;
+const UNAUTH_TIMEOUT_MS: number = 30000;
+const IDLE_TIMEOUT_MS: number = 65000;
+const HEARTBEAT_INTERVAL_MS: number = 30000;
+const DISCOVER_WINDOW_MS: number = 60000;
+const DISCOVER_LIMIT: number = 60;
+const REJECT_REISSUE_INTERVAL_MS: number = 5000;
 
 export interface CollabStartOptions {
   password: string;
@@ -46,68 +60,111 @@ export interface CollabCallbacks {
   onChatMessage: (msg: string) => void;
   onProjectRequest: (username: string) => void;
   onProjectUpdate: (msg: string) => void;
+  onProjectUpdateRejected: (username: string, reason: string, message: string, operations: string[]) => void;
 }
 
-interface ParsedFrame {
-  opcode: number;
-  payload: number[];
-  bytesRead: number;
+interface ClientState {
+  id: number;
+  conn: socket.TCPSocketConnection;
+  ip: string;
+  ipReady: boolean;
+  username: string;
+  avatar: string;
+  authenticated: boolean;
+  closed: boolean;
+  wsUpgraded: boolean;
+  queue: ByteQueue;
+  created: number;
+  lastSeen: number;
+  authInits: number;
+  authFailures: number;
+  authPending: boolean;
+  challengeNonceHex: string;
+  challengeSaltHex: string;
+  challengeExpires: number;
+  challengeUsed: boolean;
+  sessionKey: Uint8Array | null;
+  lastRejectReissue: number;
 }
 
-function textEncode(s: string): Uint8Array {
-  return new util.TextEncoder().encodeInto(s);
-}
-
-function textDecode(b: Uint8Array): string {
-  return new util.TextDecoder().decodeToString(b);
-}
-
-function bytesToBase64(b: Uint8Array): string {
-  return new util.Base64Helper().encodeToStringSync(b);
-}
-
-function wsAccept(key: string): string {
-  const md = cryptoFramework.createMd('SHA1');
-  md.updateSync({ data: textEncode(key + MAGIC_STRING) });
-  return bytesToBase64(md.digestSync().data);
-}
-
-/** 组装一个 WebSocket 帧为字节数组 */
-function buildFrame(opcode: number, payload: number[]): Uint8Array {
-  const header: number[] = [];
-  header.push(0x80 | opcode);
-  const len: number = payload.length;
-  if (len <= 125) {
-    header.push(len);
-  } else if (len <= 65535) {
-    header.push(126, (len >> 8) & 0xff, len & 0xff);
-  } else {
-    header.push(127, 0, 0, 0, 0, (len >>> 24) & 0xff, (len >>> 16) & 0xff, (len >>> 8) & 0xff, len & 0xff);
+/** 选取本机局域网 IPv4（优先 192.168 / 10 / 172.16-31），否则回环 */
+export async function getLanIPv4(): Promise<string> {
+  try {
+    const net: connection.NetHandle = await connection.getDefaultNet();
+    const props: connection.ConnectionProperties = await connection.getConnectionProperties(net);
+    const candidates: string[] = [];
+    for (const link of props.linkAddresses) {
+      const raw: string = link.address.address;
+      if (raw.length === 0) continue;
+      if (raw.indexOf(':') >= 0) continue;
+      if (raw === '127.0.0.1') continue;
+      if (raw.indexOf('169.254.') === 0) continue;
+      candidates.push(raw);
+    }
+    let best: string = '';
+    let bestScore: number = -1;
+    for (const ip of candidates) {
+      const score: number = lanScore(ip);
+      if (score > bestScore) {
+        bestScore = score;
+        best = ip;
+      }
+    }
+    return best.length > 0 ? best : '127.0.0.1';
+  } catch (_e) {
+    return '127.0.0.1';
   }
-  const all: number[] = header.concat(payload);
-  const out = new Uint8Array(all.length);
-  for (let i = 0; i < all.length; i++) out[i] = all[i];
-  return out;
+}
+
+function lanScore(ip: string): number {
+  if (ip.indexOf('192.168.') === 0) return 3;
+  if (ip.indexOf('10.') === 0) return 2;
+  if (ip.indexOf('172.') === 0) {
+    const parts: string[] = ip.split('.');
+    if (parts.length === 4) {
+      const second: number = parseInt(parts[1], 10);
+      if (!isNaN(second) && second >= 16 && second <= 31) return 2;
+    }
+  }
+  return 1;
 }
 
 export class CollabServer {
   private server: socket.TCPSocketServer | null = null;
-  private clients: Map<socket.TCPSocketConnection, CollabClientInfo> = new Map();
+  private clients: Map<socket.TCPSocketConnection, ClientState> = new Map();
   private clientCounter: number = 0;
   private opts: CollabStartOptions | null = null;
+  private perms: Permissions = defaultPermissions();
   private callbacks: CollabCallbacks | null = null;
   private heartbeatTimer: number = -1;
   private roomId: string = '';
   private listening: boolean = false;
+  private boundIp: string = '';
+  private authority: Object | null = null;
+  private hasAuthority: boolean = false;
+  private ipFailCounts: Map<string, number> = new Map();
+  private ipBans: Map<string, number> = new Map();
+  private discoverLog: Map<string, number[]> = new Map();
 
-  async start(opts: CollabStartOptions, cb: CollabCallbacks): Promise<boolean> {
-    if (this.listening) return false;
+  /** 启动服务端；成功返回空字符串，失败返回错误文案 */
+  async start(opts: CollabStartOptions, cb: CollabCallbacks): Promise<string> {
+    if (this.listening) return '协作服务已在运行';
+    const password: string = opts.password || '';
+    if (password.length < 8 || password.length > 128) {
+      return '密码长度需为 8–128 个字符';
+    }
     this.opts = opts;
     this.callbacks = cb;
+    this.perms = parsePermissions(opts.permissions || '');
     this.roomId = util.generateRandomUUID(false);
+    this.authority = null;
+    this.hasAuthority = false;
+    this.ipFailCounts.clear();
+    this.ipBans.clear();
+    this.discoverLog.clear();
 
-    // 端口候选：用户指定端口优先，被占用时向后试探 9 个端口。
-    // 真机上 8080 常被其它应用占用，固定端口会直接导致「协作用不了」。
+    const bindIp: string = await getLanIPv4();
+    this.boundIp = bindIp;
     const requested: number = opts.port > 0 ? opts.port : 8080;
     const candidates: number[] = [requested];
     for (let i = 1; i <= 9; i++) {
@@ -117,79 +174,233 @@ export class CollabServer {
     for (let i = 0; i < candidates.length; i++) {
       const srv: socket.TCPSocketServer = socket.constructTCPSocketServerInstance();
       this.bindServerEvents(srv);
-      const addr: socket.NetAddress = { address: '0.0.0.0', port: candidates[i] };
+      const addr: socket.NetAddress = { address: bindIp, port: candidates[i] };
       try {
         await srv.listen(addr);
         this.server = srv;
-        // 回写实际端口：邀请地址 / discover 都据此生成，必须与监听端口一致
         opts.port = candidates[i];
         this.listening = true;
         this.startHeartbeat();
-        return true;
+        return '';
       } catch (_e) {
         try { await srv.close(); } catch (_ignored) { /* no-op */ }
       }
     }
     this.server = null;
-    return false;
+    return '端口被占用或无法监听，请更换端口后重试';
   }
 
   private bindServerEvents(srv: socket.TCPSocketServer): void {
     srv.on('connect', (conn: socket.TCPSocketConnection) => {
-      const client: CollabClientInfo = {
-        id: ++this.clientCounter, conn: conn, username: '', avatar: '',
-        authenticated: false, buffer: [], closed: false, lastSeen: Date.now()
-      };
-      this.bindClientEvents(client);
+      this.handleConnect(conn);
     });
     srv.on('error', (_e: BusinessError) => { /* listen promise 捕获错误 */ });
   }
 
-  private bindClientEvents(client: CollabClientInfo): void {
-    client.conn.on('message', (info: socket.SocketMessageInfo) => {
-      this.onData(client, new Uint8Array(info.message));
+  private handleConnect(conn: socket.TCPSocketConnection): void {
+    const queue: ByteQueue = new ByteQueue();
+    const client: ClientState = {
+      id: ++this.clientCounter, conn: conn, ip: '', ipReady: false,
+      username: '', avatar: '', authenticated: false, closed: false, wsUpgraded: false,
+      queue: queue, created: Date.now(), lastSeen: Date.now(),
+      authInits: 0, authFailures: 0, authPending: false,
+      challengeNonceHex: '', challengeSaltHex: '', challengeExpires: 0, challengeUsed: false,
+      sessionKey: null, lastRejectReissue: 0
+    };
+    this.clients.set(conn, client);
+    conn.on('message', (info: socket.SocketMessageInfo) => {
+      if (client.closed) return;
+      client.lastSeen = Date.now();
+      client.queue.append(new Uint8Array(info.message));
+      if (client.ipReady) this.processQueue(client);
     });
-    client.conn.on('close', () => { this.handleClose(client); });
-    client.conn.on('error', () => { this.handleClose(client); });
+    conn.on('close', () => { this.handleClose(client); });
+    conn.on('error', () => { this.handleClose(client); });
+    const onAddr = (addr: socket.NetAddress): void => {
+      client.ip = addr.address.length > 0 ? addr.address : 'unknown';
+    };
+    const onAddrErr = (_e: BusinessError): void => {
+      client.ip = 'unknown';
+    };
+    conn.getRemoteAddress().then(onAddr, onAddrErr).then(() => {
+      client.ipReady = true;
+      if (!client.closed) this.processQueue(client);
+    });
   }
 
-  private onData(client: CollabClientInfo, chunk: Uint8Array): void {
-    client.lastSeen = Date.now();
-    if (!client.authenticated && client.buffer.length === 0) {
-      for (let i = 0; i < chunk.length; i++) client.buffer.push(chunk[i]);
-      const head: string = textDecode(new Uint8Array(client.buffer));
-      const sep: number = head.indexOf('\r\n\r\n');
-      if (sep < 0) {
-        if (client.buffer.length > 64 * 1024) this.dropClient(client);
-        return;
-      }
-      const requestLine: string = head.split('\r\n')[0];
-      client.buffer = [];
-      if (requestLine.indexOf('/discover') >= 0) {
-        this.replyDiscover(client);
-        return;
-      }
-      if (requestLine.indexOf('GET / ') < 0 && requestLine.indexOf('GET /?') < 0) {
+  private processQueue(client: ClientState): void {
+    if (client.closed) return;
+    if (!client.wsUpgraded) {
+      if (client.queue.length > PREAUTH_BUFFER) {
         this.dropClient(client);
         return;
       }
-      const key: string = this.headerValue(head, 'sec-websocket-key');
-      const version: string = this.headerValue(head, 'sec-websocket-version');
-      if (key.length === 0 || version !== '13') {
+      const end: number = client.queue.findHeaderEnd(PREAUTH_BUFFER);
+      if (end < 0) return;
+      const headBytes: Uint8Array = client.queue.take(end);
+      const head: string = textDecode(headBytes);
+      this.handleHttp(client, head);
+      if (client.closed) return;
+    }
+    if (!client.wsUpgraded) return;
+    while (!client.closed) {
+      const maxPayload: number = client.authenticated ? AUTH_BUFFER : PREAUTH_BUFFER;
+      const maxBuffered: number = client.authenticated ? AUTH_BUFFER : PREAUTH_BUFFER;
+      if (client.queue.length > maxBuffered) {
         this.dropClient(client);
         return;
       }
-      const response: string =
-        'HTTP/1.1 101 Switching Protocols\r\n' +
-        'Upgrade: websocket\r\n' +
-        'Connection: Upgrade\r\n' +
-        'Sec-WebSocket-Accept: ' + wsAccept(key) + '\r\n\r\n';
-      this.sendRaw(client, textEncode(response));
+      const res: FrameReadResult = tryReadFrame(client.queue, maxPayload);
+      if (res.status === 0) return;
+      if (res.status === 2 || res.frame === null) {
+        this.dropClient(client);
+        return;
+      }
+      const frame: WsFrame = res.frame;
+      this.handleFrame(client, frame.opcode, frame.payload);
+    }
+  }
+
+  private handleFrame(client: ClientState, opcode: number, payload: Uint8Array): void {
+    if (opcode === OPCODE_CLOSE) {
+      this.handleClose(client);
       return;
     }
-    for (let i = 0; i < chunk.length; i++) client.buffer.push(chunk[i]);
-    if (client.buffer.length > MAX_BUFFER) { this.dropClient(client); return; }
-    this.drainFrames(client);
+    if (opcode === OPCODE_PING) {
+      this.sendFrame(client, OPCODE_PONG, payload);
+      return;
+    }
+    if (opcode === OPCODE_PONG) return;
+    if (opcode === OPCODE_TEXT) {
+      const text: string = textDecode(payload);
+      this.handleText(client, text).catch((_e: Object) => { /* 输入异常隔离 */ });
+    }
+    // continuation/binary 帧不处理
+  }
+
+  private handleHttp(client: ClientState, head: string): void {
+    const lines: string[] = head.split('\r\n');
+    if (lines.length === 0) {
+      this.dropClient(client);
+      return;
+    }
+    const parts: string[] = lines[0].split(' ');
+    if (parts.length < 2) {
+      this.dropClient(client);
+      return;
+    }
+    const method: string = parts[0];
+    const target: string = parts[1];
+    const qIdx: number = target.indexOf('?');
+    const path: string = qIdx >= 0 ? target.slice(0, qIdx) : target;
+    const query: string = qIdx >= 0 ? target.slice(qIdx + 1) : '';
+
+    if (method === 'GET' && (path === '/discover' || this.hasDiscoverFlag(query))) {
+      this.handleDiscover(client);
+      return;
+    }
+    if (method !== 'GET' || path !== '/') {
+      this.replyHttp(client, 'HTTP/1.1 404 Not Found', 'text/plain; charset=utf-8', 'NeoWarp Collaboration Server', true);
+      return;
+    }
+    // WebSocket 升级
+    const origin: string = this.headerValue(head, 'origin');
+    if (origin.length > 0) {
+      // 拒绝带 Origin 的浏览器升级
+      this.replyHttp(client, 'HTTP/1.1 403 Forbidden', 'text/plain; charset=utf-8', 'Forbidden', true);
+      return;
+    }
+    const key: string = this.headerValue(head, 'sec-websocket-key');
+    const version: string = this.headerValue(head, 'sec-websocket-version');
+    if (key.length === 0 || version !== '13') {
+      this.replyHttp(client, 'HTTP/1.1 400 Bad Request', 'text/plain; charset=utf-8', 'Bad Request', true);
+      return;
+    }
+    if (!this.allowNewConnection(client)) {
+      this.replyHttp(client, 'HTTP/1.1 503 Service Unavailable', 'text/plain; charset=utf-8', 'Too Many Connections', true);
+      return;
+    }
+    const response: string =
+      'HTTP/1.1 101 Switching Protocols\r\n' +
+      'Upgrade: websocket\r\n' +
+      'Connection: Upgrade\r\n' +
+      'Sec-WebSocket-Accept: ' + wsAccept(key) + '\r\n\r\n';
+    this.sendRaw(client, textEncode(response));
+    client.wsUpgraded = true;
+    // 升级请求之后可能已粘包跟随首帧，继续处理
+    if (!client.closed) this.processQueue(client);
+  }
+
+  private hasDiscoverFlag(query: string): boolean {
+    if (query.length === 0) return false;
+    const parts: string[] = query.split('&');
+    for (const p of parts) {
+      if (p === 'discover=1' || p === 'discover=true' || p === 'discover') return true;
+    }
+    return false;
+  }
+
+  private allowNewConnection(client: ClientState): boolean {
+    if (this.clients.size > MAX_CONNECTIONS) return false;
+    let sameIp: number = 0;
+    let unauth: number = 0;
+    for (const c of this.clients.values()) {
+      if (c.closed) continue;
+      if (c !== client && c.ip.length > 0 && c.ip === client.ip) sameIp++;
+      if (!c.authenticated) unauth++;
+    }
+    if (sameIp + 1 > MAX_CONNECTIONS_PER_IP) return false;
+    if (unauth > MAX_UNAUTHENTICATED) return false;
+    return true;
+  }
+
+  private handleDiscover(client: ClientState): void {
+    if (!this.allowDiscover(client.ip)) {
+      this.replyHttp(client, 'HTTP/1.1 429 Too Many Requests', 'application/json; charset=utf-8',
+        '{"ok":false,"error":"too many requests"}', true);
+      return;
+    }
+    if (this.opts === null) {
+      this.replyHttp(client, 'HTTP/1.1 404 Not Found', 'text/plain; charset=utf-8', 'NeoWarp Collaboration Server', true);
+      return;
+    }
+    const o: CollabStartOptions = this.opts;
+    const info: Record<string, Object> = {
+      'ok': true, 'id': this.roomId,
+      'roomName': o.hostName + ' 的协作', 'hostName': o.hostName, 'hostAvatar': o.hostAvatar,
+      'onlineCount': this.getTotalOnlineCount(), 'port': o.port
+    };
+    // v3：故意不下发 CORS 宽源头
+    this.replyHttp(client, 'HTTP/1.1 200 OK', 'application/json; charset=utf-8', JSON.stringify(info), true);
+  }
+
+  private allowDiscover(ip: string): boolean {
+    const now: number = Date.now();
+    const arr: number[] = this.discoverLog.get(ip) || [];
+    const fresh: number[] = [];
+    for (const t of arr) {
+      if (now - t < DISCOVER_WINDOW_MS) fresh.push(t);
+    }
+    if (fresh.length >= DISCOVER_LIMIT) {
+      this.discoverLog.set(ip, fresh);
+      return false;
+    }
+    fresh.push(now);
+    this.discoverLog.set(ip, fresh);
+    return true;
+  }
+
+  private replyHttp(client: ClientState, statusLine: string, contentType: string, body: string, closeAfter: boolean): void {
+    const bodyBytes: Uint8Array = textEncode(body);
+    const resp: string =
+      statusLine + '\r\n' +
+      'Content-Type: ' + contentType + '\r\n' +
+      'Content-Length: ' + bodyBytes.length + '\r\n' +
+      'Connection: close\r\n\r\n' + body;
+    this.sendRaw(client, textEncode(resp));
+    if (closeAfter) {
+      setTimeout(() => { this.dropClient(client); }, 50);
+    }
   }
 
   private headerValue(head: string, name: string): string {
@@ -203,144 +414,446 @@ export class CollabServer {
     return '';
   }
 
-  private replyDiscover(client: CollabClientInfo): void {
-    const o: CollabStartOptions = this.opts!;
-    const info: Record<string, Object> = {
-      'ok': true, 'id': this.roomId,
-      'roomName': o.hostName + ' 的协作', 'hostName': o.hostName, 'hostAvatar': o.hostAvatar,
-      'onlineCount': this.getTotalOnlineCount(), 'port': o.port
+  /* ------------------------------ 认证 v3 ------------------------------ */
+
+  private isIpBanned(ip: string): boolean {
+    const until: number | undefined = this.ipBans.get(ip);
+    if (until === undefined) return false;
+    if (until > Date.now()) return true;
+    this.ipBans.delete(ip);
+    return false;
+  }
+
+  private recordIpFailure(ip: string): void {
+    const cur: number = this.ipFailCounts.get(ip) || 0;
+    const next: number = cur + 1;
+    if (next >= IP_FAIL_THRESHOLD) {
+      this.ipBans.set(ip, Date.now() + IP_BAN_MS);
+      this.ipFailCounts.set(ip, 0);
+    } else {
+      this.ipFailCounts.set(ip, next);
+    }
+  }
+
+  private buildAuthFailText(error: string): string {
+    return '{"type":"auth-result","success":false,"error":' + JSON.stringify(error) +
+      ',"permissions":{},"username":null}';
+  }
+
+  private failAuthResult(client: ClientState, error: string, closeAfter: boolean): void {
+    const text: string = this.buildAuthFailText(error);
+    setTimeout(() => {
+      if (client.closed) return;
+      this.sendText(client, text);
+      if (closeAfter) {
+        setTimeout(() => { this.dropClient(client); }, 80);
+      }
+    }, AUTH_FAIL_DELAY_MS);
+  }
+
+  private authProofFailed(client: ClientState, error: string): void {
+    client.challengeUsed = true;
+    client.authPending = false;
+    client.authFailures += 1;
+    this.recordIpFailure(client.ip);
+    const shouldClose: boolean = client.authFailures >= MAX_AUTH_FAILURES;
+    this.failAuthResult(client, error, shouldClose);
+  }
+
+  private handleAuthInit(client: ClientState, msg: Record<string, Object>): void {
+    if (client.authPending) return;
+    if (this.isIpBanned(client.ip)) {
+      this.failAuthResult(client, '尝试次数过多，请稍后再试', true);
+      return;
+    }
+    client.authInits += 1;
+    if (client.authInits > MAX_AUTH_INITS) {
+      this.failAuthResult(client, '认证尝试次数过多', true);
+      return;
+    }
+    const ver = msg['version'];
+    const isV3: boolean = typeof ver === 'number' && (ver as number) === AUTH_PROTOCOL_VERSION;
+    if (!isV3) {
+      this.failAuthResult(client, '认证协议不兼容，请升级 NeoWarp', true);
+      return;
+    }
+    const nonceHex: string = toHex(randomBytes(AUTH_NONCE_BYTES));
+    const saltHex: string = toHex(randomBytes(AUTH_SALT_BYTES));
+    client.challengeNonceHex = nonceHex;
+    client.challengeSaltHex = saltHex;
+    client.challengeExpires = Date.now() + CHALLENGE_TTL_MS;
+    client.challengeUsed = false;
+    const challenge: Record<string, Object> = {
+      'type': 'auth-challenge',
+      'version': AUTH_PROTOCOL_VERSION,
+      'nonce': nonceHex,
+      'salt': saltHex,
+      'iterations': AUTH_KDF_ITERATIONS
     };
-    const body: string = JSON.stringify(info);
-    const resp: string =
-      'HTTP/1.1 200 OK\r\n' +
-      'Content-Type: application/json; charset=utf-8\r\n' +
-      'Access-Control-Allow-Origin: *\r\n' +
-      'Content-Length: ' + textEncode(body).length + '\r\n' +
-      'Connection: close\r\n\r\n' + body;
-    this.sendRaw(client, textEncode(resp));
-    setTimeout(() => { this.dropClient(client); }, 50);
+    this.sendJsonUnsigned(client, challenge);
   }
 
-  private drainFrames(client: CollabClientInfo): void {
-    while (client.buffer.length >= 2) {
-      const frame: ParsedFrame | null = this.parseFrame(client.buffer);
-      if (frame === null) break;
-      client.buffer.splice(0, frame.bytesRead);
-      this.handleFrame(client, frame.opcode, frame.payload);
+  private async handleAuthProof(client: ClientState, msg: Record<string, Object>): Promise<void> {
+    if (client.authPending || client.authenticated) return;
+    if (this.isIpBanned(client.ip)) {
+      this.authProofFailed(client, '尝试次数过多，请稍后再试');
+      return;
+    }
+    const now: number = Date.now();
+    if (client.challengeNonceHex.length === 0 || client.challengeUsed || now > client.challengeExpires) {
+      this.authProofFailed(client, '认证会话已过期，请重试');
+      return;
+    }
+    const proofVal = msg['proof'];
+    if (typeof proofVal !== 'string' || !isHexOfLen(proofVal as string, 64)) {
+      this.authProofFailed(client, '认证失败');
+      return;
+    }
+    const nonceHex: string = client.challengeNonceHex;
+    const saltHex: string = client.challengeSaltHex;
+    const nonceBytes: Uint8Array | null = fromHex(nonceHex);
+    const saltBytes: Uint8Array | null = fromHex(saltHex);
+    if (nonceBytes === null || saltBytes === null) {
+      this.authProofFailed(client, '认证失败');
+      return;
+    }
+    client.challengeUsed = true;
+    client.authPending = true;
+    const password: string = this.opts !== null ? this.opts.password : '';
+    let key: Uint8Array;
+    try {
+      key = await pbkdf2Sha256(password, saltBytes, AUTH_KDF_ITERATIONS, AUTH_KEY_BYTES);
+    } catch (_e) {
+      this.authProofFailed(client, '认证失败');
+      return;
+    }
+    if (client.closed) {
+      client.authPending = false;
+      return;
+    }
+    // 异步 KDF 期间 challenge 若被新 auth-init 覆盖则放弃本次校验
+    if (!client.authenticated && client.challengeNonceHex !== nonceHex) {
+      client.authPending = false;
+      return;
+    }
+    const expectedProof: Uint8Array = hmacSha256(key, nonceBytes);
+    const givenProof: Uint8Array | null = fromHex(proofVal as string);
+    if (givenProof === null || !timingSafeEqualBytes(givenProof, expectedProof)) {
+      this.authProofFailed(client, '密码错误');
+      return;
+    }
+
+    // 成功：派生会话密钥 + serverProof
+    const sessionKey: Uint8Array = hmacSha256(key, concatBytes(nonceBytes, textEncode(':session')));
+    const serverProof: string = toHex(hmacSha256(key, concatBytes(nonceBytes, textEncode(':server'))));
+    client.sessionKey = sessionKey;
+    client.authenticated = true;
+    client.authPending = false;
+    const rawNick: string = typeof msg['nickname'] === 'string' ? (msg['nickname'] as string).trim() : '';
+    const rawAvatar: string = typeof msg['avatar'] === 'string' ? (msg['avatar'] as string).trim() : '';
+    client.username = this.uniqueUsername(rawNick.length > 0 ? rawNick : ('用户-' + Math.floor(1000 + Math.random() * 9000)));
+    client.avatar = rawAvatar.length > 0 ? rawAvatar : '👤';
+
+    const result: Record<string, Object> = {
+      'type': 'auth-result',
+      'success': true,
+      'serverProof': serverProof,
+      'permissions': permissionsToObject(this.perms),
+      'username': client.username,
+      'avatar': client.avatar,
+      'onlineCount': this.getTotalOnlineCount(),
+      'hostName': this.opts !== null ? this.opts.hostName : '主机',
+      'hostAvatar': this.opts !== null ? this.opts.hostAvatar : '🏠',
+      'members': this.getRoster()
+    };
+    this.sendJsonUnsigned(client, result);
+
+    const joined: Record<string, Object> = {
+      'type': 'member-joined',
+      'username': client.username,
+      'avatar': client.avatar,
+      'onlineCount': this.getTotalOnlineCount(),
+      'members': this.getRoster()
+    };
+    this.broadcastExcept(client, joined);
+    if (this.callbacks !== null) {
+      this.callbacks.onClientJoin(client.username, client.avatar);
+      this.callbacks.onProjectRequest(client.username);
     }
   }
 
-  private parseFrame(buf: number[]): ParsedFrame | null {
-    const b0: number = buf[0];
-    const b1: number = buf[1];
-    const opcode: number = b0 & 0x0f;
-    const masked: boolean = (b1 & 0x80) !== 0;
-    let len: number = b1 & 0x7f;
-    let offset: number = 2;
-    if (len === 126) {
-      if (buf.length < 4) return null;
-      len = (buf[2] << 8) | buf[3];
-      offset = 4;
-    } else if (len === 127) {
-      if (buf.length < 10) return null;
-      len = 0;
-      for (let i = 2; i < 10; i++) len = len * 256 + buf[i];
-      offset = 10;
-    }
-    let mask: number[] = [];
-    if (masked) {
-      if (buf.length < offset + 4) return null;
-      mask = buf.slice(offset, offset + 4);
-      offset += 4;
-    }
-    if (buf.length < offset + len) return null;
-    const payload: number[] = buf.slice(offset, offset + len);
-    if (masked) {
-      for (let i = 0; i < payload.length; i++) payload[i] = payload[i] ^ mask[i % 4];
-    }
-    const result: ParsedFrame = { opcode: opcode, payload: payload, bytesRead: offset + len };
-    return result;
-  }
+  /* ------------------------------ 消息处理 ------------------------------ */
 
-  private handleFrame(client: CollabClientInfo, opcode: number, payload: number[]): void {
-    if (opcode === OPCODE_CLOSE) { this.handleClose(client); return; }
-    if (opcode === OPCODE_PING) { this.sendFrame(client, OPCODE_PONG, payload); return; }
-    if (opcode === OPCODE_PONG) { client.lastSeen = Date.now(); return; }
-    if (opcode === OPCODE_TEXT) {
-      this.handleMessage(client, textDecode(new Uint8Array(payload)));
+  private async handleText(client: ClientState, text: string): Promise<void> {
+    if (client.closed) return;
+    let parsed: Object;
+    try {
+      parsed = JSON.parse(text) as Object;
+    } catch (_e) {
+      return;
     }
-  }
+    if (!isPlainObject(parsed)) return;
+    const msg: Record<string, Object> = parsed as Record<string, Object>;
+    const typeVal = msg['type'];
+    const type: string = typeof typeVal === 'string' ? typeVal as string : '';
 
-  private handleMessage(client: CollabClientInfo, text: string): void {
-    let msg: Record<string, Object>;
-    try { msg = JSON.parse(text) as Record<string, Object>; } catch (_e) { return; }
-    const type: string = String(msg['type'] || '');
+    if (!client.authenticated) {
+      if (type === 'auth-init') {
+        this.handleAuthInit(client, msg);
+        return;
+      }
+      if (type === 'auth') {
+        await this.handleAuthProof(client, msg);
+        return;
+      }
+      if (type === 'ping') {
+        const pong: Record<string, Object> = { 'type': 'pong', 'onlineCount': this.getTotalOnlineCount() };
+        this.sendJsonUnsigned(client, pong);
+        return;
+      }
+      // 认证前丢弃其它所有消息（含 project-update/chat/member-* 等）
+      return;
+    }
+
+    // 认证后：必须带合法 MAC
+    if (client.sessionKey === null) return;
+    const macVal = msg['mac'];
+    if (typeof macVal !== 'string') return;
+    const macStr: string = macVal as string;
+    if (!isHexOfLen(macStr, 64)) return;
+    const clean: Record<string, Object> = {};
+    for (const k of Object.keys(msg)) {
+      if (k !== 'mac') clean[k] = msg[k];
+    }
+    const raw: string = JSON.stringify(clean);
+    const expected: Uint8Array = hmacSha256(client.sessionKey, textEncode(raw));
+    const given: Uint8Array | null = fromHex(macStr);
+    if (given === null || !timingSafeEqualBytes(given, expected)) {
+      // 验签失败：丢弃，不执行任何业务逻辑
+      return;
+    }
 
     if (type === 'ping') {
-      client.lastSeen = Date.now();
-      this.sendJson(client, { 'type': 'pong', 'onlineCount': this.getTotalOnlineCount() });
+      const pong: Record<string, Object> = { 'type': 'pong', 'onlineCount': this.getTotalOnlineCount() };
+      this.sendSigned(client, pong);
       return;
     }
-    if (type === 'auth') {
-      const given: string = String(msg['password'] == null ? '' : msg['password']);
-      const expected: string = this.opts ? this.opts.password : '';
-      if (given === expected) {
-        client.authenticated = true;
-        client.username = this.uniqueUsername(String(msg['nickname'] || '').trim() || ('用户-' + Math.floor(1000 + Math.random() * 9000)));
-        client.avatar = String(msg['avatar'] || '').trim() || '👤';
-        this.sendJson(client, {
-          'type': 'auth-result', 'success': true,
-          'permissions': this.opts ? this.opts.permissions : '',
-          'username': client.username, 'avatar': client.avatar,
-          'onlineCount': this.getTotalOnlineCount(),
-          'hostName': this.opts ? this.opts.hostName : '',
-          'hostAvatar': this.opts ? this.opts.hostAvatar : '',
-          'members': this.getRoster()
-        });
-        this.broadcastExcept(client, {
-          'type': 'member-joined', 'username': client.username, 'avatar': client.avatar,
-          'onlineCount': this.getTotalOnlineCount(), 'members': this.getRoster()
-        });
-        if (this.callbacks !== null) {
-          this.callbacks.onClientJoin(client.username, client.avatar);
-          this.callbacks.onProjectRequest(client.username);
-        }
-      } else {
-        this.sendJson(client, { 'type': 'auth-result', 'success': false, 'error': '密码错误', 'permissions': '', 'username': '' });
-      }
-      return;
-    }
-    if (!client.authenticated) return;
     if (type === 'chat') {
-      const data: Record<string, Object> = {
-        'type': 'chat', 'from': client.username, 'avatar': client.avatar,
-        'text': String(msg['text'] || ''), 'timestamp': Date.now()
-      };
-      const others: Record<string, Object> = {};
-      others['type'] = 'chat'; others['from'] = client.username; others['avatar'] = client.avatar;
-      others['text'] = String(msg['text'] || ''); others['timestamp'] = Date.now(); others['isSelf'] = false;
-      this.broadcastExcept(client, others);
-      const self: Record<string, Object> = {};
-      self['type'] = 'chat'; self['from'] = client.username; self['avatar'] = client.avatar;
-      self['text'] = String(msg['text'] || ''); self['timestamp'] = Date.now(); self['isSelf'] = true;
-      this.sendJson(client, self);
-      if (this.callbacks !== null) this.callbacks.onChatMessage(JSON.stringify(others));
+      this.handleChat(client, clean);
       return;
     }
     if (type === 'project-update') {
-      const data: Record<string, Object> = {
-        'type': 'project-update', 'project': msg['project'], 'from': client.username
-      };
-      this.broadcastExcept(client, data);
-      if (this.callbacks !== null) this.callbacks.onProjectUpdate(JSON.stringify(data));
+      await this.handleProjectUpdate(client, clean);
       return;
+    }
+    // auth-result / member-* / collaboration-ended 等服务端专属消息忽略
+  }
+
+  private handleChat(client: ClientState, msg: Record<string, Object>): void {
+    const textVal = msg['text'];
+    const text: string = typeof textVal === 'string' ? textVal as string : '';
+    const ts: number = Date.now();
+    const others: Record<string, Object> = {
+      'type': 'chat', 'from': client.username, 'avatar': client.avatar,
+      'text': text, 'timestamp': ts, 'isSelf': false
+    };
+    this.broadcastExcept(client, others);
+    const self: Record<string, Object> = {
+      'type': 'chat', 'from': client.username, 'avatar': client.avatar,
+      'text': text, 'timestamp': ts, 'isSelf': true
+    };
+    this.sendSigned(client, self);
+    if (this.callbacks !== null) this.callbacks.onChatMessage(JSON.stringify(others));
+  }
+
+  private async handleProjectUpdate(client: ClientState, msg: Record<string, Object>): Promise<void> {
+    const payloadVal = msg['project'];
+    const payload: Object | null = payloadVal === undefined || payloadVal === null ? null : payloadVal;
+    const decoded: DecodedProject = await decodeProjectPayload(payload);
+    if (client.closed) return;
+    if (!decoded.ok) {
+      this.rejectUpdate(client, 'invalid-project', decoded.message.length > 0 ? decoded.message : '工程数据无效', []);
+      return;
+    }
+    if (!this.hasAuthority || this.authority === null) {
+      this.rejectUpdate(client, 'not-synchronized', '房间尚未同步工程，请稍后再试', []);
+      return;
+    }
+    const policy: PolicyResult = evaluateProjectUpdate(this.authority, decoded.projectJSON as Object, this.perms);
+    if (!policy.allowed) {
+      this.rejectUpdate(client, policy.reason, policy.message, policy.operations);
+      return;
+    }
+    this.authority = decoded.projectJSON;
+    this.hasAuthority = true;
+    const wireProject: Object = payload !== null ? payload : (decoded.projectJSON as Object);
+    const relay: Record<string, Object> = {
+      'type': 'project-update', 'project': wireProject, 'from': client.username
+    };
+    this.broadcastExcept(client, relay);
+    if (this.callbacks !== null) this.callbacks.onProjectUpdate(JSON.stringify(relay));
+  }
+
+  private rejectUpdate(client: ClientState, reason: string, message: string, operations: string[]): void {
+    const obj: Record<string, Object> = {
+      'type': 'project-update-rejected',
+      'reason': reason,
+      'message': message,
+      'operations': operations
+    };
+    this.sendSigned(client, obj);
+    if (this.callbacks !== null) {
+      this.callbacks.onProjectUpdateRejected(client.username, reason, message, operations);
+    }
+    const now: number = Date.now();
+    if (now - client.lastRejectReissue >= REJECT_REISSUE_INTERVAL_MS) {
+      client.lastRejectReissue = now;
+      if (this.callbacks !== null) this.callbacks.onProjectRequest(client.username);
     }
   }
 
+  /* ------------------------------ 主机推送 ------------------------------ */
+
+  /** 主机广播工程：刷新权威状态并下发无 from 的签名 project-update；返回错误文案或空串 */
+  async broadcastProject(projectJson: string, targetUsername: string): Promise<string> {
+    if (this.opts === null) return '未在主持协作';
+    let value: Object | null = null;
+    try {
+      value = JSON.parse(projectJson) as Object;
+    } catch (_e) {
+      return '工程数据不是合法 JSON';
+    }
+    if (value === null) return '工程数据为空';
+    const decoded: DecodedProject = await decodeProjectPayload(value);
+    if (!decoded.ok) {
+      return decoded.message.length > 0 ? decoded.message : '工程数据无效';
+    }
+    this.authority = decoded.projectJSON;
+    this.hasAuthority = true;
+    let wire: Object = value;
+    if (typeof value === 'string') {
+      wire = decoded.projectJSON as Object;
+    }
+    const msg: Record<string, Object> = { 'type': 'project-update', 'project': wire };
+    for (const c of this.clients.values()) {
+      if (!c.authenticated || c.closed) continue;
+      if (targetUsername.length > 0 && c.username !== targetUsername) continue;
+      this.sendSigned(c, msg);
+    }
+    return '';
+  }
+
+  broadcastChatFromHost(text: string): void {
+    const msg: Record<string, Object> = {
+      'type': 'chat',
+      'from': this.opts !== null ? this.opts.hostName : '主机',
+      'avatar': this.opts !== null ? this.opts.hostAvatar : '🏠',
+      'text': text,
+      'timestamp': Date.now(),
+      'isSelf': false
+    };
+    this.broadcast(msg);
+  }
+
+  /* ------------------------------ 传输层 ------------------------------ */
+
+  private sendJsonUnsigned(client: ClientState, obj: Record<string, Object>): void {
+    this.sendText(client, JSON.stringify(obj));
+  }
+
+  private sendSigned(client: ClientState, obj: Record<string, Object>): void {
+    if (client.sessionKey === null) return;
+    const raw: string = JSON.stringify(obj);
+    if (raw.length === 0 || raw.charAt(raw.length - 1) !== '}') return;
+    const mac: string = toHex(hmacSha256(client.sessionKey, textEncode(raw)));
+    const text: string = raw.slice(0, raw.length - 1) + ',"mac":"' + mac + '"}';
+    this.sendText(client, text);
+  }
+
+  private sendText(client: ClientState, text: string): void {
+    this.sendFrame(client, OPCODE_TEXT, textEncode(text));
+  }
+
+  private sendFrame(client: ClientState, opcode: number, payload: Uint8Array): void {
+    this.sendRaw(client, buildWsFrame(opcode, payload, false));
+  }
+
+  private sendRaw(client: ClientState, bytes: Uint8Array): void {
+    if (client.closed) return;
+    const options: socket.TCPSendOptions = { data: bytes };
+    client.conn.send(options).catch((_e: BusinessError) => { /* 连接已断开 */ });
+  }
+
+  private dropClient(client: ClientState): void {
+    if (client.closed) return;
+    try { client.conn.close(); } catch (_e) { /* ignore */ }
+    this.handleClose(client);
+  }
+
+  private handleClose(client: ClientState): void {
+    if (client.closed) return;
+    client.closed = true;
+    this.clients.delete(client.conn);
+    client.queue.clear();
+    if (client.authenticated) {
+      const left: Record<string, Object> = {
+        'type': 'member-left',
+        'username': client.username,
+        'onlineCount': this.getTotalOnlineCount(),
+        'members': this.getRoster()
+      };
+      this.broadcast(left);
+      if (this.callbacks !== null) this.callbacks.onClientLeave(client.username);
+    }
+  }
+
+  private broadcast(msg: Record<string, Object>): void {
+    for (const c of this.clients.values()) {
+      if (c.authenticated && !c.closed) this.sendSigned(c, msg);
+    }
+  }
+
+  private broadcastExcept(except: ClientState, msg: Record<string, Object>): void {
+    for (const c of this.clients.values()) {
+      if (c === except || !c.authenticated || c.closed) continue;
+      this.sendSigned(c, msg);
+    }
+  }
+
+  private startHeartbeat(): void {
+    this.stopHeartbeat();
+    this.heartbeatTimer = setInterval(() => {
+      const now: number = Date.now();
+      const list: ClientState[] = Array.from(this.clients.values());
+      for (const c of list) {
+        if (c.closed) continue;
+        if (!c.authenticated && now - c.created > UNAUTH_TIMEOUT_MS) {
+          this.dropClient(c);
+          continue;
+        }
+        if (now - c.lastSeen > IDLE_TIMEOUT_MS) {
+          this.dropClient(c);
+          continue;
+        }
+        this.sendFrame(c, OPCODE_PING, new Uint8Array(0));
+      }
+    }, HEARTBEAT_INTERVAL_MS);
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeatTimer >= 0) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = -1;
+    }
+  }
+
+  /* ------------------------------ 房间信息 ------------------------------ */
+
   private getRoster(): Record<string, Object>[] {
     const roster: Record<string, Object>[] = [{
-      'name': this.opts ? this.opts.hostName : '主机',
-      'avatar': this.opts ? this.opts.hostAvatar : '🏠', 'role': 'host'
+      'name': this.opts !== null ? this.opts.hostName : '主机',
+      'avatar': this.opts !== null ? this.opts.hostAvatar : '🏠',
+      'role': 'host'
     }];
     for (const c of this.clients.values()) {
       if (!c.authenticated) continue;
@@ -356,108 +869,34 @@ export class CollabServer {
 
   private getOnlineCount(): number {
     let n: number = 0;
-    for (const c of this.clients.values()) if (c.authenticated) n++;
+    for (const c of this.clients.values()) {
+      if (c.authenticated) n++;
+    }
     return n;
   }
 
   private uniqueUsername(base: string): string {
     const taken: Map<string, boolean> = new Map();
-    for (const c of this.clients.values()) if (c.authenticated && c.username.length > 0) taken.set(c.username, true);
+    for (const c of this.clients.values()) {
+      if (c.authenticated && c.username.length > 0) taken.set(c.username, true);
+    }
     if (!taken.has(base)) return base;
     let i: number = 2;
     while (taken.has(base + '-' + i)) i++;
     return base + '-' + i;
   }
 
-  broadcastProject(projectJson: string, targetUsername: string): void {
-    const data: Record<string, Object> = { 'type': 'project-update', 'project': projectJson };
-    for (const c of this.clients.values()) {
-      if (!c.authenticated) continue;
-      if (targetUsername.length > 0 && c.username !== targetUsername) continue;
-      this.sendJson(c, data);
-    }
-  }
-
-  broadcastChatFromHost(text: string): void {
-    const data: Record<string, Object> = {
-      'type': 'chat', 'from': this.opts ? this.opts.hostName : '主机',
-      'avatar': this.opts ? this.opts.hostAvatar : '🏠',
-      'text': text, 'timestamp': Date.now(), 'isSelf': false
-    };
-    this.broadcast(data);
-  }
-
-  private broadcast(msg: Record<string, Object>): void {
-    for (const c of this.clients.values()) if (c.authenticated) this.sendJson(c, msg);
-  }
-
-  private broadcastExcept(except: CollabClientInfo, msg: Record<string, Object>): void {
-    for (const c of this.clients.values()) {
-      if (c === except || !c.authenticated) continue;
-      this.sendJson(c, msg);
-    }
-  }
-
-  private sendJson(client: CollabClientInfo, obj: Record<string, Object>): void {
-    this.sendFrame(client, OPCODE_TEXT, Array.from(textEncode(JSON.stringify(obj))));
-  }
-
-  private sendFrame(client: CollabClientInfo, opcode: number, payload: number[]): void {
-    this.sendRaw(client, buildFrame(opcode, payload));
-  }
-
-  private sendRaw(client: CollabClientInfo, bytes: Uint8Array): void {
-    if (client.closed) return;
-    const options: socket.TCPSendOptions = { data: bytes };
-    client.conn.send(options).catch(() => { /* 连接已断开 */ });
-  }
-
-  private dropClient(client: CollabClientInfo): void {
-    try { client.conn.close(); } catch (_e) { /* ignore */ }
-  }
-
-  private handleClose(client: CollabClientInfo): void {
-    if (client.closed) return;
-    client.closed = true;
-    this.clients.delete(client.conn);
-    if (client.authenticated) {
-      this.broadcast({
-        'type': 'member-left', 'username': client.username,
-        'onlineCount': this.getTotalOnlineCount(), 'members': this.getRoster()
-      });
-      if (this.callbacks !== null) this.callbacks.onClientLeave(client.username);
-    }
-  }
-
-  private startHeartbeat(): void {
-    this.stopHeartbeat();
-    this.heartbeatTimer = setInterval(() => {
-      const now: number = Date.now();
-      for (const c of Array.from(this.clients.values())) {
-        if (c.closed) continue;
-        if (now - c.lastSeen > 65000) {
-          this.dropClient(c);
-        } else {
-          this.sendFrame(c, OPCODE_PING, []);
-        }
-      }
-    }, 30000);
-  }
-
-  private stopHeartbeat(): void {
-    if (this.heartbeatTimer >= 0) {
-      clearInterval(this.heartbeatTimer);
-      this.heartbeatTimer = -1;
-    }
-  }
-
   getInfo(): Record<string, Object> {
-    const o: CollabStartOptions = this.opts!;
+    const o: CollabStartOptions | null = this.opts;
     const info: Record<string, Object> = {
       'ok': true, 'id': this.roomId,
-      'roomName': (o ? o.hostName : '主机') + ' 的协作',
-      'hostName': o ? o.hostName : '', 'hostAvatar': o ? o.hostAvatar : '',
-      'onlineCount': this.getTotalOnlineCount(), 'port': o ? o.port : 0
+      'roomName': (o !== null ? o.hostName : '主机') + ' 的协作',
+      'hostName': o !== null ? o.hostName : '',
+      'hostAvatar': o !== null ? o.hostAvatar : '',
+      'onlineCount': this.getTotalOnlineCount(),
+      'port': o !== null ? o.port : 0,
+      'ip': this.boundIp,
+      'permissions': permissionsToObject(this.perms)
     };
     return info;
   }
@@ -476,16 +915,25 @@ export class CollabServer {
 
   end(): void {
     this.stopHeartbeat();
-    const endMsg: string = JSON.stringify({ 'type': 'collaboration-ended', 'reason': 'host-ended' });
-    for (const c of Array.from(this.clients.values())) {
-      this.sendFrame(c, OPCODE_TEXT, Array.from(textEncode(endMsg)));
-      this.dropClient(c);
+    this.listening = false;
+    const ended: Record<string, Object> = { 'type': 'collaboration-ended', 'reason': 'host-ended' };
+    const list: ClientState[] = Array.from(this.clients.values());
+    for (const c of list) {
+      if (c.authenticated && !c.closed) {
+        this.sendSigned(c, ended);
+      }
+      c.closed = true;
+      try { c.conn.close(); } catch (_e) { /* ignore */ }
     }
     this.clients.clear();
+    this.authority = null;
+    this.hasAuthority = false;
     if (this.server !== null) {
-      try { this.server.off('connect'); } catch (_e) { /* ignore */ }
+      const srv: socket.TCPSocketServer = this.server;
       this.server = null;
+      srv.close().catch((_e: BusinessError) => { /* ignore */ });
     }
-    this.listening = false;
+    this.opts = null;
+    this.callbacks = null;
   }
 }

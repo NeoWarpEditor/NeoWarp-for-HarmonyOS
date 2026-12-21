@@ -216,7 +216,34 @@
   /* ---------------------------- 工程分析 ---------------------------- */
   global.ProjectAnalysisPreload = {
     getProjectData: function () {
-      return editorCall('getProjectCode', [], 90000);
+      // 编辑器把 projectJSON 分片写入原生沙箱缓存，本窗口经 HTTP 端点一次性读取，
+      // 绕开跨窗口 RPC 的 bus 脚本注入 2MB 限制（大项目必然失败）。
+      // 缓存由「请求编辑器导出 projectJSON」触发写入，因此先发一个轻量预热 RPC，
+      // 再从缓存读取；缓存命中即用，未命中才回到 RPC 结果本身（小项目兜底）。
+      var cacheUrl = new URL('../analysis-cache/current-project.json', global.location.href).href;
+      function fromCache () {
+        return fetch(cacheUrl, { cache: 'no-store' }).then(function (resp) {
+          if (!resp || !resp.ok) throw new Error('cache miss');
+          return resp.json();
+        }).then(function (projectJSON) {
+          if (!projectJSON || !Array.isArray(projectJSON.targets)) throw new Error('invalid cache');
+          return { projectJSON: projectJSON, projectTitle: '' };
+        });
+      }
+      // 预热：调用 getProjectCode 会让编辑器执行 vm.toJSON() 并顺带写缓存。
+      // 不等待其大数据结果（走 bus 回传可能超时），改为轮询缓存直到写入完成。
+      editorCall('getProjectCode', [], 90000).catch(function () { return null; });
+      function pollCache (tries) {
+        return fromCache().catch(function (err) {
+          if (tries > 0) {
+            return new Promise(function (resolve) { setTimeout(resolve, 400); })
+              .then(function () { return pollCache(tries - 1); });
+          }
+          throw err;
+        });
+      }
+      // 最多约 8 秒（20 × 400ms）等编辑器写完分片缓存
+      return pollCache(20);
     },
     getTheme: function () { return Promise.resolve(util.resolveTheme()); },
     closeWindow: closeSelf,
@@ -334,6 +361,7 @@
     onFrame: function () {},
     onClose: function () {},
     onDimensions: function () {},
+    sendFrameSize: function () {},
     sendInput: function () {},
     ready: function () {}
   };

@@ -77,10 +77,38 @@
    * 既保留返回主页的出口，又让编辑器继续持有宿主上下文（AI、设置等依赖它）。
    * 不支持页内窗口的老浏览器退回整页跳转。
    */
+  var pendingEditorQuery = '';
+
   function gotoEditor () {
-    var win = NW.openRoute('editor');
-    if (!win) global.location.href = util.resolveAppPath('gui/gui.html');
+    var query = pendingEditorQuery;
+    pendingEditorQuery = '';
+    var win = query ? NW.openRoute('editor', { query: query }) : NW.openRoute('editor');
+    if (!win) {
+      global.location.href = util.resolveAppPath('gui/gui.html') + (query ? '?' + query : '');
+    }
     return win;
+  }
+
+  /* 从主页进入协作：先把编辑器窗口（带查询参数）压栈，编辑器内的
+     collab-dialog.js 读到 nwcollab=host|join 后立即弹出协作弹窗。
+     不再额外压一个协作整页窗口，避免并发 push 丢页只剩编辑器。 */
+  function openEditorWithCollab (mode) {
+    pendingEditorQuery = 'nwcollab=' + (mode === 'host' ? 'host' : 'join');
+    try {
+      return gotoEditor();
+    } finally {
+      pendingEditorQuery = '';
+    }
+  }
+
+  /* 协作 / SOLO 需要编辑器窗口承载工程 VM：
+     - 协作：项目同步（applyIncomingProject）发生在编辑器窗口的 VM；
+     - SOLO：AI 的工程类工具（get_project_info / list_sprites / ...）经跨窗口 RPC
+       调用编辑器窗口的 editor 服务。
+     先确保 editor 已打开（已开则 openRoute 只 focus 不重复压栈），
+     协作返回时才能 router.back 回 editor。 */
+  function ensureEditorWindow () {
+    try { gotoEditor(); } catch (_e) { /* 打开失败仍尝试后续窗口 */ }
   }
 
   function stageFile (file, handle) {
@@ -141,8 +169,22 @@
   var themeListeners = [];
   var brandingListeners = [];
 
+  /* 一次性品牌迁移：旧版本把「黑底 N」默认图写进了 neowarp:homeLogo 缓存，
+     覆盖新的透明渐变 N 默认 Logo。首次启动新包时清掉该残留缓存，让主页
+     回落到 index.html 里的新默认 Logo。只迁移一次，之后用户主动设置的
+     自定义 Logo 不受影响。 */
+  var LOGO_MIGRATE_KEY = 'neowarp:homeLogoMigratedV2';
+  function migrateHomeLogo () {
+    if (util.readLocal(LOGO_MIGRATE_KEY, null)) return;
+    try {
+      util.writeLocal('neowarp:homeLogo', null);
+      util.writeLocal(LOGO_MIGRATE_KEY, '1');
+    } catch (e) { /* 存储不可用时忽略 */ }
+  }
+
   global.HomePreload = {
     getInfo: function () {
+      migrateHomeLogo();
       return {
         locale: util.resolveLocale(),
         version: global.NW_VERSION || '2.0.0',
@@ -191,25 +233,43 @@
       return Promise.resolve(true);
     },
 
-    /* SOLO 与 AI 助手共用同一个页面（桌面版只是用不同协议区分窗口），
-       鸿蒙版可直接与 AI 对话协作，无需提示先打开编辑器 */
+    /* SOLO 与 AI 助手共用同一个页面（桌面版只是用不同协议区分窗口）。
+       鸿蒙版 SOLO 的工程读写工具走跨窗口 RPC 到编辑器窗口的 editor 服务（VM 在
+       编辑器窗口），因此先确保 editor 窗口打开；否则所有 Skill Call 都会失败并
+       提示「AI 助手需要由编辑器打开才能操作工程」。 */
     openSolo: function () {
-      NW.openRoute('ai-assistant', { title: 'NeoWarp SOLO' });
+      ensureEditorWindow();
+      NW.openRoute('solo', { title: 'NeoWarp SOLO' });
       return Promise.resolve(true);
     },
     /* 多人协作：鸿蒙版复刻桌面版内置信令服务器，弹独立子窗口。
-       主页「发起协作」「加入协作」都打开同一个协作窗口，由其内部选择模式。 */
+       【根因修复】协作页 CollaborationPreload.getMode() 从 #nwwin=collaboration-host|join
+       判定初始视图，缺省 join。三个入口此前都用统一 key 'collaboration'，SubWindow
+       注入的 #nwwin=collaboration 不匹配 → 一律缺省显示「加入协作」。按模式用不同
+       key 打开，与编辑器入口 editor.js 的 openAppWindow('collaboration-host') 一致。
+
+       【0.0.34 修复】协作的项目同步（applyIncomingProject）发生在编辑器窗口的 VM，
+       从主页直接开协作窗口时没有 editor 承载 → 加入协作「没效果」，且协作窗口压栈在
+       主页之上，点返回就退回主页。这里先确保 editor 窗口打开（已开则 focus 不重复
+       压栈），再压协作窗口：返回时 router.back 回到 editor，加入后项目能同步到 VM。 */
     openCollabJoin: function () {
-      NW.openRoute('collaboration');
+      openEditorWithCollab('join');
       return Promise.resolve(true);
     },
     openCollabHostNew: function () {
-      NW.openRoute('collaboration');
+      openEditorWithCollab('host');
       return Promise.resolve(true);
     },
     openCollabHostFromFile: function () {
-      NW.openRoute('collaboration');
-      return Promise.resolve(true);
+      // 先选 sb3 文件送入待打开缓冲，再以 host 模式弹协作弹窗
+      pendingEditorQuery = 'nwcollab=host';
+      return pickProjectFile().then(function (ok) {
+        if (!ok) pendingEditorQuery = '';
+        return ok;
+      }, function (error) {
+        pendingEditorQuery = '';
+        throw error;
+      });
     },
 
     /* 修正点：桌面版这里打开的是「桌面设置」窗口 */

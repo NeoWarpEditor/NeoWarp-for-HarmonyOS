@@ -1,0 +1,1 @@
+"use strict";(self.webpackChunkneowarp=self.webpackChunkneowarp||[]).push([[8169],{83342(e,n,s){s.r(n);const a={"remove-feedback.css":s(10382).A};s.d(n,["resources",0,a])},10382(e,n,s){var a=s(67942),c=s.n(a),r=s(93527),k=s.n(r)()(c());k.push([e.id,'a[class^="menu-bar_feedback-link_"] {\n  display: none;\n}\n',""]);const o=k;s.d(n,["A",0,o])}}]);

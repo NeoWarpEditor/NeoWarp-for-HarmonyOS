@@ -1,20 +1,34 @@
 /**
- * CollabClient —— HarmonyOS 版协作「加入者」网络客户端
+ * CollabClient —— HarmonyOS 版协作「加入者」客户端（协议 v3）
  *
- * 连到 Windows 桌面版内置信令服务器（collaboration-server.js）：
- *   TCP 升级 WebSocket（客户端帧必须 mask）→ 发 auth → 收发 JSON 消息。
- * 网络逻辑全在 ArkTS，Web 层只通过 collab.* RPC 驱动。
+ * 对齐桌面版 src-main/windows/collaboration.js：
+ *   - 原始 TCP 升级 WebSocket（不带 Origin 请求头）
+ *   - auth-init {version:3} -> auth-challenge（严格校验 version/iterations/nonce/salt）
+ *     -> PBKDF2-HMAC-SHA256 210000 次 + HMAC proof -> auth-result 校验 serverProof
+ *     -> 派生 sessionKey，认证成功后才进入协作状态
+ *   - 认证前丢弃一切非认证消息；认证失败立即断开
+ *   - 认证后所有入站消息验签、所有出站消息签名
+ *   - 应用层心跳 25s / 70s 超时；连接+认证总超时 10s
  */
 import { socket } from '@kit.NetworkKit';
-import { cryptoFramework } from '@kit.CryptoArchitectureKit';
-import { util } from '@kit.ArkTS';
 import { BusinessError } from '@kit.BasicServicesKit';
+import {
+  OPCODE_CLOSE, OPCODE_PING, OPCODE_PONG, OPCODE_TEXT,
+  ByteQueue, WsFrame, FrameReadResult, tryReadFrame, buildWsFrame,
+  textEncode, textDecode, wsAccept
+} from './CollabWire';
+import {
+  AUTH_PROTOCOL_VERSION, AUTH_KDF_ITERATIONS, AUTH_SALT_BYTES, AUTH_NONCE_BYTES, AUTH_KEY_BYTES,
+  toHex, fromHex, isHexOfLen, randomBytes, base64Encode, timingSafeEqualBytes,
+  hmacSha256, pbkdf2Sha256, concatBytes
+} from './CollabCrypto';
+import { isPlainObject } from './CollabPolicy';
 
-const MAGIC_STRING: string = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-const OPCODE_TEXT: number = 0x1;
-const OPCODE_PING: number = 0x9;
-const OPCODE_PONG: number = 0xA;
-const MAX_BUFFER: number = 64 * 1024 * 1024;
+const PREAUTH_BUFFER: number = 16 * 1024;
+const AUTH_BUFFER: number = 64 * 1024 * 1024;
+const CONNECT_AUTH_TIMEOUT_MS: number = 10000;
+const PING_INTERVAL_MS: number = 25000;
+const PONG_TIMEOUT_MS: number = 70000;
 
 export interface CollabJoinOptions {
   ip: string;
@@ -25,248 +39,416 @@ export interface CollabJoinOptions {
 }
 
 export interface CollabClientCallbacks {
+  /** 认证成功（serverProof 校验通过）后回调，参数为 auth-result 原文 */
   onConnected: (msg: string) => void;
+  /** 认证后的每条合法（已验签）服务端消息，去掉 mac 字段后的 JSON */
   onMessage: (msg: string) => void;
   onDisconnected: (reason: string) => void;
-}
-
-interface ParsedFrame {
-  opcode: number;
-  payload: number[];
-  bytesRead: number;
-}
-
-function textEncode(s: string): Uint8Array {
-  return new util.TextEncoder().encodeInto(s);
-}
-
-function textDecode(b: Uint8Array): string {
-  return new util.TextDecoder().decodeToString(b);
-}
-
-function wsAccept(key: string): string {
-  const md = cryptoFramework.createMd('SHA1');
-  md.updateSync({ data: textEncode(key + MAGIC_STRING) });
-  return new util.Base64Helper().encodeToStringSync(md.digestSync().data);
-}
-
-function parseFrame(buf: number[]): ParsedFrame | null {
-  const b0: number = buf[0];
-  const b1: number = buf[1];
-  const opcode: number = b0 & 0x0f;
-  const masked: boolean = (b1 & 0x80) !== 0;
-  let len: number = b1 & 0x7f;
-  let offset: number = 2;
-  if (len === 126) {
-    if (buf.length < 4) return null;
-    len = (buf[2] << 8) | buf[3];
-    offset = 4;
-  } else if (len === 127) {
-    if (buf.length < 10) return null;
-    len = 0;
-    for (let i = 2; i < 10; i++) len = len * 256 + buf[i];
-    offset = 10;
-  }
-  let mask: number[] = [];
-  if (masked) {
-    if (buf.length < offset + 4) return null;
-    mask = buf.slice(offset, offset + 4);
-    offset += 4;
-  }
-  if (buf.length < offset + len) return null;
-  const payload: number[] = buf.slice(offset, offset + len);
-  if (masked) {
-    for (let i = 0; i < payload.length; i++) payload[i] = payload[i] ^ mask[i % 4];
-  }
-  const result: ParsedFrame = { opcode: opcode, payload: payload, bytesRead: offset + len };
-  return result;
 }
 
 export class CollabClient {
   private sock: socket.TCPSocket | null = null;
   private opts: CollabJoinOptions | null = null;
   private cb: CollabClientCallbacks | null = null;
-  private buffer: number[] = [];
-  private handshakeDone: boolean = false;
-  private connected: boolean = false;
-  private pingTimer: number = -1;
-  private lastSeen: number = 0;
+  private queue: ByteQueue = new ByteQueue();
+  private wsUpgraded: boolean = false;
+  private authenticated: boolean = false;
+  private disposed: boolean = false;
+  private joinSettled: boolean = false;
+  private phase: string = 'idle';
   private expectedAccept: string = '';
+  private connectTimer: number = -1;
+  private pingTimer: number = -1;
+  private lastPong: number = 0;
+  private kdfKey: Uint8Array | null = null;
+  private challengeNonce: Uint8Array | null = null;
+  private challengeProcessed: boolean = false;
+  private sessionKey: Uint8Array | null = null;
+  private resolveJoin: ((error: string) => void) | null = null;
 
-  async join(opts: CollabJoinOptions, cb: CollabClientCallbacks): Promise<boolean> {
-    if (this.connected) return false;
+  /**
+   * 连接并完成认证。
+   * 成功 resolve ''，失败 resolve 错误文案（不会 reject，便于上层转成 BridgeEnvelope）。
+   */
+  join(opts: CollabJoinOptions, cb: CollabClientCallbacks): Promise<string> {
+    if (this.sock !== null || this.disposed) return Promise.resolve('已在连接中');
     this.opts = opts;
     this.cb = cb;
-    this.buffer = [];
-    this.handshakeDone = false;
+    this.queue.clear();
     this.sock = socket.constructTCPSocketInstance();
     this.bindEvents(this.sock);
-    const addr: socket.NetAddress = { address: opts.ip, port: opts.port };
-    const connectOpts: socket.TCPConnectOptions = { address: addr };
-    try {
-      await this.sock.connect(connectOpts);
-      const keyBytes = new Uint8Array(16);
-      for (let i = 0; i < 16; i++) keyBytes[i] = Math.floor(Math.random() * 256);
-      const key: string = new util.Base64Helper().encodeToStringSync(keyBytes);
-      this.expectedAccept = wsAccept(key);
-      const req: string =
-        'GET / HTTP/1.1\r\n' +
-        'Host: ' + opts.ip + ':' + opts.port + '\r\n' +
-        'Upgrade: websocket\r\n' +
-        'Connection: Upgrade\r\n' +
-        'Sec-WebSocket-Key: ' + key + '\r\n' +
-        'Sec-WebSocket-Version: 13\r\n\r\n';
-      this.sendRaw(textEncode(req));
-      this.startPing();
-      return true;
-    } catch (_e) {
-      this.sock = null;
-      return false;
-    }
+    return new Promise<string>((resolve) => {
+      this.resolveJoin = resolve;
+      this.connectTimer = setTimeout(() => {
+        if (!this.authenticated) this.settleJoin('连接主机超时');
+      }, CONNECT_AUTH_TIMEOUT_MS);
+      const addr: socket.NetAddress = { address: opts.ip, port: opts.port };
+      const connectOpts: socket.TCPConnectOptions = { address: addr };
+      this.sock!.connect(connectOpts).then(() => {
+        if (this.disposed) return;
+        const key: string = base64Encode(randomBytes(16));
+        this.expectedAccept = wsAccept(key);
+        const req: string =
+          'GET / HTTP/1.1\r\n' +
+          'Host: ' + opts.ip + ':' + opts.port + '\r\n' +
+          'Upgrade: websocket\r\n' +
+          'Connection: Upgrade\r\n' +
+          'Sec-WebSocket-Key: ' + key + '\r\n' +
+          'Sec-WebSocket-Version: 13\r\n\r\n';
+        this.sendRaw(textEncode(req));
+        this.phase = 'upgrading';
+      }).catch((_e: BusinessError) => {
+        this.settleJoin('无法连接主机');
+      });
+    });
   }
 
   private bindEvents(s: socket.TCPSocket): void {
     s.on('message', (info: socket.SocketMessageInfo) => {
+      if (this.disposed) return;
       this.onData(new Uint8Array(info.message));
     });
-    s.on('close', () => { this.handleDisconnect('连接已关闭'); });
-    s.on('error', (_e: BusinessError) => { this.handleDisconnect('连接错误'); });
+    s.on('close', () => {
+      this.handleDisconnect('连接已关闭');
+    });
+    s.on('error', (_e: BusinessError) => {
+      this.handleDisconnect('连接错误');
+    });
+  }
+
+  private settleJoin(error: string): void {
+    if (this.joinSettled) return;
+    this.joinSettled = true;
+    if (this.connectTimer >= 0) {
+      clearTimeout(this.connectTimer);
+      this.connectTimer = -1;
+    }
+    const resolve: ((error: string) => void) | null = this.resolveJoin;
+    this.resolveJoin = null;
+    if (error.length > 0) {
+      this.dispose();
+    }
+    if (resolve !== null) resolve(error);
+  }
+
+  private dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.stopPing();
+    if (this.connectTimer >= 0) {
+      clearTimeout(this.connectTimer);
+      this.connectTimer = -1;
+    }
+    this.queue.clear();
+    const sock: socket.TCPSocket | null = this.sock;
+    this.sock = null;
+    if (sock !== null) {
+      try { sock.close(); } catch (_e) { /* ignore */ }
+    }
+    this.authenticated = false;
+    this.wsUpgraded = false;
+    this.sessionKey = null;
+    this.kdfKey = null;
+    this.challengeNonce = null;
+    this.phase = 'closed';
+  }
+
+  private handleDisconnect(reason: string): void {
+    if (this.disposed) return;
+    if (!this.joinSettled) {
+      this.settleJoin(reason.length > 0 ? reason : '连接失败');
+      return;
+    }
+    const wasAuthenticated: boolean = this.authenticated;
+    this.dispose();
+    if (wasAuthenticated && this.cb !== null) {
+      this.cb.onDisconnected(reason.length > 0 ? reason : '连接已断开');
+    }
   }
 
   private onData(chunk: Uint8Array): void {
-    this.lastSeen = Date.now();
-    for (let i = 0; i < chunk.length; i++) this.buffer.push(chunk[i]);
-    if (!this.handshakeDone) {
-      const head: string = textDecode(new Uint8Array(this.buffer));
-      const sep: number = head.indexOf('\r\n\r\n');
-      if (sep < 0) return;
-      const headerPart: string = head.slice(0, sep);
-      if (headerPart.indexOf('101') < 0) {
-        this.handleDisconnect('服务器拒绝连接');
+    if (this.disposed) return;
+    this.queue.append(chunk);
+    if (!this.wsUpgraded) {
+      if (this.queue.length > PREAUTH_BUFFER) {
+        this.handleDisconnect('服务器响应异常');
         return;
       }
-      this.buffer.splice(0, sep + 4);
-      this.handshakeDone = true;
-      this.connected = true;
-      const o: CollabJoinOptions = this.opts!;
-      this.sendJson({ 'type': 'auth', 'password': o.password, 'nickname': o.nickname, 'avatar': o.avatar });
-      if (this.cb !== null) this.cb.onConnected('{}');
+      const end: number = this.queue.findHeaderEnd(PREAUTH_BUFFER);
+      if (end < 0) return;
+      const head: string = textDecode(this.queue.take(end));
+      this.handleUpgradeResponse(head);
+      if (this.disposed) return;
     }
-    if (this.buffer.length > MAX_BUFFER) { this.handleDisconnect('数据过大'); return; }
-    this.drainFrames();
+    if (!this.wsUpgraded) return;
+    while (!this.disposed) {
+      const limit: number = this.authenticated ? AUTH_BUFFER : PREAUTH_BUFFER;
+      if (this.queue.length > limit) {
+        this.handleDisconnect('数据过大');
+        return;
+      }
+      const res: FrameReadResult = tryReadFrame(this.queue, limit);
+      if (res.status === 0) return;
+      if (res.status === 2 || res.frame === null) {
+        this.handleDisconnect('协议错误');
+        return;
+      }
+      const frame: WsFrame = res.frame;
+      if (frame.opcode === OPCODE_PING) {
+        this.sendFrame(OPCODE_PONG, frame.payload);
+      } else if (frame.opcode === OPCODE_PONG) {
+        // 控制帧 PONG
+      } else if (frame.opcode === OPCODE_CLOSE) {
+        this.handleDisconnect('主机已断开连接');
+      } else if (frame.opcode === OPCODE_TEXT) {
+        const text: string = textDecode(frame.payload);
+        this.handleText(text).catch((_e: Object) => { /* 输入异常隔离 */ });
+      }
+    }
   }
 
-  private drainFrames(): void {
-    while (this.buffer.length >= 2) {
-      const frame: ParsedFrame | null = parseFrame(this.buffer);
-      if (frame === null) break;
-      this.buffer.splice(0, frame.bytesRead);
-      this.handleFrame(frame.opcode, frame.payload);
+  private handleUpgradeResponse(head: string): void {
+    const lines: string[] = head.split('\r\n');
+    if (lines.length === 0 || lines[0].indexOf(' 101') < 0) {
+      this.settleJoin('服务器拒绝连接');
+      return;
+    }
+    let accept: string = '';
+    for (const line of lines) {
+      const idx: number = line.indexOf(':');
+      if (idx > 0 && line.slice(0, idx).trim().toLowerCase() === 'sec-websocket-accept') {
+        accept = line.slice(idx + 1).trim();
+      }
+    }
+    if (accept.length > 0 && accept !== this.expectedAccept) {
+      this.settleJoin('服务器握手校验失败');
+      return;
+    }
+    this.wsUpgraded = true;
+    this.phase = 'auth-init';
+    const o: CollabJoinOptions = this.opts!;
+    const init: Record<string, Object> = {
+      'type': 'auth-init',
+      'version': AUTH_PROTOCOL_VERSION,
+      'nickname': o.nickname || '',
+      'avatar': o.avatar || ''
+    };
+    this.sendJsonUnsigned(init);
+  }
+
+  private async handleText(text: string): Promise<void> {
+    if (this.disposed) return;
+    let parsed: Object;
+    try {
+      parsed = JSON.parse(text) as Object;
+    } catch (_e) {
+      return;
+    }
+    if (!isPlainObject(parsed)) return;
+    const msg: Record<string, Object> = parsed as Record<string, Object>;
+    const typeVal = msg['type'];
+    const type: string = typeof typeVal === 'string' ? typeVal as string : '';
+
+    if (!this.authenticated) {
+      if (type === 'auth-challenge') {
+        await this.handleChallenge(msg);
+        return;
+      }
+      if (type === 'auth-result') {
+        this.handleAuthResult(msg, text);
+        return;
+      }
+      if (type === 'pong') return;
+      // 认证前丢弃其它消息（project-update/chat/member-* 等）
+      return;
+    }
+
+    // 认证后：验签
+    if (this.sessionKey === null) return;
+    const macVal = msg['mac'];
+    if (typeof macVal !== 'string') return;
+    const macStr: string = macVal as string;
+    if (!isHexOfLen(macStr, 64)) return;
+    const clean: Record<string, Object> = {};
+    for (const k of Object.keys(msg)) {
+      if (k !== 'mac') clean[k] = msg[k];
+    }
+    const raw: string = JSON.stringify(clean);
+    const expected: Uint8Array = hmacSha256(this.sessionKey, textEncode(raw));
+    const given: Uint8Array | null = fromHex(macStr);
+    if (given === null || !timingSafeEqualBytes(given, expected)) {
+      // 验签失败：丢弃
+      return;
+    }
+    if (type === 'pong') {
+      this.lastPong = Date.now();
+      return;
+    }
+    if (type === 'collaboration-ended') {
+      const cb: CollabClientCallbacks | null = this.cb;
+      this.dispose();
+      if (cb !== null) cb.onMessage(raw);
+      return;
+    }
+    if (this.cb !== null) this.cb.onMessage(raw);
+  }
+
+  private async handleChallenge(msg: Record<string, Object>): Promise<void> {
+    if (this.challengeProcessed || this.authenticated || this.phase !== 'auth-init') return;
+    const verVal = msg['version'];
+    const iterVal = msg['iterations'];
+    const isV3: boolean = typeof verVal === 'number' && (verVal as number) === AUTH_PROTOCOL_VERSION;
+    const isIter: boolean = typeof iterVal === 'number' && (iterVal as number) === AUTH_KDF_ITERATIONS;
+    const nonceVal = msg['nonce'];
+    const saltVal = msg['salt'];
+    const nonceHex: string = typeof nonceVal === 'string' ? nonceVal as string : '';
+    const saltHex: string = typeof saltVal === 'string' ? saltVal as string : '';
+    if (!isV3 || !isIter) {
+      this.settleJoin('认证协议不兼容，请升级 NeoWarp');
+      return;
+    }
+    if (!isHexOfLen(nonceHex, AUTH_NONCE_BYTES * 2) || !isHexOfLen(saltHex, AUTH_SALT_BYTES * 2)) {
+      this.settleJoin('认证协议不兼容，请升级 NeoWarp');
+      return;
+    }
+    const nonceBytes: Uint8Array | null = fromHex(nonceHex);
+    const saltBytes: Uint8Array | null = fromHex(saltHex);
+    if (nonceBytes === null || saltBytes === null) {
+      this.settleJoin('认证协议不兼容，请升级 NeoWarp');
+      return;
+    }
+    this.challengeProcessed = true;
+    this.phase = 'auth-proof';
+    const password: string = this.opts !== null ? this.opts.password : '';
+    let key: Uint8Array;
+    try {
+      key = await pbkdf2Sha256(password, saltBytes, AUTH_KDF_ITERATIONS, AUTH_KEY_BYTES);
+    } catch (_e) {
+      this.settleJoin('认证密钥派生失败');
+      return;
+    }
+    if (this.disposed) return;
+    this.kdfKey = key;
+    this.challengeNonce = nonceBytes;
+    const proof: string = toHex(hmacSha256(key, nonceBytes));
+    const authMsg: Record<string, Object> = { 'type': 'auth', 'proof': proof };
+    this.sendJsonUnsigned(authMsg);
+  }
+
+  private handleAuthResult(msg: Record<string, Object>, text: string): void {
+    const successVal = msg['success'];
+    if (successVal !== true) {
+      const errVal = msg['error'];
+      const err: string = typeof errVal === 'string' && (errVal as string).length > 0 ? errVal as string : '认证失败';
+      this.settleJoin(err);
+      return;
+    }
+    const proofVal = msg['serverProof'];
+    if (typeof proofVal !== 'string' || !isHexOfLen(proofVal as string, 64) ||
+      this.kdfKey === null || this.challengeNonce === null) {
+      this.settleJoin('服务器身份校验失败');
+      return;
+    }
+    const expected: Uint8Array = hmacSha256(this.kdfKey, concatBytes(this.challengeNonce, textEncode(':server')));
+    const given: Uint8Array | null = fromHex(proofVal as string);
+    if (given === null || !timingSafeEqualBytes(given, expected)) {
+      this.settleJoin('服务器身份校验失败');
+      return;
+    }
+    this.sessionKey = hmacSha256(this.kdfKey, concatBytes(this.challengeNonce, textEncode(':session')));
+    this.authenticated = true;
+    this.phase = 'authenticated';
+    this.kdfKey = null;
+    this.challengeNonce = null;
+    this.settleJoin('');
+    this.startPing();
+    const cb: CollabClientCallbacks | null = this.cb;
+    if (cb !== null) {
+      cb.onConnected(text);
+      cb.onMessage(text);
     }
   }
 
-  private handleFrame(opcode: number, payload: number[]): void {
-    if (opcode === OPCODE_TEXT) {
-      const text: string = textDecode(new Uint8Array(payload));
-      if (this.cb !== null) this.cb.onMessage(text);
-    } else if (opcode === OPCODE_PING) {
-      this.sendFrameRaw(OPCODE_PONG, payload);
-    }
-  }
-
-  /** 回控制帧（服务器 PING 的 PONG），不 mask 由 sendFrame 统一处理 */
-  private sendFrameRaw(opcode: number, payload: number[]): void {
-    if (!this.connected) return;
-    const mask: number[] = [];
-    for (let i = 0; i < 4; i++) mask.push(Math.floor(Math.random() * 256));
-    const header: number[] = [0x80 | opcode];
-    const len: number = payload.length;
-    if (len <= 125) header.push(0x80 | len);
-    else header.push(0x80 | 126, (len >> 8) & 0xff, len & 0xff);
-    const masked: number[] = [];
-    for (let i = 0; i < payload.length; i++) masked.push(payload[i] ^ mask[i % 4]);
-    const all: number[] = header.concat(mask).concat(masked);
-    const out = new Uint8Array(all.length);
-    for (let i = 0; i < all.length; i++) out[i] = all[i];
-    this.sendRaw(out);
-  }
+  /* ------------------------------ 发送 API ------------------------------ */
 
   sendChat(text: string): void {
-    this.sendJson({ 'type': 'chat', 'text': text });
+    if (!this.authenticated) return;
+    const msg: Record<string, Object> = { 'type': 'chat', 'text': text };
+    this.sendJsonSigned(msg);
   }
 
   sendProject(project: string): void {
-    this.sendJson({ 'type': 'project-update', 'project': project });
+    if (!this.authenticated) return;
+    let value: Object;
+    try {
+      value = JSON.parse(project) as Object;
+    } catch (_e) {
+      const wrapper: Record<string, Object> = { 'format': 'json', 'data': project };
+      value = wrapper;
+    }
+    const msg: Record<string, Object> = { 'type': 'project-update', 'project': value };
+    this.sendJsonSigned(msg);
   }
 
   ping(): void {
-    this.sendJson({ 'type': 'ping' });
-  }
-
-  private sendJson(obj: Record<string, Object>): void {
-    this.sendFrame(OPCODE_TEXT, Array.from(textEncode(JSON.stringify(obj))));
-  }
-
-  private sendFrame(opcode: number, payload: number[]): void {
-    if (!this.connected) return;
-    const mask: number[] = [];
-    for (let i = 0; i < 4; i++) mask.push(Math.floor(Math.random() * 256));
-    const header: number[] = [];
-    header.push(0x80 | opcode);
-    const len: number = payload.length;
-    const maskedBit: number = 0x80;
-    if (len <= 125) {
-      header.push(maskedBit | len);
-    } else if (len <= 65535) {
-      header.push(maskedBit | 126, (len >> 8) & 0xff, len & 0xff);
-    } else {
-      header.push(maskedBit | 127, 0, 0, 0, 0, (len >>> 24) & 0xff, (len >>> 16) & 0xff, (len >>> 8) & 0xff, len & 0xff);
+    if (this.authenticated) {
+      const msg: Record<string, Object> = { 'type': 'ping' };
+      this.sendJsonSigned(msg);
     }
-    const masked: number[] = [];
-    for (let i = 0; i < payload.length; i++) masked.push(payload[i] ^ mask[i % 4]);
-    const all: number[] = header.concat(mask).concat(masked);
-    const out = new Uint8Array(all.length);
-    for (let i = 0; i < all.length; i++) out[i] = all[i];
-    this.sendRaw(out);
+  }
+
+  private sendJsonUnsigned(obj: Record<string, Object>): void {
+    this.sendFrame(OPCODE_TEXT, textEncode(JSON.stringify(obj)));
+  }
+
+  private sendJsonSigned(obj: Record<string, Object>): void {
+    if (!this.authenticated || this.sessionKey === null) return;
+    const raw: string = JSON.stringify(obj);
+    if (raw.length === 0 || raw.charAt(raw.length - 1) !== '}') return;
+    const mac: string = toHex(hmacSha256(this.sessionKey, textEncode(raw)));
+    const text: string = raw.slice(0, raw.length - 1) + ',"mac":"' + mac + '"}';
+    this.sendFrame(OPCODE_TEXT, textEncode(text));
+  }
+
+  private sendFrame(opcode: number, payload: Uint8Array): void {
+    if (this.disposed) return;
+    this.sendRaw(buildWsFrame(opcode, payload, true));
   }
 
   private sendRaw(bytes: Uint8Array): void {
-    if (this.sock === null) return;
+    const sock: socket.TCPSocket | null = this.sock;
+    if (sock === null) return;
     const options: socket.TCPSendOptions = { data: bytes };
-    this.sock.send(options).catch(() => { /* 连接断开 */ });
+    sock.send(options).catch((_e: BusinessError) => { /* 连接断开 */ });
   }
 
   private startPing(): void {
     this.stopPing();
+    this.lastPong = Date.now();
     this.pingTimer = setInterval(() => {
-      if (Date.now() - this.lastSeen > 65000) { this.handleDisconnect('连接超时'); return; }
-      if (this.connected) this.ping();
-    }, 30000);
+      if (this.disposed) return;
+      const now: number = Date.now();
+      if (now - this.lastPong > PONG_TIMEOUT_MS) {
+        this.handleDisconnect('连接超时');
+        return;
+      }
+      const pingMsg: Record<string, Object> = { 'type': 'ping' };
+      this.sendJsonSigned(pingMsg);
+    }, PING_INTERVAL_MS);
   }
 
   private stopPing(): void {
-    if (this.pingTimer >= 0) { clearInterval(this.pingTimer); this.pingTimer = -1; }
-  }
-
-  private handleDisconnect(reason: string): void {
-    const wasConnected: boolean = this.connected;
-    this.connected = false;
-    this.handshakeDone = false;
-    this.stopPing();
-    if (this.sock !== null) { try { this.sock.close(); } catch (_e) { /* ignore */ } this.sock = null; }
-    if (this.cb !== null) this.cb.onDisconnected(reason);
-    void wasConnected;
+    if (this.pingTimer >= 0) {
+      clearInterval(this.pingTimer);
+      this.pingTimer = -1;
+    }
   }
 
   isConnected(): boolean {
-    return this.connected;
+    return this.authenticated;
   }
 
   leave(): void {
-    if (this.connected) this.sendJson({ 'type': 'bye' });
-    this.stopPing();
-    if (this.sock !== null) { try { this.sock.close(); } catch (_e) { /* ignore */ } this.sock = null; }
-    this.connected = false;
-    this.handshakeDone = false;
+    this.dispose();
   }
 }

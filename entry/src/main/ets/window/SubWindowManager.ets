@@ -8,7 +8,7 @@
  */
 
 import { window, router, Router } from '@kit.ArkUI';
-import { deviceInfo } from '@kit.BasicServicesKit';
+import { deviceInfo, BusinessError } from '@kit.BasicServicesKit';
 import { common, abilityAccessCtrl, Permissions, PermissionRequestResult, Want } from '@kit.AbilityKit';
 import { WindowHost } from '../bridge/NativeServices';
 import { WindowBus } from '../common/WindowBus';
@@ -55,6 +55,21 @@ export class SubWindowManager implements WindowHost {
   // 全局 router 在异步桥接回调（非组件上下文）中调用可能静默失败，
   // 这正是「平板上点新建窗口/编辑器没反应」的根因之一。
   private uiRouter: Router | null = null;
+  // 页面压栈串行队列：连续打开「编辑器 + SOLO/协作」时，ArkUI 的 pushUrl
+  // 在上一页尚未完成压栈前再次调用会失败或被丢弃，导致只看到第一页（编辑器）。
+  // 这里把多次打开排队，逐页间隔压栈（见 pumpPageQueue）。
+  private pageQueue: SubWindowConfig[] = [];
+  private pagePushing: boolean = false;
+  // 已交给 pushUrl、等待新页面 aboutToAppear 取走的配置（按压栈顺序）。
+  // 【0.0.37】页面配置不再依赖 router.getParams()：多次跳转同一页面时 getParams
+  // 可能拿到上一次残留参数（第二次压栈会显示成上一页），改由原生按顺序直接下发。
+  private pageHandoff: SubWindowConfig[] = [];
+  // 当前存活页面/窗口的配置，用于同 key 重开时比较 URL 是否变化（如协作参数）
+  private pageLive: Map<string, SubWindowConfig> = new Map();
+  // 页面已创建后可接收配置更新（URL 变化时重载 Web）的回调（key → reloader）
+  private pageReloaders: Map<string, (config: SubWindowConfig) => void> = new Map();
+  // pushUrl 失败重试计数，避免转场瞬间偶发失败导致目标页永远不出现
+  private pageRetries: Map<string, number> = new Map();
   // 平板返回条颜色跟随当页顶部：页面组件注册的回调（key → setter）
   private topColorCallbacks: Map<string, (color: string) => void> = new Map();
 
@@ -112,6 +127,46 @@ export class SubWindowManager implements WindowHost {
     return config === undefined ? null : config;
   }
 
+  /**
+   * 页面模式配置下发：新页面 aboutToAppear 时按压栈顺序取走配置。
+   * 替代 router.getParams()——多次压栈同一页面时 getParams 可能返回旧参数，
+   * 导致第二页（SOLO）显示成第一页（编辑器）。
+   */
+  consumePageConfig(): SubWindowConfig | null {
+    const config: SubWindowConfig | undefined = this.pageHandoff.shift();
+    if (config === undefined) return null;
+    this.pageRetries.delete(config.key);
+    return config;
+  }
+
+  /** 页面创建后登记配置更新回调（同 key 再次打开且 URL 变化时重载当前页） */
+  registerPageReloader(key: string, reloader: (config: SubWindowConfig) => void): void {
+    this.pageReloaders.set(key, reloader);
+  }
+
+  unregisterPageReloader(key: string): void {
+    this.pageReloaders.delete(key);
+  }
+
+  private removeHandoff(key: string): void {
+    for (let i = this.pageHandoff.length - 1; i >= 0; i--) {
+      if (this.pageHandoff[i].key === key) {
+        this.pageHandoff.splice(i, 1);
+      }
+    }
+  }
+
+  private getUiRouter(): Router | null {
+    if (this.uiRouter === null && this.mainWindow !== null) {
+      try {
+        this.uiRouter = this.mainWindow.getUIContext().getRouter();
+      } catch (_e) {
+        this.uiRouter = null;
+      }
+    }
+    return this.uiRouter;
+  }
+
   /** 窗口/页面销毁时由页面回调，保持状态与 Web 侧窗口清单同步 */
   onWindowDestroyed(key: string): void {
     if (key.length === 0) return;
@@ -119,6 +174,9 @@ export class SubWindowManager implements WindowHost {
     // 页面模式：系统返回手势/返回条退出时同样要清栈（closePage 已退栈则此处幂等）
     const idx: number = this.pageStack.indexOf(key);
     if (idx >= 0) this.pageStack.splice(idx, 1);
+    this.pageLive.delete(key);
+    this.pageReloaders.delete(key);
+    this.pageRetries.delete(key);
     WindowBus.get().unregister(key);
     this.announceState(key, false);
   }
@@ -142,13 +200,77 @@ export class SubWindowManager implements WindowHost {
       });
   }
 
-  /** 页面模式：把功能窗口压入应用页面栈，占满主窗口，由页面内返回条退出 */
+  /** 页面模式：把功能窗口压入应用页面栈，占满主窗口，由页面内返回条退出。
+   *  多次连续调用会进入串行队列，逐页间隔压栈，避免 router.pushUrl 并发/同帧
+   *  调用被页面栈保护吞掉导致后一页丢失（点 SOLO 只见编辑器）。 */
   private openAsPage(config: SubWindowConfig): void {
     if (this.pageStack.indexOf(config.key) >= 0) {
-      // 已打开：把该页面带回栈顶（先看 Web 侧状态，重复 push 会叠加页面）
+      // 已打开：同一 key 若 URL 变化（如编辑器已开时带协作参数重开）则通知该页重载；
+      // 相同 URL 的重复打开直接忽略，避免重复压栈叠加页面。
+      const live: SubWindowConfig | undefined = this.pageLive.get(config.key);
+      if (live !== undefined && live.url !== config.url) {
+        this.pageLive.set(config.key, config);
+        const reload: ((config: SubWindowConfig) => void) | undefined =
+          this.pageReloaders.get(config.key);
+        if (reload !== undefined) {
+          reload(config);
+        }
+      }
       return;
     }
+    for (let i = 0; i < this.pageQueue.length; i++) {
+      if (this.pageQueue[i].key === config.key) {
+        // 排队中重复打开：以最新配置为准（例如连续切换发起/加入协作模式）
+        this.pageQueue[i] = config;
+        return;
+      }
+    }
+    this.pageQueue.push(config);
+    this.pumpPageQueue();
+  }
+
+  /** 压栈失败：撤销状态、按 key 清掉尚未被页面消费的配置，并延迟重试 */
+  private handlePagePushError(key: string, config: SubWindowConfig): void {
+    const idx: number = this.pageStack.indexOf(key);
+    if (idx >= 0) {
+      this.pageStack.splice(idx, 1);
+    }
+    if (this.pageLive.get(key) === config) {
+      this.pageLive.delete(key);
+    }
+    this.removeHandoff(key);
+    this.announceState(key, false);
+    const count: number = this.pageRetries.get(key) ?? 0;
+    if (count < 2) {
+      this.pageRetries.set(key, count + 1);
+      setTimeout((): void => {
+        if (this.pageStack.indexOf(key) < 0) {
+          this.pageQueue.unshift(config);
+          this.pagePushing = false;
+          this.pumpPageQueue();
+        }
+      }, 450);
+    } else {
+      this.pageRetries.delete(key);
+    }
+  }
+
+  private pumpPageQueue(): void {
+    if (this.pagePushing) {
+      return;
+    }
+    const config: SubWindowConfig | undefined = this.pageQueue.shift();
+    if (config === undefined) {
+      return;
+    }
+    if (this.pageStack.indexOf(config.key) >= 0) {
+      this.pumpPageQueue();
+      return;
+    }
+    this.pagePushing = true;
     this.pageStack.push(config.key);
+    this.pageLive.set(config.key, config);
+    this.pageHandoff.push(config);
     this.announceState(config.key, true);
     const options: PageRouteOptions = {
       url: 'pages/SubWindow',
@@ -161,37 +283,86 @@ export class SubWindowManager implements WindowHost {
         pageMode: true
       }
     };
-    const uiRouter: Router | null = this.uiRouter;
     const routeOptions = options as router.RouterOptions;
-    if (uiRouter !== null) {
-      uiRouter.pushUrl(routeOptions).catch((_e: Object): void => {
-        // 压栈失败：撤销状态，避免 Web 侧窗口清单与原生不一致
-        const idx: number = this.pageStack.indexOf(config.key);
-        if (idx >= 0) this.pageStack.splice(idx, 1);
-        this.announceState(config.key, false);
-      });
-      return;
+    const uiRouter: Router | null = this.getUiRouter();
+    const key: string = config.key;
+    const onResult = (err: BusinessError | undefined): void => {
+      if (err) {
+        this.handlePagePushError(key, config);
+      }
+    };
+    // 华为开发者文档：RouterMode.Standard 多实例模式（同一页面可多次压栈，每次独立实例）
+    try {
+      if (uiRouter !== null) {
+        uiRouter.pushUrl(routeOptions, router.RouterMode.Standard,
+          (err: BusinessError): void => { onResult(err); });
+      } else {
+        // UIContext 尚未就绪时的兜底（通常在 attach 之后不会走到）
+        router.pushUrl(routeOptions, router.RouterMode.Standard,
+          (err: BusinessError): void => { onResult(err); });
+      }
+    } catch (_e) {
+      this.handlePagePushError(key, config);
     }
-    // UIContext 尚未就绪时的兜底（通常在 attach 之后不会走到）
-    router.pushUrl(routeOptions).catch((_e: Object): void => {
-      const idx: number = this.pageStack.indexOf(config.key);
-      if (idx >= 0) this.pageStack.splice(idx, 1);
-      this.announceState(config.key, false);
-    });
+    // 不等待 pushUrl 回调推进队列：ArkUI 的压栈回调在转场/创建期间可能晚于
+    // 上一页就绪，同帧连续压栈会被页面栈保护静默忽略。留出页面创建/转场间隔后
+    // 再压下一页（编辑器 → SOLO/协作），保证第二页稳定出现。
+    setTimeout((): void => {
+      this.pagePushing = false;
+      this.pumpPageQueue();
+    }, 300);
   }
 
-  /** 页面模式返回：由页面返回条或 Web 侧 window.close 触发 */
-  closePage(key: string): void {
+  /** 页面模式返回：由页面返回条或 Web 侧 window.close 触发。
+   *  返回 true 表示已从原生页面栈中移除；false 表示账本无此页（调用方兜底返回）。 */
+  closePage(key: string): boolean {
+    // SOLO 页面是主页连带编辑器一起压栈的（栈形如 Index→editor→solo）。对齐上游
+    // 桌面版「关闭 SOLO 即 disposeEditor」的语义：退出 SOLO 把编辑器一并退掉，
+    // 直接回到主页，而不是停在 Scratch 编辑器。
     const idx: number = this.pageStack.indexOf(key);
-    if (idx < 0) return;
-    this.pageStack.splice(idx, 1);
+    if (key === 'solo' && idx >= 0 && this.pageStack.indexOf('editor') >= 0) {
+      return this.closeSoloWithEditor(idx);
+    }
+    this.pageLive.delete(key);
+    this.pageReloaders.delete(key);
+    if (idx >= 0) {
+      this.pageStack.splice(idx, 1);
+    }
     this.announceState(key, false);
-    const uiRouter: Router | null = this.uiRouter;
+    if (idx < 0) {
+      return false;
+    }
+    const uiRouter: Router | null = this.getUiRouter();
     if (uiRouter !== null) {
       uiRouter.back();
     } else {
       router.back();
     }
+    return true;
+  }
+
+  /** 退出 SOLO 时连带退出其携带的编辑器页面：一次 back 到主页，编辑器与 SOLO
+   *  页面同时出栈（各自 aboutToDisappear 完成清理，账本此处提前摘除保证幂等）。 */
+  private closeSoloWithEditor(idx: number): boolean {
+    this.pageLive.delete('solo');
+    this.pageReloaders.delete('solo');
+    this.pageStack.splice(idx);
+    this.announceState('solo', false);
+    const edIdx: number = this.pageStack.indexOf('editor');
+    if (edIdx >= 0) {
+      this.pageLive.delete('editor');
+      this.pageReloaders.delete('editor');
+      this.pageStack.splice(edIdx);
+      this.announceState('editor', false);
+    }
+    const home: router.RouterOptions = { url: 'pages/Index' };
+    const uiRouter: Router | null = this.getUiRouter();
+    if (uiRouter !== null) {
+      uiRouter.back(home);
+    } else {
+      router.back(home);
+    }
+    return true;
   }
 
   closeWindow(key: string): void {
@@ -203,11 +374,28 @@ export class SubWindowManager implements WindowHost {
     const sub: window.Window | undefined = this.windows.get(key);
     if (sub === undefined) return;
     this.windows.delete(key);
+    this.pageLive.delete(key);
+    this.pageReloaders.delete(key);
     WindowBus.get().unregister(key);
     this.announceState(key, false);
     sub.destroyWindow().catch((_e: Object): void => {
       // 已被系统销毁
     });
+    // 自由窗口（2in1 PC）模式下 SOLO 是独立子窗口：关闭时连带关闭其携带的
+    // 编辑器子窗口，与页面模式「退出 SOLO 回主页」的行为保持一致。
+    if (key === 'solo') {
+      const editorSub: window.Window | undefined = this.windows.get('editor');
+      if (editorSub !== undefined) {
+        this.windows.delete('editor');
+        this.pageLive.delete('editor');
+        this.pageReloaders.delete('editor');
+        WindowBus.get().unregister('editor');
+        this.announceState('editor', false);
+        editorSub.destroyWindow().catch((_e: Object): void => {
+          // 已被系统销毁
+        });
+      }
+    }
   }
 
   focusWindow(key: string): void {
@@ -310,6 +498,15 @@ export class SubWindowManager implements WindowHost {
 
   private async doOpen(config: SubWindowConfig): Promise<void> {
     if (this.windows.has(config.key)) {
+      const live: SubWindowConfig | undefined = this.pageLive.get(config.key);
+      if (live !== undefined && live.url !== config.url) {
+        this.pageLive.set(config.key, config);
+        const reload: ((config: SubWindowConfig) => void) | undefined =
+          this.pageReloaders.get(config.key);
+        if (reload !== undefined) {
+          reload(config);
+        }
+      }
       await this.bringToFront(config.key);
       return;
     }
@@ -365,6 +562,7 @@ export class SubWindowManager implements WindowHost {
     this.seq += 1;
     await sub.showWindow();
     this.windows.set(config.key, sub);
+    this.pageLive.set(config.key, config);
     this.announceState(config.key, true);
   }
 

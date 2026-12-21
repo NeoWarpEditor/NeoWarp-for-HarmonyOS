@@ -14,7 +14,6 @@ import { common, ConfigurationConstant, Configuration } from '@kit.AbilityKit';
 import { fileIo as fs, picker } from '@kit.CoreFileKit';
 import { preferences } from '@kit.ArkData';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
-import { connection } from '@kit.NetworkKit';
 import { util } from '@kit.ArkTS';
 import {
   DeviceSnapshot, BridgeEnvelope, PerfPolicy, SpriteStat, RecentProject,
@@ -24,7 +23,7 @@ import {
 } from '../common/Constants';
 import { PerformanceManager } from '../common/PerformanceManager';
 import { WindowBus } from '../common/WindowBus';
-import { CollabServer, CollabStartOptions, CollabCallbacks } from '../collab/CollabServer';
+import { CollabServer, CollabStartOptions, CollabCallbacks, getLanIPv4 } from '../collab/CollabServer';
 import { CollabClient, CollabJoinOptions, CollabClientCallbacks } from '../collab/CollabClient';
 import {
   HandoffManager, HandoffSessionInfo
@@ -36,13 +35,24 @@ import {
 const PREF_STORE: string = 'neowarp_native';
 const PREF_RECENT: string = 'recent_projects';
 const PREF_THEME: string = 'ui_theme';
+// AI 模型配置跨窗口共享：各子页面是独立 ArkWeb，localStorage 不互通，
+// 统一落在原生 preferences，避免「设置里配好了模型，AI 里列表为空」。
+const PREF_AI_MODELS: string = 'ai_model_configs';
+const PREF_AI_WORKFLOW_DOCS: string = 'ai_workflow_docs_dir';
+const PREF_AI_WORKFLOW: string = 'ai_workflow_mode';
 const PROJECT_DIR: string = 'projects';
+// 项目分析缓存目录：编辑器把 projectJSON 分片写入，分析窗口经 HTTP 端点读取，
+// 绕开跨窗口 RPC 与 javaScriptProxy 的 2MB 限制（大项目 projectJSON 可达数 MB）。
+const ANALYSIS_DIR: string = 'analysis-cache';
+const ANALYSIS_FILE: string = 'current-project.json';
 const ASSET_DIR: string = 'assets';
 
 interface SaveProjectArgs { name: string; data: string; }
 interface SaveAsArgs { name: string; data: string; }
 interface CacheSendFileArgs { name: string; data: string; }
 interface ReadAssetArgs { name: string; }
+/** 项目分析缓存分片写入：data 为 base64，offset 为文件内字节偏移 */
+interface AnalysisChunkArgs { offset: number; data: string; }
 interface WriteAssetArgs { name: string; data: string; }
 interface HashArgs { data: string; }
 interface ThemeSetArgs { theme: string; }
@@ -70,6 +80,7 @@ interface HandoffSendArgs { filePath: string; fileName: string; kind: string; }
 interface HandoffCancelArgs { cancelled: boolean; }
 interface AiWorkflowDocArgs { folder: string; file: string; content: string; }
 interface AiExportJsonlArgs { defaultName: string; contentBase64: string; }
+interface AiWorkflowSettingsArgs { workflow: string; docsDir: string; }
 
 /** 由 UI 层实现的窗口/设备宿主能力，避免服务层反向依赖 ArkUI 组件 */
 export interface WindowHost {
@@ -119,7 +130,9 @@ export class NativeServices {
 
   /** 唯一入口：显式分派表 */
   async dispatch(key: string, argsJson: string): Promise<BridgeEnvelope> {
-    if (argsJson.length > BRIDGE_CHUNK_LIMIT) {
+    // 协作工程同步（sb3 整包 / 大 JSON）不设 2MB 上限，与接续一样不限制项目大小
+    const isCollabProject: boolean = key === 'collab.pushProject' || key === 'collab.sendProject';
+    if (!isCollabProject && argsJson.length > BRIDGE_CHUNK_LIMIT) {
       return errEnvelope(BRIDGE_ERR_BAD_ARGS, 'payload exceeds 2MB chunk limit');
     }
     switch (key) {
@@ -139,6 +152,10 @@ export class NativeServices {
       case 'system.reportSpriteStats': return this.reportSpriteStats(this.parse<SpriteStatsArgs>(argsJson));
       case 'theme.get': return await this.getTheme();
       case 'theme.set': return await this.setTheme(this.parse<ThemeSetArgs>(argsJson));
+      case 'ai.getModelConfigs': return await this.getAiModelConfigs();
+      case 'ai.saveModelConfigs': return await this.saveAiModelConfigs(argsJson);
+      case 'analysis.begin': return this.analysisBegin();
+      case 'analysis.writeChunk': return await this.analysisWriteChunk(this.parse<AnalysisChunkArgs>(argsJson));
       case 'theme.applyColorMode': return this.applyColorMode(this.parse<ThemeSetArgs>(argsJson));
       case 'theme.getSystemColor': return this.getSystemColor();
       case 'window.open': return this.windowOpen(this.parse<WindowOpenArgs>(argsJson));
@@ -184,6 +201,8 @@ export class NativeServices {
       case 'ai.pickWorkflowDocsDir': return await this.aiPickWorkflowDocsDir();
       case 'ai.saveWorkflowDoc': return await this.aiSaveWorkflowDoc(this.parse<AiWorkflowDocArgs>(argsJson));
       case 'ai.exportConversationJsonl': return await this.aiExportConversationJsonl(this.parse<AiExportJsonlArgs>(argsJson));
+      case 'ai.getWorkflowSettings': return await this.aiGetWorkflowSettings();
+      case 'ai.saveWorkflowSettings': return await this.aiSaveWorkflowSettings(this.parse<AiWorkflowSettingsArgs>(argsJson));
       case 'system.openExternal': return await this.openExternal(this.parse<OpenExternalArgs>(argsJson));
       case 'media.enumerateDevices': return this.enumerateMediaDevices();
       case 'media.requestPermission': return await this.requestMediaPermission(this.parse<PermissionArgs>(argsJson));
@@ -419,6 +438,69 @@ export class NativeServices {
     }));
   }
 
+  /**
+   * AI 模型配置：应用级共享存储。
+   * 各 ArkWeb 子窗口（设置页 / AI 助手 / 扩展编辑器）localStorage 互相隔离，
+   * 因此统一存原生 preferences，任何窗口读到的都是同一份。
+   * 数据形状与 Web 侧 storage.getAiModelConfigs 保持一致：
+   * {configs, activeId, initialized, imageConfigs}。
+   */
+  private async getAiModelConfigs(): Promise<BridgeEnvelope> {
+    const fallback: string =
+      JSON.stringify({ configs: [], activeId: null, initialized: true, imageConfigs: [] });
+    try {
+      const store = await preferences.getPreferences(this.context, PREF_STORE);
+      const raw: string = await store.get(PREF_AI_MODELS, fallback) as string;
+      if (!raw || raw.length === 0) return okEnvelope(fallback);
+      // 校验是否为合法 JSON 且含 configs 数组，避免脏数据让 AI 列表解析失败
+      const parsed: Record<string, Object> = JSON.parse(raw) as Record<string, Object>;
+      if (!Array.isArray(parsed['configs'])) return okEnvelope(fallback);
+      return okEnvelope(raw);
+    } catch (_e) {
+      return okEnvelope(fallback);
+    }
+  }
+
+  private async saveAiModelConfigs(argsJson: string): Promise<BridgeEnvelope> {
+    try {
+      const payload: Record<string, Object> = this.parse<Record<string, Object>>(argsJson);
+      const store = await preferences.getPreferences(this.context, PREF_STORE);
+      // 上游语义：configs / activeId / imageConfigs 三个字段缺省时沿用现有值，
+      // 避免「图片编辑器只传 {activeId} 或 {imageConfigs}」这类局部调用把其余配置清空
+      let configs: Object[] = [];
+      let activeId: string | null = null;
+      let imageConfigs: Object[] = [];
+      const raw: string = await store.get(PREF_AI_MODELS, '') as string;
+      if (raw && raw.length > 0) {
+        try {
+          const cur: Record<string, Object> = JSON.parse(raw) as Record<string, Object>;
+          if (Array.isArray(cur['configs'])) configs = cur['configs'] as Object[];
+          if (typeof cur['activeId'] === 'string') activeId = cur['activeId'] as string;
+          if (Array.isArray(cur['imageConfigs'])) imageConfigs = cur['imageConfigs'] as Object[];
+        } catch (_e) {
+          // 脏数据按空处理
+        }
+      }
+      if (Array.isArray(payload['configs'])) configs = payload['configs'] as Object[];
+      if (typeof payload['activeId'] === 'string') {
+        const v: string = payload['activeId'] as string;
+        activeId = v.length > 0 ? v : null;
+      }
+      if (Array.isArray(payload['imageConfigs'])) imageConfigs = payload['imageConfigs'] as Object[];
+      const result: string = JSON.stringify({
+        configs: configs,
+        activeId: activeId,
+        initialized: true,
+        imageConfigs: imageConfigs
+      });
+      await store.put(PREF_AI_MODELS, result);
+      await store.flush();
+      return okEnvelope(result);
+    } catch (_e) {
+      return errEnvelope(BRIDGE_ERR_IO, 'save ai model configs failed');
+    }
+  }
+
   private async getTheme(): Promise<BridgeEnvelope> {
     try {
       const store = await preferences.getPreferences(this.context, PREF_STORE);
@@ -576,11 +658,24 @@ export class NativeServices {
     const self = this;
     const cb: CollabCallbacks = {
       onClientJoin: (username: string, avatar: string): void => {
-        const d: Record<string, Object> = { 'username': username, 'avatar': avatar };
+        const srv: CollabServer | null = self.collabServer;
+        const members: Record<string, Object>[] = srv !== null ? srv.getMembers() : [];
+        const d: Record<string, Object> = {
+          'username': username,
+          'avatar': avatar,
+          'onlineCount': srv !== null ? srv.getOnlineCountTotal() : members.length,
+          'members': members
+        };
         self.emitCollab('member-joined', d);
       },
       onClientLeave: (username: string): void => {
-        const d: Record<string, Object> = { 'username': username };
+        const srv: CollabServer | null = self.collabServer;
+        const members: Record<string, Object>[] = srv !== null ? srv.getMembers() : [];
+        const d: Record<string, Object> = {
+          'username': username,
+          'onlineCount': srv !== null ? srv.getOnlineCountTotal() : Math.max(1, members.length),
+          'members': members
+        };
         self.emitCollab('member-left', d);
       },
       onChatMessage: (msg: string): void => {
@@ -592,6 +687,16 @@ export class NativeServices {
       },
       onProjectUpdate: (msg: string): void => {
         self.emitCollab('project-update', JSON.parse(msg) as Record<string, Object>);
+      },
+      onProjectUpdateRejected: (username: string, reason: string, message: string, operations: string[]): void => {
+        // 通知主机会话窗口展示拒绝提示（v3 6.2）
+        const d: Record<string, Object> = {
+          'username': username,
+          'reason': reason,
+          'message': message,
+          'operations': operations
+        };
+        self.emitCollab('permission-denied', d);
       }
     };
     return cb;
@@ -607,11 +712,14 @@ export class NativeServices {
       hostAvatar: args.hostAvatar || '🏠'
     };
     const srv = new CollabServer();
-    const ok: boolean = await srv.start(opts, this.collabCallbacks());
-    if (!ok) return errEnvelope(BRIDGE_ERR_IO, '端口被占用或无法监听');
+    const err: string = await srv.start(opts, this.collabCallbacks());
+    if (err.length > 0) return errEnvelope(BRIDGE_ERR_IO, err);
     this.collabServer = srv;
     this.collabIsHost = true;
-    return okEnvelope(JSON.stringify(srv.getInfo()));
+    const info: Record<string, Object> = srv.getInfo();
+    // 让编辑器窗口同步进入 host 协作状态（否则 PROJECT_CHANGED 不会触发协作同步）
+    this.emitCollab('host-started', info);
+    return okEnvelope(JSON.stringify(info));
   }
 
   private collabEnd(): BridgeEnvelope {
@@ -647,9 +755,10 @@ export class NativeServices {
     return okEnvelope(JSON.stringify({ onlineCount: n }));
   }
 
-  private collabPushProject(args: CollabPushArgs): BridgeEnvelope {
+  private async collabPushProject(args: CollabPushArgs): Promise<BridgeEnvelope> {
     if (this.collabServer === null) return errEnvelope(BRIDGE_ERR_IO, 'not hosting');
-    this.collabServer.broadcastProject(args.project, args.target || '');
+    const err: string = await this.collabServer.broadcastProject(args.project, args.target || '');
+    if (err.length > 0) return errEnvelope(BRIDGE_ERR_BAD_ARGS, err);
     return okEnvelope('{"pushed":true}');
   }
 
@@ -675,12 +784,36 @@ export class NativeServices {
     const self = this;
     const cb: CollabClientCallbacks = {
       onConnected: (msg: string): void => {
-        const d: Record<string, Object> = {};
-        self.emitCollab('joined', d);
+        const d: Record<string, Object> = JSON.parse(msg) as Record<string, Object>;
+        const emptyMembers: Record<string, Object>[] = [];
+        const emptyPermissions: Record<string, Object> = {};
+        const joined: Record<string, Object> = {
+          'username': d['username'] !== undefined ? d['username'] : '',
+          'avatar': d['avatar'] !== undefined ? d['avatar'] : '🙂',
+          'hostName': d['hostName'] !== undefined ? d['hostName'] : '主机',
+          'hostAvatar': d['hostAvatar'] !== undefined ? d['hostAvatar'] : '🏠',
+          'onlineCount': d['onlineCount'] !== undefined ? d['onlineCount'] : 2,
+          'members': d['members'] !== undefined ? d['members'] : emptyMembers,
+          'permissions': d['permissions'] !== undefined ? d['permissions'] : emptyPermissions
+        };
+        self.emitCollab('joined', joined);
       },
       onMessage: (msg: string): void => {
-        // 把服务器消息原样推给 Web，由 collab bridge 按 type 分派
-        self.emitCollab('server-message', JSON.parse(msg) as Record<string, Object>);
+        const parsed: Record<string, Object> = JSON.parse(msg) as Record<string, Object>;
+        const typeVal = parsed['type'];
+        const type: string = typeof typeVal === 'string' ? typeVal as string : '';
+        if (type === 'auth-result') return; // 已由 onConnected 处理
+        if (type === 'project-update-rejected') {
+          const d: Record<string, Object> = {
+            'reason': parsed['reason'] !== undefined ? parsed['reason'] : '',
+            'message': parsed['message'] !== undefined ? parsed['message'] : '项目更新被主机权限拒绝',
+            'operations': parsed['operations'] !== undefined ? parsed['operations'] : []
+          };
+          self.emitCollab('permission-denied', d);
+          return;
+        }
+        // 已验签的服务端消息按 type 广播各窗口（chat / member-joined / member-left / project-update / collaboration-ended）
+        self.emitCollab(type.length > 0 ? type : 'server-message', parsed);
       },
       onDisconnected: (reason: string): void => {
         const d: Record<string, Object> = { 'reason': reason };
@@ -700,8 +833,8 @@ export class NativeServices {
       avatar: args.avatar || '🙂'
     };
     const client = new CollabClient();
-    const ok: boolean = await client.join(opts, this.clientCallbacks());
-    if (!ok) return errEnvelope(BRIDGE_ERR_IO, '无法连接主机');
+    const err: string = await client.join(opts, this.clientCallbacks());
+    if (err.length > 0) return errEnvelope(BRIDGE_ERR_IO, err);
     this.collabClient = client;
     this.collabIsHost = false;
     return okEnvelope('{"joined":true}');
@@ -725,30 +858,18 @@ export class NativeServices {
 
   /** 获取本机局域网 IP（用于主机显示邀请地址） */
   private async collabGetLocalIP(): Promise<BridgeEnvelope> {
-    try {
-      const net: connection.NetHandle = await connection.getDefaultNet();
-      const props: connection.ConnectionProperties = await connection.getConnectionProperties(net);
-      let ip: string = '';
-      for (const link of props.linkAddresses) {
-        const raw: string = link.address.address;
-        // 取 IPv4 且非回环
-        if (raw.length > 0 && raw.indexOf(':') < 0 && raw !== '127.0.0.1') {
-          ip = raw;
-          break;
-        }
-      }
-      const result: Record<string, Object> = { 'ip': ip.length > 0 ? ip : '127.0.0.1' };
-      return okEnvelope(JSON.stringify(result));
-    } catch (_e) {
-      return okEnvelope('{"ip":"127.0.0.1"}');
-    }
+    const ip: string = await getLanIPv4();
+    const result: Record<string, Object> = { 'ip': ip };
+    return okEnvelope(JSON.stringify(result));
   }
 
-  /** 局域网发现：TCP 探测指定 IP 段的 /discover（简化：Web 侧提供候选 IP 列表） */
+  /** 局域网发现：返回本机房间信息（跨设备以手动输入主机 IP 为主） */
   private async collabDiscover(args: CollabDiscoverArgs): Promise<BridgeEnvelope> {
-    // 真机局域网扫描受权限与性能限制，这里返回本机信息；
-    // 跨设备协作以手动输入主机 IP 为主（与桌面版手动加入一致）。
     const info = this.collabServer !== null ? this.collabServer.getInfo() : null;
+    if (info !== null) {
+      const ip: string = await getLanIPv4();
+      info['ip'] = ip.length > 0 ? ip : '127.0.0.1';
+    }
     return okEnvelope(JSON.stringify({ rooms: info ? [info] : [] }));
   }
 
@@ -934,8 +1055,42 @@ export class NativeServices {
         fs.mkdirSync(dir, true);
       } catch (_ignored) { /* 并发创建冲突时忽略 */ }
     }
+    // 持久化用户启用的文档目录：AI 助手窗口重开后仍需读到（上游 settings.aiWorkflowDocsDir）
+    try {
+      const store = await preferences.getPreferences(this.context, PREF_STORE);
+      await store.put(PREF_AI_WORKFLOW_DOCS, dir);
+      await store.flush();
+    } catch (_e) { /* 写入失败不阻塞目录创建 */ }
     const payload: Record<string, Object> = { 'success': true, 'docsDir': dir };
     return okEnvelope(JSON.stringify(payload));
+  }
+
+  private async aiGetWorkflowSettings(): Promise<BridgeEnvelope> {
+    try {
+      const store = await preferences.getPreferences(this.context, PREF_STORE);
+      const workflow: string = await store.get(PREF_AI_WORKFLOW, 'none') as string;
+      const docsDir: string = await store.get(PREF_AI_WORKFLOW_DOCS, '') as string;
+      const payload: Record<string, Object> = { 'workflow': workflow, 'docsDir': docsDir };
+      return okEnvelope(JSON.stringify(payload));
+    } catch (_e) {
+      return okEnvelope('{"workflow":"none","docsDir":""}');
+    }
+  }
+
+  private async aiSaveWorkflowSettings(args: AiWorkflowSettingsArgs): Promise<BridgeEnvelope> {
+    const mode: string = args.workflow === 'plan' || args.workflow === 'spec' || args.workflow === 'goal'
+      ? args.workflow : 'none';
+    const docsDir: string = typeof args.docsDir === 'string' ? args.docsDir : '';
+    try {
+      const store = await preferences.getPreferences(this.context, PREF_STORE);
+      await store.put(PREF_AI_WORKFLOW, mode);
+      await store.put(PREF_AI_WORKFLOW_DOCS, docsDir);
+      await store.flush();
+      const payload: Record<string, Object> = { 'workflow': mode, 'docsDir': docsDir };
+      return okEnvelope(JSON.stringify(payload));
+    } catch (_e) {
+      return errEnvelope(BRIDGE_ERR_IO, 'save workflow settings failed');
+    }
   }
 
   private async aiSaveWorkflowDoc(args: AiWorkflowDocArgs): Promise<BridgeEnvelope> {
@@ -1086,6 +1241,42 @@ export class NativeServices {
   private fileName(uri: string): string {
     const parts: string[] = uri.split('/');
     return parts.length > 0 ? parts[parts.length - 1] : 'project.sb3';
+  }
+
+  /** 项目分析缓存文件路径 */
+  private analysisCachePath(): string {
+    return `${this.sandbox}/${ANALYSIS_DIR}/${ANALYSIS_FILE}`;
+  }
+
+  /** 开始一次缓存写入：建目录 + 清空旧文件 */
+  private analysisBegin(): BridgeEnvelope {
+    try {
+      const dir: string = `${this.sandbox}/${ANALYSIS_DIR}`;
+      if (!fs.accessSync(dir)) fs.mkdirSync(dir, true);
+      const path: string = this.analysisCachePath();
+      const file = fs.openSync(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+      fs.closeSync(file);
+      return okEnvelope('{"begun":true}');
+    } catch (_e) {
+      return errEnvelope(BRIDGE_ERR_IO, 'analysis begin failed');
+    }
+  }
+
+  /** 分片写入缓存：把 base64 解码后写到指定 offset（随机写，避免整段过桥） */
+  private async analysisWriteChunk(args: AnalysisChunkArgs): Promise<BridgeEnvelope> {
+    if (!args || typeof args.data !== 'string' || typeof args.offset !== 'number' || args.offset < 0) {
+      return errEnvelope(BRIDGE_ERR_BAD_ARGS, 'offset/data required');
+    }
+    try {
+      const bytes: Uint8Array = this.fromBase64(args.data);
+      const path: string = this.analysisCachePath();
+      const file = fs.openSync(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE);
+      fs.writeSync(file.fd, bytes.buffer as ArrayBuffer, { offset: args.offset });
+      fs.closeSync(file);
+      return okEnvelope(JSON.stringify({ written: bytes.length }));
+    } catch (_e) {
+      return errEnvelope(BRIDGE_ERR_IO, 'analysis write chunk failed');
+    }
   }
 
   private toBase64(bytes: Uint8Array): string {

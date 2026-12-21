@@ -5,7 +5,7 @@
  *  - 体积较大的编辑器构建产物：缓存优先 + 后台刷新
  *  - 可被 build.mjs 替换 2.3.0，版本变化时自动清理旧缓存
  */
-const VERSION = '2.3.0';
+const VERSION = '2.3.1-neowarp-harmony-nosw';
 const CACHE_NAME = 'neowarp-web-' + VERSION;
 
 /* 首屏必需的最小集合 */

@@ -25,6 +25,74 @@
   var currentProfile = null;
   var OFFLINE_MESSAGE = '[NeoWarp HarmonyOS] 离线模式：网络请求已被阻止';
 
+  /* ==========================================================================
+   * 嵌入弹窗模式（协作等页内 iframe 浮窗，参考 NeoWarp for Android 的 __nwEmbedPop）
+   *
+   * 父页面是当前真实窗口（主页/编辑器），native bridge 只挂在顶层页面上；
+   * iframe 内不再直接调用 HarmonyNative，而是把 invoke 请求 postMessage 给父页面
+   * 代发，父页面把原生事件（collab.*）转发回来。collaboration.html 与 shim
+   * 无需改动即可在弹窗内完整运行。
+   * ========================================================================== */
+  var __nwEmbedHost = null;
+  try {
+    if (global.parent && global.parent !== global && global.parent.__nwEmbedHost) {
+      __nwEmbedHost = global.parent;
+    }
+  } catch (_e) { __nwEmbedHost = null; }
+
+  if (__nwEmbedHost) {
+    global.__nwEmbedded = true;
+    var embedSeq = 0;
+    var embedPending = Object.create(null);
+    var embedInvoke = function (ns, method, args) {
+      return new Promise(function (resolve, reject) {
+        var id = 'nwemb-' + (++embedSeq) + '-' + Date.now();
+        embedPending[id] = { resolve: resolve, reject: reject };
+        try {
+          __nwEmbedHost.postMessage({
+            __nwEmbedInvoke: true, id: id, ns: ns, method: method, args: args || {}
+          }, '*');
+        } catch (e) {
+          delete embedPending[id];
+          reject(new Error('嵌入窗口通信失败'));
+        }
+      });
+    };
+    global.addEventListener('message', function (event) {
+      var data = event.data;
+      if (!data || typeof data !== 'object') return;
+      if (data.__nwEmbedCb && embedPending[data.id]) {
+        var entry = embedPending[data.id];
+        delete embedPending[data.id];
+        if (data.ok) entry.resolve(data.data === undefined ? null : data.data);
+        else entry.reject(new Error(data.message || '原生调用失败'));
+        return;
+      }
+      if (data.__nwEmbedEvt) {
+        var evRpc = NW.rpc;
+        if (evRpc && typeof evRpc.emit === 'function') {
+          try { evRpc.emit(data.ns, data.name, data.data); } catch (_e) { /* 忽略 */ }
+        }
+      }
+    });
+    global.NWHarmony = {
+      available: true,
+      embedded: true,
+      invoke: embedInvoke,
+      close: function () {
+        try { __nwEmbedHost.postMessage({ __nwEmbedClose: true }, '*'); } catch (_e) { /* 忽略 */ }
+      },
+      profile: function () { return null; },
+      taskStats: function () { return { system: null, sprites: [] }; },
+      onBusMessage: function () {},
+      onWindowClosed: function () {},
+      onWindowState: function () {},
+      openWindow: function () { return null; },
+      reportSpriteStats: function () {}
+    };
+    return;
+  }
+
   /* javaScriptProxy 注入存在时序差：脚本执行时 HarmonyNative 可能尚未挂到 window。
      旧实现此刻直接 return，导致 global.open / NW.openRoute 的「真实子窗口」覆盖
      未安装，openRoute 退回 location.href 整页跳转（主页点 SOLO 变成当前页）。
@@ -127,7 +195,13 @@
   // 30-host.js 的 register 用 Object.assign 合并同命名空间，因此这里只覆盖
   // 需要原生能力的方法，其余（主题/设置/AI 配置等）保留网页版实现。
   if (host && typeof host.register === 'function') {
-    host.register('editor', {
+    /* 【根因修复】editor 服务只应由真正的编辑器窗口（gui.html，含 EditorPreload）注册。
+       旧实现每个子窗口（项目分析/AI/任务管理器…）都 register('editor') 并 announce，
+       导致 remoteServices['editor'] 被最后开的窗口覆盖；项目分析 rpc.call('editor',
+       'getProjectCode') 被路由到没有该方法的窗口 → 立即报错 →「无法获取项目数据」。
+       任务管理器改走 nativeCall 直连原生，不再依赖这里的 editor 服务。 */
+    var isEditorWindow = !!(global.EditorPreload && typeof global.EditorPreload.getProjectCode === 'function');
+    if (isEditorWindow) host.register('editor', {
       // 桌面版 task-manager.js:69-91 用 os.cpus() 差分算 CPU；
       // 鸿蒙版改由 ArkTS PerformanceManager 采样，字段做等价映射。
       getSystemStats: function () {
@@ -165,6 +239,10 @@
 
     // 命名空间与 ArkTS 白名单一一对应（ns.method），
     // 30-host.js 的分派是 service[data.m]，因此方法必须扁平注册，不能嵌对象。
+    host.register('analysis', {
+      begin: function () { return invoke('analysis', 'begin', {}); },
+      writeChunk: function (a) { return invoke('analysis', 'writeChunk', a || {}); }
+    });
     host.register('fs', {
       openProject: function () { return invoke('fs', 'openProject', {}); },
       saveProject: function (a) { return invoke('fs', 'saveProject', a || {}); },
@@ -231,8 +309,76 @@
     host.register('ai', {
       pickWorkflowDocsDir: function () { return invoke('ai', 'pickWorkflowDocsDir', {}); },
       saveWorkflowDoc: function (o) { return invoke('ai', 'saveWorkflowDoc', o || {}); },
-      exportConversationJsonl: function (o) { return invoke('ai', 'exportConversationJsonl', o || {}); }
+      exportConversationJsonl: function (o) { return invoke('ai', 'exportConversationJsonl', o || {}); },
+      getWorkflowSettings: function () { return invoke('ai', 'getWorkflowSettings', {}); },
+      saveWorkflowSettings: function (o) { return invoke('ai', 'saveWorkflowSettings', o || {}); },
+      /* AI 模型配置：直连原生 preferences 共享存储。
+         各子页面是独立 ArkWeb，localStorage 不互通，跨窗口 RPC discover 又有
+         时序竞态，导致「设置里配好模型、AI 里列表为空」。改为像 theme 一样
+         读同一份原生存储，彻底消除窗口隔离与时序问题。 */
+      getModelConfigs: function () { return invoke('ai', 'getModelConfigs', {}); },
+      saveModelConfigs: function (o) { return invoke('ai', 'saveModelConfigs', o || {}); }
     });
+
+    /* 把 desktop 命名空间的 AI 模型配置调用改道到直连原生。
+       注意：NW.host 只有 register/has/emit 等有限方法，host.ai 并不存在，
+       所以必须直接调用本 IIFE 内的 invoke('ai', ...)，而不是 host.ai.*。
+       这样就地覆盖 rpc.call，所有 shim（AI 助手 / 设置页 / 扩展编辑器）零改动。
+       其余 desktop.* 方法保持原样走跨窗口 RPC。 */
+    /* 扩散模型（生图模型）配置规范化：上游在桌面主进程 ai-model-configs.js 做；
+       鸿蒙没有主进程 JS 层，这里在改道层统一规范化后再落原生存储。 */
+    var IMAGE_CONFIG_FIELDS = [
+      'id', 'name', 'provider', 'model', 'apiKey', 'apiFormat',
+      'customEndpoint', 'customModelId', 'enabled'
+    ];
+    function normalizeImageEndpoint (url) {
+      var u = String(url || '').trim();
+      if (!u) return u;
+      if (!/^https?:\/\//i.test(u)) u = 'https://' + u;
+      u = u.replace(/\/+$/, '');
+      if (/\/images\/generations$/i.test(u)) return u;
+      return u + '/images/generations';
+    }
+    function normalizeImageConfig (raw, index) {
+      if (!raw || typeof raw !== 'object') return null;
+      var cfg = {};
+      IMAGE_CONFIG_FIELDS.forEach(function (field) {
+        if (raw[field] !== undefined && raw[field] !== null) cfg[field] = raw[field];
+      });
+      if (typeof cfg.id !== 'string' || !cfg.id) cfg.id = 'imgcfg_' + Date.now() + '_' + (index || 0);
+      if (typeof cfg.provider !== 'string' || !cfg.provider) cfg.provider = 'openai';
+      if (typeof cfg.name !== 'string') cfg.name = '';
+      if (typeof cfg.model !== 'string') cfg.model = '';
+      if (typeof cfg.apiKey !== 'string') cfg.apiKey = '';
+      cfg.apiFormat = 'openai';
+      if (typeof cfg.customEndpoint !== 'string') cfg.customEndpoint = '';
+      cfg.customEndpoint = normalizeImageEndpoint(cfg.customEndpoint);
+      if (typeof cfg.customModelId !== 'string') cfg.customModelId = '';
+      cfg.enabled = typeof cfg.enabled === 'boolean' ? cfg.enabled : true;
+      return cfg;
+    }
+    if (rpc && typeof rpc.call === 'function') {
+      var origRpcCall = rpc.call.bind(rpc);
+      rpc.call = function (ns, method, args, timeout) {
+        if (ns === 'desktop' && (method === 'getAiModelConfigs' || method === 'saveAiModelConfigs')) {
+          var nativeMethod = method === 'getAiModelConfigs' ? 'getModelConfigs' : 'saveModelConfigs';
+          var payload = (args && args[0]) || {};
+          if (method === 'saveAiModelConfigs' && Array.isArray(payload.imageConfigs)) {
+            var normalized = [];
+            payload.imageConfigs.forEach(function (raw, idx) {
+              var cfg = normalizeImageConfig(raw, idx);
+              if (cfg) normalized.push(cfg);
+            });
+            payload = Object.assign({}, payload, { imageConfigs: normalized });
+          }
+          return invoke('ai', nativeMethod, payload).catch(function () {
+            // 原生不可用时回退到原 RPC（网页版行为 / 兜底）
+            return origRpcCall(ns, method, args, timeout);
+          });
+        }
+        return origRpcCall(ns, method, args, timeout);
+      };
+    }
 
     // ArkTS 通过 NWHost.emit 推事件；包装一层让顶层页面自身也能收到（BroadcastChannel 不会自发自收）
     var originalEmit = host.emit;
@@ -563,25 +709,12 @@
     } catch (e) { /* 只读实现下忽略 */ }
   }
 
-  // 2) 外部 fetch 一律拒绝；以下白名单交给原生拦截层映射到内置 rawfile：
-  //    - Scratch 素材 CDN（造型/声音/背景 md5）→ library/
-  //    - 扩展托管域名（turbowarp/neowarp extensions）→ extensions/
+  // 2) 网络策略（0.0.6）：素材/扩展域名仍由原生拦截层映射到内置 rawfile，
+  //    保持项目/扩展离线可用；其余 http(s) 请求（AI 助手自定义端点如
+  //    api.sy1.top/v1/models、用户配置的服务等）放行到原生层真实出网。
+  //    旧实现把白名单外请求一律 Promise.reject，导致 AI 助手完全不可用。
   var originalFetch = global.fetch ? global.fetch.bind(global) : null;
-  var OFFLINE_FETCH_ALLOW = [
-    'assets.scratch.mit.edu',
-    'cdn.assets.scratch.mit.edu',
-    'extensions.turbowarp.org',
-    'extensions.neowarp.org'
-  ];
   global.fetch = function (input, init) {
-    var url = typeof input === 'string' ? input : (input && input.url) || '';
-    if (/^https?:\/\//i.test(url)) {
-      var isAllowed = false;
-      for (var i = 0; i < OFFLINE_FETCH_ALLOW.length; i++) {
-        if (url.indexOf(OFFLINE_FETCH_ALLOW[i]) >= 0) { isAllowed = true; break; }
-      }
-      if (!isAllowed) return Promise.reject(new Error(OFFLINE_MESSAGE + ': ' + url));
-    }
     if (originalFetch) return originalFetch(input, init);
     return Promise.reject(new Error('fetch unavailable'));
   };
@@ -668,14 +801,17 @@
   // 所有窗口共享的窗口存在性表（由原生广播同步，跨 ArkWeb 实例一致）
   var windowStates = Object.create(null);
 
-  /** 任意形式的站内 URL → rawfile 相对路径 */
-  function toRelativeUrl (u) {
+  /** 任意形式的站内 URL → rawfile 相对路径。keepQuery=true 时保留查询串（用于带参数打开编辑器） */
+  function toRelativeUrl (u, keepQuery) {
     var v = String(u || '');
     var m = v.match(/^[a-z][a-z0-9+.-]*:\/\/[^/]*\/(.*)$/i);
     if (m) v = m[1];
     var i = v.indexOf('neowarp/');
     if (i >= 0) v = v.substring(i + 'neowarp/'.length);
     v = v.replace(/^(\.\.\/)+/, '').replace(/^\.\//, '').replace(/^\/+/, '');
+    if (keepQuery) {
+      return v.split('#')[0] || 'index.html';
+    }
     return v.split('?')[0].split('#')[0] || 'index.html';
   }
 
@@ -714,7 +850,7 @@
     return {
       key: key,
       title: o.title || defaultTitle(key),
-      url: toRelativeUrl(o.url || fallback.url || 'index.html'),
+      url: toRelativeUrl(o.url || fallback.url || 'index.html', true),
       width: o.width || fallback.width || 980,
       height: o.height || fallback.height || 700
     };
@@ -740,12 +876,12 @@
   }
 
   var nativeWindowApi = {
+    /* 【0.0.37 根因修复】旧实现用本页内存表 handles[key] 做“已开则只 focus”短路：
+       子页面盖住主页时，原生关闭广播可能被后台 ArkWeb 节流/丢弃，主页 handles['editor']
+       残留 → 再点协作只发 focus（原生页面栈里已无此页，focus 什么都不做）→ 点不进去。
+       改为每次打开都交给原生：原生按页面栈/窗口表判断是新建、更新 URL 重载还是置顶。 */
     open: function (options) {
       var o = normalizeWindow(options);
-      if (handles[o.key]) {
-        invoke('window', 'focus', { key: o.key }).catch(function () {});
-        return handles[o.key];
-      }
       handles[o.key] = makeHandle(o);
       windowStates[o.key] = true;
       invoke('window', 'open', {
@@ -821,7 +957,11 @@
     var route = ROUTES[key];
     if (!route) return null;
     var merged = Object.assign({}, route, options || {});
-    var rel = toRelativeUrl(merged.url || route.url);
+    var rawUrl = merged.url || route.url;
+    if (merged.query) {
+      rawUrl += (rawUrl.indexOf('?') >= 0 ? '&' : '?') + merged.query;
+    }
+    var rel = toRelativeUrl(rawUrl, true);
     var keyForWin = key || routeKeyForUrl(rel) || ('nw-route-' + (++winSeq));
     var handle = nativeWindowApi.open({
       key: keyForWin,
@@ -841,7 +981,10 @@
       openExtensionEditor: function () { return !!openRouteAsWindow('extension-editor'); },
       openImageEditor: function () { return !!openRouteAsWindow('image-editor'); },
       openAI: function () { return !!openRouteAsWindow('ai-assistant'); },
-      openEditor: function () { return !!openRouteAsWindow('editor'); }
+      openEditor: function () { return !!openRouteAsWindow('editor'); },
+      // AI 工作流设置（Plan/Spec/Goal 文档目录）：同一份原生 preferences 共享
+      getWorkflowSettings: function () { return invoke('ai', 'getWorkflowSettings', {}); },
+      saveWorkflowSettings: function (o) { return invoke('ai', 'saveWorkflowSettings', o || {}); }
     });
   }
 
@@ -920,6 +1063,67 @@
   };
 
   installBus();
+
+  /* -------- AI 模型配置：覆盖各 Preload 方法，直连原生共享 preferences --------
+     AI 助手 / 设置页 / 扩展编辑器是独立 ArkWeb 子窗口，localStorage 不互通，
+     且 RPC discover 有 ~250ms 时序竞态（isAvailable() 此刻为 false 会直接
+     返回空 fallback），导致「设置里配好模型，AI 里列表为空」。
+     这里在 shim 之后加载，直接把这些方法替换为读同一份原生存储（同 theme）。 */
+  (function patchAiModelConfigs () {
+    // NW.host 没有 ai 属性（register 只写入闭包 services），必须直接调用本 IIFE 的 invoke。
+    var EMPTY = { configs: [], activeId: null, initialized: true };
+
+    function nativeGet () { return invoke('ai', 'getModelConfigs', {}); }
+    function nativeSave (payload) { return invoke('ai', 'saveModelConfigs', payload || {}); }
+
+    function attach (objName, getKey, saveKey) {
+      var obj = global[objName];
+      if (!obj) return;
+      if (getKey && typeof obj[getKey] === 'function') {
+        obj[getKey] = function () {
+          return nativeGet().then(function (result) {
+            // 迁移兼容：原生共享存储为空但本窗口 localStorage 有历史配置时，
+            // 上移到原生（否则老用户升级后仍看到空列表）
+            var configs = (result && result.configs) || [];
+            if (!configs.length && NW.storage && typeof NW.storage.getAiModelConfigs === 'function') {
+              try {
+                var localData = NW.storage.getAiModelConfigs();
+                if (localData && (localData.configs || []).length) {
+                  return nativeSave(localData).then(function (saved) {
+                    return saved && saved.configs && saved.configs.length ? saved : result;
+                  }).catch(function () { return result; });
+                }
+              } catch (_e) { /* 忽略，走原生结果 */ }
+            }
+            return result;
+          }).catch(function () { return EMPTY; });
+        };
+      }
+      if (saveKey && typeof obj[saveKey] === 'function') {
+        obj[saveKey] = function (payload) {
+          return nativeSave(payload).then(function (result) {
+            // 本窗口 listener 同步刷新
+            try {
+              if (NW.storage && typeof NW.storage.emitAiConfigsChanged === 'function') {
+                NW.storage.emitAiConfigsChanged(result);
+              }
+            } catch (_e) { /* no-op */ }
+            // 广播给其它窗口，让 AI 助手的设置变更监听实时刷新（host.emit 已包装为同时走 bus）
+            try {
+              if (host && typeof host.emit === 'function') host.emit('desktop', 'aiModelConfigs', result);
+            } catch (_e) { /* 广播失败不影响保存本身 */ }
+            return result;
+          }).catch(function () { return EMPTY; });
+        };
+      }
+    }
+    attach('AIAssistantPreload', 'getModelConfigs', 'saveModelConfigs');
+    attach('DesktopSettingsPreload', 'getAiModelConfigs', 'saveAiModelConfigs');
+    attach('ExtensionEditorPreload', 'getAiModelConfigs', 'saveAiModelConfigs');
+    attach('ImageEditorPreload', 'getAiModelConfigs', 'saveAiModelConfigs');
+    // ai-panel.js 的弹出式扩展编辑器通道
+    attach('ExtensionEditorPreload', 'popoutGetAiModelConfigs', 'popoutSaveAiModelConfigs');
+  })();
 
   /* 主页 GitHub 等外链是 <a href target="_blank">，不会走 window.open。
      ArkWeb 无 INTERNET 权限，直接点击会失败；这里拦截受信任外链，
@@ -1080,4 +1284,213 @@
       select: function (name) { return invoke('nearshare', 'select', { name: name || '' }); }
     };
   })();
+
+  /* ==========================================================================
+   * 鸿蒙专属：NeoWarp SOLO 的 SoloPreload 适配
+   *
+   * 上游 SOLO 页面与 AI 助手共用 ai-assistant.html：检测到 window.SoloPreload
+   * 存在即进入 SOLO 模式（项目选择栏 / SOLO 工具集 / 舞台预览）。桌面版由主进程
+   * 注入该对象；鸿蒙版以 AI 窗口的 #nwwin=solo 标识进入，并复用编辑器窗口
+   * （editor 服务）完成 sb3 工程加载与导出，不另起后台编辑器。
+   * ========================================================================== */
+  (function installSoloPreload () {
+    var hash = '';
+    try { hash = String(global.location.hash || ''); } catch (e) { hash = ''; }
+    if (!/([#&]nwwin=solo)(&|$)/.test(hash)) return;
+
+    var listeners = { project: [], frame: [] };
+    var state = { project: null, unsaved: false };
+    var STORE_KEY = 'nw:solo:state';
+    try {
+      var saved = JSON.parse(global.localStorage.getItem(STORE_KEY) || 'null');
+      if (saved && saved.project && saved.project.name) {
+        state.project = saved.project;
+      }
+    } catch (_e) { /* 首次进入无缓存 */ }
+
+    function persist () {
+      try { global.localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (_e) { /* no-op */ }
+    }
+
+    function emitProject (extra) {
+      var payload = {
+        project: state.project,
+        unsaved: !!state.unsaved,
+        loadError: null
+      };
+      if (extra) {
+        for (var k in extra) {
+          if (Object.prototype.hasOwnProperty.call(extra, k)) payload[k] = extra[k];
+        }
+      }
+      listeners.project.forEach(function (fn) {
+        try { fn(payload); } catch (_e) { /* 页面监听器异常不影响状态 */ }
+      });
+    }
+
+    function editorRpc (method, args, timeout) {
+      if (!rpc || typeof rpc.call !== 'function') {
+        return Promise.reject(new Error('需要编辑器桥接'));
+      }
+      var deadline = Date.now() + 8000;
+      function attempt () {
+        return rpc.call('editor', method, args || [], timeout || 60000).catch(function (error) {
+          var msg = (error && error.message) || String(error);
+          if (msg.indexOf('宿主不可用') >= 0 && Date.now() < deadline) {
+            return new Promise(function (resolve) { setTimeout(resolve, 150); }).then(attempt);
+          }
+          throw error;
+        });
+      }
+      return attempt();
+    }
+
+    function pickFile (accept) {
+      return new Promise(function (resolve, reject) {
+        if (typeof global.showOpenFilePicker !== 'function') {
+          reject(new Error('当前环境不支持文件选择'));
+          return;
+        }
+        Promise.resolve(global.showOpenFilePicker({
+          multiple: false,
+          types: [{ description: '文件', accept: accept }]
+        })).then(function (handles) {
+          if (!handles || !handles[0]) { resolve(null); return; }
+          return handles[0].getFile();
+        }).then(function (file) {
+          resolve(file || null);
+        }, reject);
+      });
+    }
+
+    function fileNameOf (file, fallback) {
+      return (file && file.name) ? String(file.name) : fallback;
+    }
+
+    global.SoloPreload = {
+      getState: function () {
+        return Promise.resolve({
+          project: state.project,
+          unsaved: !!state.unsaved,
+          loadError: null
+        });
+      },
+
+      pickProject: function (type) {
+        if (type === 'js') {
+          return pickFile({ 'text/javascript': ['.js'] }).then(function (file) {
+            if (!file) return null;
+            return Promise.resolve(file.text ? file.text() : '').then(function (text) {
+              var name = fileNameOf(file, 'script.js');
+              try { global.localStorage.setItem('nw:solo:js:' + name, text); } catch (_e) { /* no-op */ }
+              state.project = { type: 'js', name: name, path: name };
+              state.unsaved = false;
+              persist();
+              emitProject();
+              return state.project;
+            });
+          });
+        }
+        return pickFile({ 'application/x.scratch.sb3': ['.sb3', '.np1'] }).then(function (file) {
+          if (!file) return null;
+          return Promise.resolve(file.arrayBuffer()).then(function (buf) {
+            var bytes = new Uint8Array(buf);
+            var b64 = bytesToBase64(bytes);
+            var name = fileNameOf(file, 'project.sb3');
+            return editorRpc('openProjectFromSolo', [name, b64], 180000).then(function (res) {
+              if (res && res.success === false) {
+                throw new Error((res && res.error) || '编辑器无法打开该工程');
+              }
+              state.project = { type: 'sb3', name: name, path: name };
+              state.unsaved = false;
+              persist();
+              emitProject();
+              return state.project;
+            });
+          });
+        });
+      },
+
+      adoptProject: function (payload) {
+        var next = payload && payload.project ? payload.project : null;
+        state.project = next;
+        if (payload && typeof payload.unsaved === 'boolean') state.unsaved = payload.unsaved;
+        persist();
+        emitProject();
+        return Promise.resolve(true);
+      },
+
+      clearProject: function () {
+        state.project = null;
+        state.unsaved = false;
+        persist();
+        emitProject();
+        return Promise.resolve(true);
+      },
+
+      saveProject: function () {
+        if (!state.project) {
+          return Promise.resolve({ success: false, error: '尚未选择工程' });
+        }
+        if (state.project.type === 'js') {
+          state.unsaved = false;
+          persist();
+          emitProject();
+          return Promise.resolve({ success: true });
+        }
+        return editorRpc('exportProjectSb3', [], 90000).then(function (res) {
+          if (!res || res.success === false || !res.data) {
+            return { success: false, error: (res && res.error) || '无法导出工程' };
+          }
+          var name = state.project.name || 'project.sb3';
+          if (!/\.sb3$/i.test(name)) name = name.replace(/\.[^.]+$/, '') + '.sb3';
+          return invoke('fs', 'saveAs', { name: name, data: res.data }).then(function (r) {
+            if (r && r.cancelled) {
+              return { success: false, code: 'CANCELED', error: '已取消保存' };
+            }
+            state.unsaved = false;
+            persist();
+            emitProject();
+            return { success: true };
+          });
+        }).catch(function (error) {
+          return { success: false, error: (error && error.message) || String(error) };
+        });
+      },
+
+      setUnsaved: function (unsaved) {
+        state.unsaved = unsaved === true;
+        persist();
+      },
+
+      getExtensionApiNotes: function () {
+        return Promise.resolve(null);
+      },
+
+      openStageWindow: function () {
+        // 舞台位于编辑器窗口：聚焦/打开编辑器即可
+        try {
+          if (global.NW && typeof global.NW.openRoute === 'function') {
+            global.NW.openRoute('editor');
+          }
+          return Promise.resolve({ success: true });
+        } catch (e) {
+          return Promise.resolve({ success: false, error: (e && e.message) || String(e) });
+        }
+      },
+
+      onProjectChanged: function (callback) {
+        if (typeof callback === 'function') listeners.project.push(callback);
+      },
+
+      onStageFrame: function (callback) {
+        if (typeof callback === 'function') listeners.frame.push(callback);
+      },
+
+      removeStageFrameListener: function () {
+        listeners.frame.length = 0;
+      }
+    };
+  })();
+
 })(window);

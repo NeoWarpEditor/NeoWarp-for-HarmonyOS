@@ -1,0 +1,1 @@
+"use strict";(self.webpackChunkneowarp=self.webpackChunkneowarp||[]).push([[4791],{3403(s,e,o){async function t(s){let e=s.addon;s.console;const o=await e.tab.traps.getBlockly(),t=o.BlockSvg.prototype.bumpNeighbours_;o.BlockSvg.prototype.bumpNeighbours_=function(){e.self.disabled&&t.call(this)}}o.r(e),o.d(e,{resources:()=>c}),o.dn(t);const c={"userscript.js":t}}}]);

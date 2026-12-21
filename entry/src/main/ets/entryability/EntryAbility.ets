@@ -20,6 +20,7 @@ import { DeviceProfile } from '../common/DeviceProfile';
 import { SubWindowManager } from '../window/SubWindowManager';
 import { HandoffManager } from '../handoff/HandoffManager';
 import { NearShareManager } from '../share/NearShareManager';
+import { VIRTUAL_ORIGIN } from '../common/Constants';
 
 export default class EntryAbility extends UIAbility {
   private runtime: Runtime = Runtime.get();
@@ -28,9 +29,16 @@ export default class EntryAbility extends UIAbility {
 
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     // 冷启动关键路径：在 UI 首帧之前把 Web 引擎拉起来
+    // 华为开发者文档《加速Web页面的访问》：先 initializeWebEngine 初始化内核，
+    // 再 prepareForPageLoad 对首页做预解析/预连接（第 2 参 true=预连接，
+    // 第 3 参 numSockets 1~6）。首页为虚拟域名 + 本地 rawfile 拦截，预连接
+    // 不会真实出网，但按文档完成内核级预热，缩短首次 onPageEnd 时延。
     try {
       webview.WebviewController.initializeWebEngine();
     } catch (_e) { /* 引擎已初始化 */ }
+    try {
+      webview.WebviewController.prepareForPageLoad(VIRTUAL_ORIGIN + '/index.html', true, 2);
+    } catch (_e) { /* 预连接失败不影响加载 */ }
 
     DeviceProfile.probeInputDevices().catch((_e: Object) => { /* 探测失败按无键鼠处理 */ });
     const services = new NativeServices(this.context as common.UIAbilityContext, this.runtime.perf);
@@ -103,7 +111,7 @@ export default class EntryAbility extends UIAbility {
 
       // 接续管理器：应用版本随全局版本更新；UIContext 用于原生确认框
       const handoff: HandoffManager = HandoffManager.get();
-      handoff.attach(this.context as common.UIAbilityContext, win.getUIContext(), '0.0.4');
+      handoff.attach(this.context as common.UIAbilityContext, win.getUIContext(), '0.0.39');
 
       // 鸿蒙专属碰一碰/隔空传送：绑定主窗口 id 后立即常驻注册监听。
       // 用户无需进入任何页面或点击按钮，应用运行期间始终可触发分享。

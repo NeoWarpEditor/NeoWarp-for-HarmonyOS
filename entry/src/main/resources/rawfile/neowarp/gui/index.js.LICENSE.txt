@@ -93,7 +93,7 @@ License: MIT
 /*!
  * The buffer module from node.js, for the browser.
  *
- * @author   Feross Aboukhadijeh <http://feross.org>
+ * @author   Feross Aboukhadijeh <https://feross.org>
  * @license  MIT
  */
 
@@ -193,6 +193,8 @@ and limitations under the License.
 /*! js-md5 */
 
 /*! no static exports found */
+
+/*! safe-buffer. MIT License. Feross Aboukhadijeh <https://feross.org/opensource> */
 
 /*! worker-loader?{"inline":true,"fallback":true}!./FetchWorkerTool.worker */
 

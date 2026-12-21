@@ -1,14 +1,14 @@
 /* NeoWarp for HarmonyOS —— 局域网协作适配层
  *
- * 把 editor.js 里基于公网 MQTT/WebRTC 的 collab 对象网络层，替换为
- * 复刻桌面版的内置信令服务器协议（经 ArkTS 的 collab.* RPC）。
+ * 协作协议 v3（认证挑战-响应 + 会话 MAC 签名 + 语义权限校验）的网络部分全部在
+ * ArkTS（CollabServer / CollabClient）；本文件只负责：
+ *   1) 覆盖 editor.js 的 collab 网络层（openHost / joinRoom / deliverProjectJSON /
+ *      sendProjectUpdate / sendChat / end / leave），保持 GUI 契约不变；
+ *   2) 订阅原生协作事件，驱动 editor 窗口的 collab.state / roster / chat / 项目同步。
  *
- * 保留 editor.js 的 collab 对象、state、roster、callbacks 与 GUI 契约不变，
- * 只覆盖"建连 / 收发 / 项目同步"相关方法：
- *   openHost / joinRoom / deliverProjectJSON / sendProjectUpdate / end / leave
- * 并订阅原生推送的 collab 事件驱动 roster / chat / project-update。
- *
- * 这样 GUI 层（onCollab* 回调、sendCollab* 方法）零改动即可与 Windows 桌面版互通。
+ * 事件来源（NativeServices.emitCollab）：
+ *   host-started / joined / member-joined / member-left / chat /
+ *   project-request / project-update / collaboration-ended / left / permission-denied
  */
 (function (global) {
   'use strict';
@@ -18,16 +18,20 @@
 
   function invoke(method, args) {
     // 原生 collab 服务是全局单例（NativeServices），任一窗口调用都操作同一实例。
-    // 直接走 HarmonyNative.invoke，绕开跨窗口 RPC 发现，最可靠。
+    // 优先走 harmony-bridge 的 NWHarmony.invoke（requestId 双通道，真机可拿返回值），
+    // 不依赖跨窗口 RPC 发现；桥未就绪时回退原始 javaScriptProxy。
+    var bridge = global.NWHarmony;
+    if (bridge && typeof bridge.invoke === 'function') {
+      return bridge.invoke('collab', method, args || {});
+    }
     var nat = global.HarmonyNative;
     if (nat && typeof nat.invoke === 'function') {
-      // 注入可能稍晚：最多等待约 2 秒
       return new Promise(function (resolve, reject) {
         var tries = 0;
         function attempt() {
           var n = global.HarmonyNative;
           if (n && typeof n.invoke === 'function') {
-            Promise.resolve(n.invoke('collab', method, JSON.stringify(args || {}))).then(function (text) {
+            Promise.resolve(n.invoke('collab', method, JSON.stringify(args || {}), '')).then(function (text) {
               var env;
               try { env = JSON.parse(text); } catch (e) { reject(new Error('非法桥响应')); return; }
               if (!env || !env.ok) { reject(new Error('[' + (env && env.code) + '] ' + (env && env.message))); return; }
@@ -44,6 +48,15 @@
       });
     }
     return Promise.resolve(null);
+  }
+
+  function toast(msg) {
+    if (util.toast) util.toast(msg);
+  }
+
+  function cleanError(error) {
+    var msg = (error && error.message) || '';
+    return String(msg).replace(/^\[\d+\]\s*/, '');
   }
 
   /* ---------------- collabNative：collab.* RPC 封装 ---------------- */
@@ -72,51 +85,19 @@
     return;
   }
 
-  // 统一的"收到服务器消息"处理：驱动 roster / chat / project
-  function handleServerMessage(msg) {
-    if (!msg || typeof msg !== 'object') return;
-    switch (msg.type) {
-      case 'auth-result':
-        if (msg.success === false) {
-          util.toast && util.toast('协作加入失败：' + (msg.error || '未知错误'));
-          return;
-        }
-        collab.roster = msg.members || collab.roster;
-        collab.state = {
-          isCollaborating: true,
-          role: 'participant',
-          onlineCount: msg.onlineCount || collab.roster.length,
-          permissions: msg.permissions || collab.defaultPermissions
-        };
-        pushState();
-        // 请求房主推送当前项目
-        invoke('sendChat', { text: '' }).catch(function () {}); // 保活
-        break;
-      case 'member-joined':
-        collab.roster = msg.members || collab.roster;
-        collab.state.onlineCount = msg.onlineCount || collab.roster.length;
-        pushState();
-        util.toast && util.toast('「' + (msg.username || '协作者') + '」加入了协作');
-        break;
-      case 'member-left':
-        collab.roster = msg.members || collab.roster;
-        collab.state.onlineCount = msg.onlineCount || collab.roster.length;
-        pushState();
-        break;
-      case 'chat':
-        dispatchCallbacks('collaborationChatMessage', msg);
-        break;
-      case 'project-update':
-        // 项目载入由 editor.js 的 LAN 桥统一处理（applyIncomingProject），此处不重复
-        break;
-      case 'collaboration-ended':
-        util.toast && util.toast('房主已结束协作');
-        dispatchCallbacks('collaborationEnded', {});
-        resetState();
-        break;
-      default:
-        break;
+  if (!collab.defaultPermissions) {
+    collab.defaultPermissions = { allowEdit: true, allowDeleteSprite: true, allowAddExtension: true };
+  }
+
+  function mergePermissions(raw) {
+    var permissions = Object.assign({}, collab.defaultPermissions);
+    if (raw && typeof raw === 'object') {
+      if (raw.allowAddExtension === false) permissions.allowAddExtension = false;
+      if (raw.allowDeleteExtension === false) permissions.allowDeleteExtension = false;
+      if (raw.allowDeleteSprite === false) permissions.allowDeleteSprite = false;
+      if (raw.allowEdit === false) permissions.allowEdit = false;
     }
+    return permissions;
   }
 
   function pushState() {
@@ -142,11 +123,11 @@
     pushState();
   }
 
-  /* host：开房间 */
+  /* host：开房间（协议 v3 服务端，密码 8-128 字符） */
   collab.openHost = function (options) {
     var self = this;
-    if (this.mode) { util.toast && util.toast('已处于协作会话中'); return Promise.resolve(false); }
-    if (!native.available()) { util.toast && util.toast('当前设备不支持协作'); return Promise.resolve(false); }
+    if (this.mode) { toast('已处于协作会话中'); return Promise.resolve(false); }
+    if (!native.available()) { toast('当前设备不支持协作'); return Promise.resolve(false); }
     var nickname = (options && options.nickname) || this.nickname || '主机';
     return native.startHost({
       password: (options && options.password) || '',
@@ -155,38 +136,38 @@
       hostName: nickname,
       hostAvatar: this.avatar || '🏠'
     }).then(function (result) {
-      if (!result || result.ok === false) { util.toast && util.toast('创建房间失败'); return false; }
+      if (!result || result.ok === false) { toast('创建房间失败'); return false; }
       self.mode = 'host';
       self.nickname = nickname;
       self.room = result.id;
       self.roster = [{ name: nickname, avatar: self.avatar || '🏠', role: 'host' }];
       self.state = {
         isCollaborating: true, role: 'host', onlineCount: 1,
-        permissions: Object.assign({}, self.defaultPermissions || {})
+        permissions: mergePermissions(result.permissions)
       };
       pushState();
       return { info: result, host: true };
+    }, function (e) {
+      toast(cleanError(e) || '创建房间失败');
+      return false;
     });
   };
 
-  /* join：加入房间 */
+  /* join：加入房间（认证成功后才 resolve） */
   collab.joinRoom = function (ip, port, nickname, password) {
     var self = this;
-    if (this.mode) { util.toast && util.toast('已处于协作会话中'); return Promise.resolve(false); }
-    if (!native.available()) { util.toast && util.toast('当前设备不支持协作'); return Promise.resolve(false); }
+    if (this.mode) { toast('已处于协作会话中'); return Promise.resolve(false); }
+    if (!native.available()) { toast('当前设备不支持协作'); return Promise.resolve(false); }
     return native.join({
       ip: ip, port: port || 8080, password: password || '',
       nickname: nickname || this.nickname || '协作者', avatar: this.avatar || '🙂'
     }).then(function (result) {
-      if (!result || result.joined !== true) { util.toast && util.toast('连接主机失败'); return false; }
-      self.mode = 'participant';
-      self.nickname = nickname || '协作者';
-      self.state = {
-        isCollaborating: true, role: 'participant', onlineCount: 2,
-        permissions: Object.assign({}, self.defaultPermissions || {})
-      };
-      pushState();
+      if (!result || result.joined !== true) { toast('连接主机失败'); return false; }
+      // 协作状态由原生 joined 事件统一写入（含成员与权限）
       return true;
+    }, function (e) {
+      toast(cleanError(e) || '连接主机失败');
+      return false;
     });
   };
 
@@ -195,57 +176,303 @@
     return Promise.resolve(true);
   };
 
-  /* 主机导出项目 → 推给对端 */
+  /* 主机导出项目 → 推给对端（协议 v3：服务端解码校验并刷新权威状态） */
   collab.deliverProjectJSON = function (json, target) {
     if (this.mode !== 'host') return;
     var str = typeof json === 'string' ? json : JSON.stringify(json);
-    native.pushProject(str, target || '');
+    native.pushProject(str, target || '').catch(function (e) {
+      toast('项目同步失败：' + (cleanError(e) || '未知错误'));
+    });
   };
 
-  /* 参与者本地改动 → 回传主机 */
+  /* 参与者本地改动 → 回传主机（signed project-update） */
   collab.sendProjectUpdate = function (json) {
     if (this.mode !== 'participant') return;
     var str = typeof json === 'string' ? json : JSON.stringify(json);
-    native.sendProject(str);
+    native.sendProject(str).catch(function (e) {
+      toast('项目同步失败：' + (cleanError(e) || '未知错误'));
+    });
   };
 
   /* 发送聊天 */
   collab.sendChat = function (text) {
-    native.sendChat(text);
+    native.sendChat(text).catch(function () {});
   };
 
   collab.end = function () {
-    native.endHost();
-    util.toast && util.toast('协作已结束');
+    native.endHost().catch(function () {});
+    toast('协作已结束');
     resetState();
   };
 
   collab.leave = function () {
-    native.leave();
+    native.leave().catch(function () {});
     resetState();
   };
 
   collab.getLocalIP = function () { return native.getLocalIP(); };
   collab.getInfo = function () { return native.getInfo(); };
 
+  // 供嵌入弹窗关闭后清理编辑器本地协作状态（原生 endHost/leave 不回推事件）
+  collab.resetLocalState = resetState;
+
   NW.collabLANReady = true;
 
-  /* ---------------- 订阅原生协作事件 ---------------- */
+  /* ---------------- 协议 v3 权限策略（编辑器侧二次校验，6.3） ----------------
+     与 ArkTS CollabPolicy 等价：主机收到带 from 的参与者更新时，以本地当前工程
+     为 previous 重新计算语义操作；sb3 载荷无法在渲染层廉价解包，交由服务端校验。 */
+  (function installCollabPolicy () {
+    var CORE_EXT = {
+      argument: 1, colour: 1, control: 1, data: 1, event: 1, looks: 1,
+      math: 1, motion: 1, operator: 1, procedures: 1, sensing: 1, sound: 1
+    };
+
+    function stableStringify(value) {
+      if (value === null || value === undefined) return 'null';
+      var t = typeof value;
+      if (t === 'string' || t === 'number' || t === 'boolean') return JSON.stringify(value);
+      if (Array.isArray(value)) {
+        var arrParts = [];
+        for (var i = 0; i < value.length; i++) arrParts.push(stableStringify(value[i]));
+        return '[' + arrParts.join(',') + ']';
+      }
+      if (t === 'object') {
+        var keys = Object.keys(value).sort();
+        var objParts = [];
+        for (var j = 0; j < keys.length; j++) {
+          var k = keys[j];
+          if (value[k] === undefined) continue;
+          objParts.push(JSON.stringify(k) + ':' + stableStringify(value[k]));
+        }
+        return '{' + objParts.join(',') + '}';
+      }
+      return 'null';
+    }
+
+    function isObject(v) {
+      return v !== null && typeof v === 'object' && !Array.isArray(v);
+    }
+
+    function extensionPrefix(opcode) {
+      var idx = opcode.indexOf('_');
+      var raw = idx >= 0 ? opcode.slice(0, idx) : opcode;
+      return raw.replace(/[^\w-]/g, '-');
+    }
+
+    function addPrefixIds(set, opcode) {
+      if (typeof opcode !== 'string') return;
+      var prefix = extensionPrefix(opcode);
+      if (!prefix || CORE_EXT[prefix]) return;
+      set[prefix] = true;
+    }
+
+    function extractExtensionIds(project) {
+      var ids = {};
+      if (!isObject(project)) return ids;
+      if (Array.isArray(project.extensions)) {
+        project.extensions.forEach(function (e) {
+          if (typeof e === 'string' && e) ids[e] = true;
+        });
+      }
+      if (isObject(project.extensionURLs)) {
+        Object.keys(project.extensionURLs).forEach(function (k) { if (k) ids[k] = true; });
+      }
+      if (Array.isArray(project.targets)) {
+        project.targets.forEach(function (t) {
+          if (!isObject(t) || !isObject(t.blocks)) return;
+          Object.keys(t.blocks).forEach(function (bid) {
+            var b = t.blocks[bid];
+            if (isObject(b)) addPrefixIds(ids, b.opcode);
+          });
+        });
+      }
+      if (Array.isArray(project.monitors)) {
+        project.monitors.forEach(function (m) {
+          if (isObject(m)) addPrefixIds(ids, m.opcode);
+        });
+      }
+      return ids;
+    }
+
+    function spriteFingerprint(target) {
+      var copy = {};
+      Object.keys(target).forEach(function (k) {
+        if (k !== 'name') copy[k] = target[k];
+      });
+      return stableStringify(copy);
+    }
+
+    function evaluateProjectUpdate(previous, next, permissions) {
+      var perms = permissions || {};
+      if (perms.allowEdit === false && stableStringify(previous) !== stableStringify(next)) {
+        return { allowed: false, reason: 'edit-disabled', message: '主机已关闭编辑权限', operations: [] };
+      }
+      var ops = [];
+      function addOp(op) { if (ops.indexOf(op) < 0) ops.push(op); }
+      var prevExt = extractExtensionIds(previous);
+      var nextExt = extractExtensionIds(next);
+      var hasAdd = false;
+      var hasDel = false;
+      Object.keys(nextExt).forEach(function (id) { if (!prevExt[id]) hasAdd = true; });
+      Object.keys(prevExt).forEach(function (id) { if (!nextExt[id]) hasDel = true; });
+      if (hasAdd) addOp('addExtension');
+      if (hasDel) addOp('deleteExtension');
+      if (isObject(previous.extensionURLs) && isObject(next.extensionURLs)) {
+        var changedUrl = false;
+        Object.keys(previous.extensionURLs).forEach(function (id) {
+          if (Object.prototype.hasOwnProperty.call(next.extensionURLs, id) &&
+            previous.extensionURLs[id] !== next.extensionURLs[id]) changedUrl = true;
+        });
+        if (changedUrl) addOp('changeExtensionURL');
+      }
+      if (Array.isArray(previous.targets) && Array.isArray(next.targets)) {
+        var nextSprites = next.targets.filter(function (t) { return isObject(t) && t.isStage !== true; });
+        var prevSprites = previous.targets.filter(function (t) { return isObject(t) && t.isStage !== true; });
+        var prevNames = {};
+        var nextNames = {};
+        prevSprites.forEach(function (t) { prevNames[String(t.name || '')] = true; });
+        nextSprites.forEach(function (t) { nextNames[String(t.name || '')] = true; });
+        prevSprites.forEach(function (prevSprite) {
+          var name = String(prevSprite.name || '');
+          if (nextNames[name]) return;
+          var fp = spriteFingerprint(prevSprite);
+          var renamed = nextSprites.some(function (nextSprite) {
+            var nextName = String(nextSprite.name || '');
+            if (prevNames[nextName]) return false;
+            return spriteFingerprint(nextSprite) === fp;
+          });
+          if (!renamed) addOp('deleteSprite');
+        });
+      }
+      if (!ops.length) return { allowed: true, reason: '', message: '', operations: [] };
+      var labels = {
+        deleteSprite: '删除角色', addExtension: '添加扩展',
+        deleteExtension: '删除扩展', changeExtensionURL: '修改扩展来源'
+      };
+      var denied = ops.filter(function (op) {
+        if (op === 'addExtension' || op === 'changeExtensionURL') return perms.allowAddExtension === false;
+        if (op === 'deleteExtension') return perms.allowDeleteExtension === false;
+        if (op === 'deleteSprite') return perms.allowDeleteSprite === false;
+        return false;
+      });
+      if (!denied.length) return { allowed: true, reason: '', message: '', operations: [] };
+      var msg = '主机权限不允许：' + denied.map(function (op) { return labels[op] || op; }).join('、');
+      return { allowed: false, reason: 'permission-denied', message: msg, operations: denied };
+    }
+
+    function decodeIncoming(payload) {
+      if (typeof payload === 'string') {
+        try { payload = JSON.parse(payload); } catch (e) { return null; }
+      }
+      if (!isObject(payload)) return null;
+      if (payload.format === 'sb3') return null; // 交给服务端解码校验
+      if (payload.format === 'json') {
+        var d = payload.data;
+        if (typeof d === 'string') {
+          try { return JSON.parse(d); } catch (e) { return null; }
+        }
+        return isObject(d) ? d : null;
+      }
+      return payload;
+    }
+
+    NW.collabPolicy = {
+      stableStringify: stableStringify,
+      extractExtensionIds: extractExtensionIds,
+      evaluateProjectUpdate: evaluateProjectUpdate,
+      evaluateIncoming: function (payload, permissions) {
+        var next = decodeIncoming(payload);
+        if (!next) return { allowed: true, reason: '', message: '', operations: [] };
+        if (!global.vm || typeof global.vm.toJSON !== 'function') {
+          return { allowed: true, reason: '', message: '', operations: [] };
+        }
+        var prev = null;
+        try { prev = JSON.parse(global.vm.toJSON()); } catch (e) { prev = null; }
+        if (!prev) return { allowed: true, reason: '', message: '', operations: [] };
+        return evaluateProjectUpdate(prev, next, permissions || {});
+      }
+    };
+  })();
+
+
+  /* ---------------- 订阅原生协作事件（协议 v3 类型化推送） ---------------- */
   function installEventBridge() {
     if (!NW.rpc || typeof NW.rpc.on !== 'function') return;
-    NW.rpc.on('collab', 'server-message', function (msg) { handleServerMessage(msg); });
-    NW.rpc.on('collab', 'member-joined', function (d) { handleServerMessage({ type: 'member-joined', username: d.username }); });
-    NW.rpc.on('collab', 'member-left', function (d) { handleServerMessage({ type: 'member-left', username: d.username }); });
-    NW.rpc.on('collab', 'chat', function (d) { handleServerMessage({ type: 'chat', from: d.from, text: d.text, isSelf: d.isSelf }); });
-    NW.rpc.on('collab', 'project-request', function (d) {
-      // 房主收到请求 → 触发 GUI 导出当前项目
-      dispatchCallbacks('collabRequestProjectJSON', { targetUsername: d.username });
+
+    // 主机启动成功：编辑器窗口同步进入 host 协作状态
+    NW.rpc.on('collab', 'host-started', function (info) {
+      if (!info || info.ok === false) return;
+      collab.mode = 'host';
+      collab.room = info.id || null;
+      collab.nickname = info.hostName || collab.nickname || '主机';
+      collab.roster = [{ name: info.hostName || '主机', avatar: info.hostAvatar || '🏠', role: 'host' }];
+      collab.state = {
+        isCollaborating: true,
+        role: 'host',
+        onlineCount: info.onlineCount || 1,
+        permissions: mergePermissions(info.permissions)
+      };
+      pushState();
     });
-    NW.rpc.on('collab', 'project-update', function (d) { handleServerMessage({ type: 'project-update', project: d.project }); });
-    NW.rpc.on('collab', 'left', function (d) {
-      util.toast && util.toast('协作连接已断开：' + (d.reason || '未知'));
+
+    // 加入端认证成功（serverProof 已校验）：编辑器窗口同步进入 participant 协作状态
+    NW.rpc.on('collab', 'joined', function (d) {
+      if (!d) return;
+      collab.mode = 'participant';
+      collab.nickname = d.username || collab.nickname || '协作者';
+      collab.roster = d.members || [];
+      collab.state = {
+        isCollaborating: true,
+        role: 'participant',
+        onlineCount: d.onlineCount || collab.roster.length || 2,
+        permissions: mergePermissions(d.permissions)
+      };
+      pushState();
+    });
+
+    NW.rpc.on('collab', 'member-joined', function (d) {
+      if (!d) return;
+      if (d.members) collab.roster = d.members;
+      if (typeof d.onlineCount === 'number') collab.state.onlineCount = d.onlineCount;
+      else if (collab.roster) collab.state.onlineCount = collab.roster.length;
+      pushState();
+      if (d.username && collab.mode === 'host') toast('「' + d.username + '」加入了协作');
+    });
+
+    NW.rpc.on('collab', 'member-left', function (d) {
+      if (!d) return;
+      if (d.members) collab.roster = d.members;
+      if (typeof d.onlineCount === 'number') collab.state.onlineCount = d.onlineCount;
+      else if (collab.roster) collab.state.onlineCount = Math.max(1, collab.roster.length);
+      pushState();
+    });
+
+    NW.rpc.on('collab', 'chat', function (d) {
+      dispatchCallbacks('collaborationChatMessage', d);
+    });
+
+    NW.rpc.on('collab', 'project-request', function (d) {
+      // 房主收到请求 → 触发 GUI 导出当前项目（deliverProjectJSON 推送）
+      dispatchCallbacks('collabRequestProjectJSON', {
+        targetUsername: d && (d.username || d.targetUsername)
+      });
+    });
+
+    NW.rpc.on('collab', 'collaboration-ended', function () {
+      toast('房主已结束协作');
       dispatchCallbacks('collaborationEnded', {});
       resetState();
+    });
+
+    NW.rpc.on('collab', 'left', function (d) {
+      toast('协作连接已断开：' + ((d && d.reason) || '未知'));
+      dispatchCallbacks('collaborationEnded', {});
+      resetState();
+    });
+
+    NW.rpc.on('collab', 'permission-denied', function (d) {
+      if (d && d.message) toast(d.message);
+      dispatchCallbacks('permissionDenied', d || {});
     });
   }
   installEventBridge();

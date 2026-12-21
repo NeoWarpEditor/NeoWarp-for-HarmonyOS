@@ -39,6 +39,11 @@
     (listeners[name] || (listeners[name] = [])).push(cb);
   }
 
+  function cleanError(error) {
+    var msg = (error && error.message) || '';
+    return String(msg).replace(/^\[\d+\]\s*/, '');
+  }
+
   function fire(name, data) {
     (listeners[name] || []).forEach(function (cb) {
       try { cb(data); } catch (e) { /* 单个回调异常不影响其它 */ }
@@ -59,16 +64,17 @@
     rpc.on('collab', 'chat', function (d) {
       fire('chatMessage', d);
     });
-    // 客户端加入成功
+    // 客户端加入成功（认证 v3 完成且 serverProof 校验通过后才触发）
     rpc.on('collab', 'joined', function (d) {
       fire('joinConnected', {
         success: true,
-        username: (d && d.nickname) || '',
+        username: (d && (d.username || d.nickname)) || '',
         avatar: (d && d.avatar) || '🙂',
         hostName: (d && d.hostName) || '主机',
         hostAvatar: (d && d.hostAvatar) || '🏠',
         onlineCount: (d && d.onlineCount) || 2,
-        members: (d && d.members) || []
+        members: (d && d.members) || [],
+        permissions: (d && d.permissions) || {}
       });
     });
     // 协作结束
@@ -138,7 +144,10 @@
             ip: room.ip || '',
             port: room.port || port || 8080,
             hostName: room.hostName || room.nickname || '主机',
-            avatar: room.avatar || '🏠',
+            // 原生 getInfo 字段名为 hostAvatar（非 avatar）；renderDiscovery 读 session.hostAvatar
+            hostAvatar: room.hostAvatar || room.avatar || '🏠',
+            avatar: room.hostAvatar || room.avatar || '🏠',
+            roomName: room.roomName || '',
             onlineCount: room.onlineCount || 1
           };
         });
@@ -168,7 +177,7 @@
         });
         return r;
       }).catch(function (e) {
-        fire('hostStarted', { success: false, error: (e && e.message) || '启动失败' });
+        fire('hostStarted', { success: false, error: cleanError(e) || '启动失败' });
         throw e;
       });
     },
@@ -178,19 +187,11 @@
         ip: ip, port: port || 8080, password: password || '',
         nickname: nickname || '协作者', avatar: avatar || '🙂'
       }).then(function (r) {
-        // 成功事件也由原生 'joined' 推送；这里兜底触发一次
-        fire('joinConnected', {
-          success: true,
-          username: nickname || '协作者',
-          avatar: avatar || '🙂',
-          hostName: (r && r.hostName) || '主机',
-          hostAvatar: (r && r.hostAvatar) || '🏠',
-          onlineCount: (r && r.onlineCount) || 2,
-          members: (r && r.members) || []
-        });
+        // 成功事件统一由原生 'joined' 推送（认证完成且 serverProof 校验通过后），
+        // 这里不再重复触发 joinConnected，避免进入会话界面两次。
         return r;
       }).catch(function (e) {
-        fire('joinConnected', { success: false, error: (e && e.message) || '连接失败' });
+        fire('joinConnected', { success: false, error: cleanError(e) || '连接失败' });
         throw e;
       });
     },
@@ -200,6 +201,15 @@
     sendMessage: function (text) { return invoke('sendChat', { text: text }); },
 
     closeWindow: function () {
+      // 嵌入弹窗模式（编辑器页内 iframe）：关闭弹窗而非关闭整个编辑器窗口
+      if (global.__nwEmbedded) {
+        try {
+          if (global.parent && global.parent !== global) {
+            global.parent.postMessage({ __nwEmbedClose: true }, '*');
+            return;
+          }
+        } catch (e) { /* 回退原生关闭 */ }
+      }
       if (global.NWHarmony && typeof global.NWHarmony.close === 'function') {
         global.NWHarmony.close();
       } else if (global.NW && global.NW.host && global.NW.host.call) {

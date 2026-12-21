@@ -1,6 +1,6 @@
 /* NeoWarp Web Runtime — 由 web/build.mjs 自动生成，请勿直接修改 */
 (function () {
-  window.NW_VERSION = "0.0.4"; /* 鸿蒙版 HAP 版本，与 AppScope/app.json5 保持一致 */
+  window.NW_VERSION = "0.0.39"; /* 鸿蒙版 HAP 版本，与 AppScope/app.json5 保持一致 */
   window.NW_MONACO_CDNS = ["https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs","https://unpkg.com/monaco-editor@0.52.2/min/vs"];
 })();
 /* ===== 00-util.js ===== */
@@ -609,6 +609,8 @@
   var SETTINGS_KEY = 'neowarp:settings';
   var AI_CONFIGS_KEY = 'neowarp:ai-model-configs';
   var AI_ACTIVE_KEY = 'neowarp:ai-active-config-id';
+  // 扩散模型（生图模型）配置与对话模型分开存储
+  var AI_IMAGE_CONFIGS_KEY = 'neowarp:ai-image-model-configs';
 
   /* ----------------------------- 通用设置 ----------------------------- */
   var DEFAULT_SETTINGS = {
@@ -664,6 +666,11 @@
     'customEndpoint', 'customModelId', 'customContextLimit', 'thinkingLevel'
   ];
 
+  var IMAGE_CONFIG_FIELDS = [
+    'id', 'name', 'provider', 'model', 'apiKey', 'apiFormat',
+    'customEndpoint', 'customModelId', 'enabled'
+  ];
+
   function normalizeConfig (raw, index) {
     if (!raw || typeof raw !== 'object') return null;
     var cfg = {};
@@ -686,6 +693,42 @@
     return cfg;
   }
 
+  /** 生图端点规范化：与主进程 ai-model-configs.js 的 normalizeImageEndpoint 一致 */
+  function normalizeImageEndpoint (url) {
+    var u = String(url || '').trim();
+    if (!u) return u;
+    if (!/^https?:\/\//i.test(u)) u = 'https://' + u;
+    u = u.replace(/\/+$/, '');
+    if (/\/images\/generations$/i.test(u)) return u;
+    return u + '/images/generations';
+  }
+
+  function normalizeImageConfig (raw, index) {
+    if (!raw || typeof raw !== 'object') return null;
+    var cfg = {};
+    IMAGE_CONFIG_FIELDS.forEach(function (field) {
+      if (raw[field] !== undefined && raw[field] !== null) cfg[field] = raw[field];
+    });
+    if (typeof cfg.id !== 'string' || !cfg.id) cfg.id = 'imgcfg_' + Date.now() + '_' + (index || 0);
+    if (typeof cfg.provider !== 'string' || !cfg.provider) cfg.provider = 'openai';
+    if (typeof cfg.name !== 'string') cfg.name = '';
+    if (typeof cfg.model !== 'string') cfg.model = '';
+    if (typeof cfg.apiKey !== 'string') cfg.apiKey = '';
+    // 扩散模型统一走 OpenAI 兼容的 images/generations 接口
+    cfg.apiFormat = 'openai';
+    if (typeof cfg.customEndpoint !== 'string') cfg.customEndpoint = '';
+    cfg.customEndpoint = normalizeImageEndpoint(cfg.customEndpoint);
+    if (typeof cfg.customModelId !== 'string') cfg.customModelId = '';
+    // 在图片编辑器 AI 菜单里可逐条开启/关闭；未声明时默认开启
+    cfg.enabled = typeof cfg.enabled === 'boolean' ? cfg.enabled : true;
+    return cfg;
+  }
+
+  function getImageModelConfigs () {
+    var list = util.readJSON(AI_IMAGE_CONFIGS_KEY, []) || [];
+    return (Array.isArray(list) ? list : []).map(normalizeImageConfig).filter(Boolean);
+  }
+
   function getAiModelConfigs () {
     var list = util.readJSON(AI_CONFIGS_KEY, []) || [];
     var configs = (Array.isArray(list) ? list : []).map(normalizeConfig).filter(Boolean);
@@ -696,22 +739,30 @@
     } else if (configs.length) {
       activeId = configs[0].id;
     }
-    return { configs: configs, activeId: activeId };
+    return { configs: configs, activeId: activeId, imageConfigs: getImageModelConfigs() };
   }
 
   function saveAiModelConfigs (payload) {
     var input = payload || {};
+    var current = getAiModelConfigs();
     var list = input.configs === undefined || input.configs === null
-      ? getAiModelConfigs().configs
+      ? current.configs
       : input.configs;
     var configs = (Array.isArray(list) ? list : []).map(normalizeConfig).filter(Boolean);
-    var activeId = typeof input.activeId === 'string' ? input.activeId : null;
+    // activeId 缺省（例如只保存生图模型开关）时沿用当前激活项
+    var activeId = typeof input.activeId === 'string' ? input.activeId : current.activeId;
     if (!activeId || !configs.some(function (cfg) { return cfg.id === activeId; })) {
       activeId = configs.length ? configs[0].id : null;
     }
+    // 扩散模型配置：缺省保持现有列表不变（只保存对话模型时不会被清掉）
+    if (input.imageConfigs !== undefined && input.imageConfigs !== null) {
+      var imageConfigs = (Array.isArray(input.imageConfigs) ? input.imageConfigs : [])
+        .map(normalizeImageConfig).filter(Boolean);
+      util.writeJSON(AI_IMAGE_CONFIGS_KEY, imageConfigs);
+    }
     util.writeJSON(AI_CONFIGS_KEY, configs);
     util.writeLocal(AI_ACTIVE_KEY, activeId);
-    var result = { configs: configs, activeId: activeId };
+    var result = { configs: configs, activeId: activeId, imageConfigs: getImageModelConfigs() };
     emitAiConfigsChanged(result);
     return result;
   }
@@ -1342,6 +1393,7 @@
     'editor': { url: 'gui/gui.html', title: 'NeoWarp', newTab: true },
     'desktop-settings': { url: 'desktop-settings/desktop-settings.html', title: '设置', width: 1020, height: 720, resizable: false, minimizable: false, maximizable: false },
     'ai-assistant': { url: 'ai/ai-assistant.html', title: 'AI 助手', newTab: true },
+    'solo': { url: 'ai/ai-assistant.html', title: 'NeoWarp SOLO', newTab: true },
     'extension-editor': { url: 'extension-editor/extension-editor.html', title: '扩展编辑器', newTab: true },
     'blocks-preview': { url: 'extension-editor/blocks-preview.html', title: '积木预览', width: 520, height: 720 },
     'image-editor': { url: 'image-editor/index.html', title: '图片编辑器', newTab: true },
@@ -1356,6 +1408,9 @@
     'detached-stage': { url: 'detached-stage/index.html', title: '分离舞台', newTab: true },
     'addons': { url: 'addons/addons.html', title: '附加组件设置', newTab: true },
     'collaboration': { url: 'collaboration/collaboration.html', title: '多人协作', newTab: true, width: 560, height: 720 },
+    // 协作初始视图按窗口 key 区分（SubWindow 注入 #nwwin=<key>，getMode 据此判定 host/join）
+    'collaboration-host': { url: 'collaboration/collaboration.html', title: '发起协作', newTab: true, width: 560, height: 720 },
+    'collaboration-join': { url: 'collaboration/collaboration.html', title: '加入协作', newTab: true, width: 560, height: 720 },
     'handoff': { url: 'handoff/handoff.html', title: '接续', newTab: true, width: 980, height: 720 },
     // 鸿蒙专属：碰一碰快速分享 / 隔空传送（Share Kit）；桌面/安卓无此原生服务
     'near-share': { url: 'share/near-share.html', title: '碰一碰分享', newTab: true, width: 520, height: 700 }

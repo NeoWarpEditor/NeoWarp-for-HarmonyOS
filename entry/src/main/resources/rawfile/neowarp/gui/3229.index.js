@@ -1,0 +1,1 @@
+"use strict";(self.webpackChunkneowarp=self.webpackChunkneowarp||[]).push([[3229],{38755(s,e,c){async function n(s){s.addon.tab.redux.dispatch({type:"tw/SET_CLOUD",cloud:!1})}c.r(e),c.d(e,{resources:()=>r}),c.dn(n);const r={"userscript.js":n}}}]);

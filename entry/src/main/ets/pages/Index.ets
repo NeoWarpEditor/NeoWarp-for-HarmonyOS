@@ -68,6 +68,14 @@ struct Index {
         .horizontalScrollBarAccess(false)
         .verticalScrollBarAccess(false)
         .backgroundColor(Color.White)
+        // 华为文档《加速Web页面的访问 · 预编译JavaScript生成字节码缓存》：
+        // controller 绑定后异步预编译热 JS（编辑器主包/运行时），后台执行不阻塞
+        // 页面加载；E-Tag 与 intercept 响应一致，缓存命中后省去解析编译时间。
+        .onControllerAttached((): void => {
+          if (this.bridge !== null) {
+            this.bridge.precompileHotScripts(this.controller);
+          }
+        })
         // 沉浸式（华为开发者文档·方案三）：仅靠窗口级 setWindowLayoutFullScreen
         // 只会把布局范围扩到全屏，Web 组件仍默认避让状态栏/导航条，上下留黑边。
         // 必须让 Web 组件本身扩展到 SYSTEM 安全区的 TOP/BOTTOM，页面才会真正铺满。

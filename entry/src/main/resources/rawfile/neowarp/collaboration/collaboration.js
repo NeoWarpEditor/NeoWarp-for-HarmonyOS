@@ -804,6 +804,19 @@
 
   refreshComposer();
 
+  /* 嵌入弹窗模式：父页面点击右上角「关闭」先请求确认，聊天中走离开/结束流程 */
+  if (window.__nwEmbedded) {
+    window.addEventListener('message', function (event) {
+      var d = event.data;
+      if (!d || !d.__nwEmbedCloseRequest) return;
+      if (el.viewChat.classList.contains('visible') && state.role) {
+        leaveSession();
+      } else {
+        Preload.closeWindow();
+      }
+    });
+  }
+
   Preload.getMode().then(function (mode) {
     state.mode = mode;
     if (mode === 'host') {

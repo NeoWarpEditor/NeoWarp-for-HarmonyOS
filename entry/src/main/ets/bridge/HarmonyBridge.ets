@@ -234,6 +234,13 @@ export class HarmonyBridge {
       return this.respondHandoffFile(url);
     }
 
+    // 2.6) 项目分析缓存：neowarp.local/analysis-cache/current-project.json
+    //      编辑器分片写入沙箱，分析窗口经此端点无大小限制读取 projectJSON，
+    //      绕开跨窗口 RPC 与 javaScriptProxy 的 2MB 限制（大项目会失败）。
+    if (url.indexOf('/analysis-cache/') >= 0) {
+      return this.respondAnalysisCache();
+    }
+
     // 3) 本页面虚拟域名及任何含 neowarp/ 的本地 URL → rawfile 相对路径
     if (this.isLocalUrl(url)) {
       const relative: string = this.toRawPath(url);
@@ -243,8 +250,11 @@ export class HarmonyBridge {
       return this.respondAsset(relative);
     }
 
-    // 4) 其余外部请求一律拒绝（离线硬保证）
-    return this.emptyResponse();
+    // 4) 其余外部请求（AI 助手自定义端点、用户配置的服务等）放行到 ArkWeb
+    //    真实出网。0.0.6 前一律返回空响应（离线硬保证），导致 AI 助手无法调用。
+    //    返回 null = 交给内核按默认网络栈处理；素材/扩展域名已在上面映射回
+    //    rawfile，仍保持离线可用，不会被这里放行。
+    return null;
   }
 
   /** 虚拟本地域名，等价于 rawfile/neowarp/** */
@@ -406,6 +416,40 @@ export class HarmonyBridge {
    * 伺服接续接收的沙箱文件（编辑器自动加载接收项目用）。
    * 只允许 basename，杜绝路径穿越；响应 no-store 防止旧内容缓存。
    */
+  /** 项目分析缓存读取：filesDir/analysis-cache/current-project.json → WebView，无大小限制 */
+  private respondAnalysisCache(): WebResourceResponse | null {
+    const path: string = `${this.context.filesDir}/analysis-cache/current-project.json`;
+    try {
+      const stat = fs.statSync(path);
+      if (stat.size <= 0) return this.emptyResponse();
+      const buffer: ArrayBuffer = new ArrayBuffer(stat.size);
+      const file = fs.openSync(path, fs.OpenMode.READ_ONLY);
+      let position: number = 0;
+      const chunk: number = 4 * 1024 * 1024;
+      while (position < stat.size) {
+        const take: number = Math.min(chunk, stat.size - position);
+        const readLen: number = fs.readSync(file.fd, buffer, { offset: position, length: take });
+        if (readLen <= 0) break;
+        position += readLen;
+      }
+      fs.closeSync(file);
+      const response = new WebResourceResponse();
+      response.setResponseMimeType('application/json; charset=utf-8');
+      response.setResponseHeader([
+        { headerKey: 'Access-Control-Allow-Origin', headerValue: '*' },
+        { headerKey: 'Cache-Control', headerValue: 'no-store' }
+      ]);
+      // 直接传 ArrayBuffer，不设文本编码，避免 UTF-8 解码破坏字节
+      response.setResponseData(buffer);
+      response.setResponseCode(200);
+      response.setReasonMessage('OK');
+      response.setResponseIsReady(true);
+      return response;
+    } catch (_e) {
+      return this.emptyResponse();
+    }
+  }
+
   private respondHandoffFile(url: string): WebResourceResponse | null {
     let name: string = url.substring(url.indexOf('/handoff-files/') + '/handoff-files/'.length);
     const query: number = name.indexOf('?');
@@ -471,6 +515,62 @@ export class HarmonyBridge {
     }
   }
 
+  /**
+   * 华为文档《JS 字节码缓存》：JS 资源在 intercept 响应头里带 E-Tag / Last-Modified /
+   * ResponseDataID 后，ArkWeb 内核会为该 JS 生成 CodeCache。标识用 asset-manifest.json
+   * 里该文件的内容 SHA-256 —— 内容变则标识变，缓存自动失效，杜绝「改了不生效」。
+   * 返回空串表示该资源无 hash（非 JS 或 manifest 缺失）。
+   */
+  manifestHash(relative: string): string {
+    if (this.manifest === null) return '';
+    const value: string | undefined = this.manifest.files[relative];
+    return value !== undefined ? value : '';
+  }
+
+  /** 是否 JS 资源（需要生成字节码缓存） */
+  private isJsAsset(relative: string): boolean {
+    const lower: string = relative.toLowerCase();
+    return lower.endsWith('.js') || lower.endsWith('.mjs') || lower.endsWith('.cjs');
+  }
+
+  /**
+   * 华为文档《加速Web页面的访问 · 预编译JavaScript生成字节码缓存》：
+   * 在 Web 组件 onControllerAttached 后调用，提前把热 JS 编译成字节码缓存。
+   * E-Tag / Last-Modified 必须与 intercept 响应头一致（同一 hash 源），
+   * 否则缓存不命中。异步后台执行，不阻塞页面加载。
+   */
+  precompileHotScripts(controller: webview.WebviewController): void {
+    // 编辑器最重的构建产物 + 主页运行时：冷启动/切编辑器最耗时
+    const hot: string[] = [
+      'gui/index.js',
+      'assets/nw-core.js',
+      'assets/harmony-bridge.js',
+      'assets/shims/editor.js'
+    ];
+    for (const relative of hot) {
+      const hash: string = this.manifestHash(relative);
+      if (hash.length === 0) continue; // manifest 无 hash 则跳过（避免 E-Tag 不匹配）
+      let content: Uint8Array;
+      try {
+        content = new Uint8Array(
+          this.context.resourceManager.getRawFileContentSync(RAWFILE_ROOT + relative));
+      } catch (_e) {
+        continue;
+      }
+      try {
+        controller.precompileJavaScript(VIRTUAL_ORIGIN + '/' + relative, content, {
+          responseHeaders: [
+            { headerKey: 'E-Tag', headerValue: '"' + hash + '"' },
+            { headerKey: 'Last-Modified', headerValue: 'Wed, 21 Mar 2018 00:00:00 GMT' }
+          ]
+        }).then((errCode: number): void => {
+          // errCode 0 表示成功；仅调试阶段关注，忽略失败不影响功能
+          if (errCode !== 0) { /* 预编译失败：运行时仍会正常编译该 JS */ }
+        }).catch((_e: Object): void => { /* 忽略 */ });
+      } catch (_e) { /* 旧系统不支持时忽略 */ }
+    }
+  }
+
   private respondAsset(relative: string): WebResourceResponse | null {
     const full: string = RAWFILE_ROOT + relative;
     let bytes: Uint8Array | undefined = this.cache.get(full);
@@ -486,7 +586,13 @@ export class HarmonyBridge {
     const mime: string = this.mimeOf(relative);
     const response = new WebResourceResponse();
     response.setResponseMimeType(mime);
-    response.setResponseHeader([
+
+    // 华为文档《加速Web页面的访问 / JS 字节码缓存》：JS 拦截响应带
+    // E-Tag / Last-Modified / ResponseDataID 时，ArkWeb 内核为 JS 生成 CodeCache，
+    // 非首次加载跳过解析编译。标识取该文件的 SHA-256（内容变则变，缓存自动失效）。
+    // 非 JS 资源仍 no-store（页面/图片每次取最新 rawfile，避免旧缓存问题）。
+    const hash: string = this.isJsAsset(relative) ? this.manifestHash(relative) : '';
+    const headers: Array<Header> = [
       { headerKey: 'Content-Security-Policy', headerValue: OFFLINE_CSP },
       // 扩展库元数据等通过跨域 fetch(https://extensions.turbowarp.org/...) 加载，
       // 必须由拦截响应返回 CORS 头，否则 ArkWeb 内核按同源策略拒绝，扩展画廊报
@@ -494,9 +600,16 @@ export class HarmonyBridge {
       { headerKey: 'Access-Control-Allow-Origin', headerValue: '*' },
       { headerKey: 'Access-Control-Allow-Methods', headerValue: 'GET, HEAD, OPTIONS' },
       { headerKey: 'Access-Control-Allow-Headers', headerValue: '*' },
-      { headerKey: 'Cache-Control', headerValue: 'public, max-age=31536000, immutable' },
+      // JS 用 no-cache（带 E-Tag 校验，允许 CodeCache）；其余 no-store。
+      { headerKey: 'Cache-Control', headerValue: hash.length > 0 ? 'no-cache' : 'no-store' },
       { headerKey: 'X-NeoWarp-Offline', headerValue: '1' }
-    ]);
+    ];
+    if (hash.length > 0) {
+      headers.push({ headerKey: 'E-Tag', headerValue: '"' + hash + '"' });
+      headers.push({ headerKey: 'Last-Modified', headerValue: 'Wed, 21 Mar 2018 00:00:00 GMT' });
+      headers.push({ headerKey: 'ResponseDataID', headerValue: hash });
+    }
+    response.setResponseHeader(headers);
     if (this.isTextAsset(relative)) {
       // 文本资源：按 UTF-8 解码为字符串（索引 HTML/JS/CSS/JSON/SVG 等）
       response.setResponseEncoding('utf-8');

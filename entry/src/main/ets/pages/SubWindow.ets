@@ -62,9 +62,17 @@ struct SubWindow {
 
   aboutToAppear(): void {
     let config: SubWindowConfig | null = null;
-    // 优先页面模式：从 router 参数取配置（平板/手机应用内全屏页面）
+    // 【0.0.37】页面模式配置优先从原生按顺序下发的队列取：多次压栈同一页面时
+    // router.getParams() 可能返回上一次残留参数（第二页 SOLO 显示成编辑器），
+    // 原生队列与串行压栈一一对应，确保每页拿到自己的配置。
+    const queued: SubWindowConfig | null = SubWindowManager.get().consumePageConfig();
     const params: object | undefined = router.getParams() as object | undefined;
-    if (params !== undefined && params !== null && (params as Record<string, Object>)['pageMode'] === true) {
+    const isPageParam: boolean = params !== undefined && params !== null &&
+      (params as Record<string, Object>)['pageMode'] === true;
+    if (queued !== null) {
+      this.pageMode = true;
+      config = queued;
+    } else if (isPageParam) {
       this.pageMode = true;
       const p: Record<string, Object> = params as Record<string, Object>;
       config = {
@@ -74,9 +82,6 @@ struct SubWindow {
         width: Number(p['width'] ?? 0),
         height: Number(p['height'] ?? 0)
       };
-      this.barTitle = config.title;
-      // 沉浸式隐藏系统栏后，给返回条留出顶部安全区，避免与状态栏手势重叠
-      this.topSafe = this.readTopAvoid();
     } else {
       // 子窗口模式：从管理器 pending 队列取配置（2in1 PC 自由窗口）
       config = SubWindowManager.get().consumeConfig();
@@ -85,6 +90,11 @@ struct SubWindow {
       return;
     }
     this.busId = config.key;
+    if (this.pageMode) {
+      this.barTitle = config.title;
+      // 沉浸式隐藏系统栏后，给返回条留出顶部安全区，避免与状态栏手势重叠
+      this.topSafe = this.readTopAvoid();
+    }
     // 【0.0.19】编辑器内点「接续」没反应的根因：原生弹窗绑的是主窗口
     // UIContext，独立窗口/应用内页面上弹框落在主窗口背后。这里登记当前页
     // 自己的 UIContext，接续方向选择就能出现在编辑器上方。
@@ -92,6 +102,13 @@ struct SubWindow {
     this.isEditorWindow = SubWindow.isEditor(config.key, config.url);
     // fragment 不影响 rawfile 路径解析，同时把窗口 key 交给 Web 侧桥接层
     this.src = VIRTUAL_ORIGIN + '/' + config.url + '#nwwin=' + encodeURIComponent(config.key);
+    // 同 key 再次打开且 URL 变化（如编辑器已开时带协作参数）：由管理器回调重载
+    const reloadKey: string = config.key;
+    SubWindowManager.get().registerPageReloader(reloadKey, (next: SubWindowConfig): void => {
+      this.barTitle = next.title;
+      this.isEditorWindow = SubWindow.isEditor(next.key, next.url);
+      this.src = VIRTUAL_ORIGIN + '/' + next.url + '#nwwin=' + encodeURIComponent(next.key);
+    });
     const ctx = getContext(this) as common.UIAbilityContext;
     const services: NativeServices | null = Runtime.get().services;
     if (services !== null) {
@@ -154,7 +171,15 @@ struct SubWindow {
     }
     const self = this;
     const close = (): void => {
-      SubWindowManager.get().closePage(self.busId);
+      const removed: boolean = SubWindowManager.get().closePage(self.busId);
+      if (!removed) {
+        // 原生页面栈账本已无此页（自愈场景）：仍返回上一页，避免用户卡在当前页
+        try {
+          self.getUIContext().getRouter().back();
+        } catch (_e) {
+          router.back();
+        }
+      }
     };
     // 非编辑器页面（设置/接续/协作/任务管理器等）没有"未保存"概念，直接返回，
     // 不跑 dirty 检测、更不弹确认框。
@@ -225,6 +250,7 @@ struct SubWindow {
       SubWindowManager.get().unregisterTopColorSink(this.busId);
       this.topColorSink = null;
     }
+    SubWindowManager.get().unregisterPageReloader(this.busId);
     WindowBus.get().unregister(this.busId);
     SubWindowManager.get().onWindowDestroyed(this.busId);
     HandoffManager.get().resetActiveUIContext();

@@ -142,8 +142,12 @@ add('外链交系统浏览器打开（issue 19）',
 add('在线状态误判修正（issue 1/2）',
   bridgeSrc.includes("'onLine'") && bridgeSrc.includes('return true'), 'navigator.onLine 稳定为真');
 add('待办勾选后沉底（issue 13）',
-  fs.readFileSync(`${PROJ}/entry/src/main/resources/rawfile/neowarp/todo-list/todo-list.html`, 'utf8').includes('todos.push(todo)'),
-  '完成后移至列表底部');
+  (() => {
+    const todo = fs.readFileSync(`${PROJ}/entry/src/main/resources/rawfile/neowarp/todo-list/todo-list.html`, 'utf8');
+    return todo.includes('id="doneList"') && todo.includes('done-list') &&
+      todo.includes('completedTodos') && todo.includes('arrangeChildren(doneList');
+  })(),
+  '上游 2.5 版提供独立「已完成」沉底区（doneList）');
 add('鸿蒙版隐藏最近项目（issue 17）',
   fs.readFileSync(`${PROJ}/entry/src/main/resources/rawfile/neowarp/assets/shims/home.js`, 'utf8').includes('NWHarmony.available'),
   '避免失效的文件授权入口');
@@ -232,10 +236,12 @@ add('协作 RPC 已注册并加入白名单',
   collabNativeSrc.includes("case 'collab.pushProject'") &&
   fs.readFileSync(`${PROJ}/entry/src/main/ets/common/Constants.ets`, 'utf8').includes("'collab.startHost'"),
   'startHost/join/pushProject');
-add('主页协作入口弹独立窗口（非桌面专属 toast）',
-  fs.readFileSync(`${RW}/assets/shims/home.js`, 'utf8').includes("NW.openRoute('collaboration')") &&
+add('主页协作入口弹协作弹窗（非桌面专属 toast）',
+  fs.readFileSync(`${RW}/assets/shims/home.js`, 'utf8').includes("openEditorWithCollab('join')") &&
+  fs.readFileSync(`${RW}/assets/shims/home.js`, 'utf8').includes("openEditorWithCollab('host')") &&
+  fs.existsSync(`${RW}/assets/collab-dialog.js`) &&
   !fs.readFileSync(`${RW}/assets/shims/home.js`, 'utf8').includes('多人协作是桌面版专属'),
-  '协作窗口 UI');
+  '主页协作入口 → 带参打开编辑器 → collab-dialog 页内弹窗加载 collaboration.html');
 add('协作窗口 + 桥接层 + 路由齐备',
   fs.existsSync(`${RW}/assets/shims/collaboration.js`) &&
   collabHTML.includes('shims/collaboration.js') && collabHTML.includes('collaboration.js') &&
@@ -302,14 +308,15 @@ add('主页接续入口在右下角浮动（非大按钮）',
   !fs.readFileSync(`${RW}/index.html`, 'utf8').includes('id="btn-mobile-preview"') &&
   fs.readFileSync(`${RW}/assets/shims/home.js`, 'utf8').includes("NW.openRoute('handoff')"),
   '浮动按钮 + 路由 + shim');
-add('编辑器「更多」菜单含接续入口（gui 产物 patch）',
+add('编辑器「更多」菜单含接续入口（上游 2.5 自带，走 EditorPreload.openHandoff）',
   (() => {
     const gui = fs.readFileSync(`${RW}/gui/index.js`, 'utf8');
-    return gui.includes('onClickHandoff:nWOpenHandoff') &&
-      gui.includes('handleHandoff(){this.handleCloseMoreMenu();if(window.EditorPreload') &&
-      gui.includes('createElement(vS,{onClick:this.handleHandoff},"接续")');
+    return gui.includes('EditorPreload.openHandoff') &&
+      gui.includes('onClickHandoff') &&
+      gui.includes('handleHandoff()') &&
+      gui.includes('"接续"');
   })(),
-  'desktop-hoc handler（0.0.20 直连 shim）+ props + 菜单项');
+  '更多菜单接续项 → EditorPreload.openHandoff（鸿蒙 shim 打开接续页）');
 add('编辑器接续发送最近保存的项目',
   collabNativeSrc.includes("case 'handoff.editorSend'") &&
   fs.readFileSync(`${RW}/assets/shims/editor.js`, 'utf8').includes('openHandoff') &&
@@ -327,17 +334,20 @@ add('返回前未保存更改确认框（编辑器/扩展/图片）',
   fs.readFileSync(`${RW}/assets/harmony-bridge.js`, 'utf8').includes('installDirtyGuard') &&
   fs.readFileSync(`${RW}/assets/shims/editor.js`, 'utf8').includes('setChanged: (changed)'),
   '返回条 + 系统返回手势 + 保存自动清除');
-add('窄工具栏高度舞台尺寸修复',
+add('窄工具栏高度舞台尺寸修复（上游 --neowarp-fullscreen-top 机制）',
   (() => {
-    const chunk25 = fs.readFileSync(`${RW}/gui/25.index.js`, 'utf8');
     const gui = fs.readFileSync(`${RW}/gui/index.js`, 'utf8');
-    return chunk25.includes('--nw-toolbar-h') && !chunk25.includes('100vh - 44px') &&
-      gui.includes('--nw-toolbar-h: 48px') && gui.includes('--nw-toolbar-h: 36px');
+    const chunks = fs.readdirSync(`${RW}/gui`).filter(f => f.endsWith('.js'))
+      .map(f => fs.readFileSync(`${RW}/gui/${f}`, 'utf8'));
+    const hasCss = chunks.some(c => c.includes('100vh - var(--neowarp-fullscreen-top'));
+    return gui.includes('[data-toolbar-height="narrow"]') &&
+      gui.includes('--neowarp-fullscreen-top: 2.25rem') &&
+      gui.includes('--neowarp-fullscreen-top: 3rem') && hasCss;
   })(),
-  '全屏舞台 100vh 计算跟随工具栏高度变量');
+  '全屏舞台 100vh 计算跟随工具栏高度变量（normal/narrow 档位）');
 add(`主页/设置版本号显示 ${APP_VERSION}`,
   fs.readFileSync(`${RW}/assets/nw-core.js`, 'utf8').includes(`window.NW_VERSION = "${APP_VERSION}"`),
-  'NW_VERSION 统一供主页 brand-version 与设置关于页');
+  'NW_VERSION 供设置关于页（主页「NeoWarp」标题下按鸿蒙版调整不展示版本号）');
 add('NWHandoff 桥接 API 注入全部页面',
   handoffBridgeSrc.includes('global.NWHandoff') && handoffBridgeSrc.includes('nw-handoff-status') &&
   handoffBridgeSrc.includes('autoOpenHandoffFile'),
@@ -907,8 +917,8 @@ const editorShim20 = fs.readFileSync(`${RW}/assets/shims/editor.js`, 'utf8');
 
 add('0.0.20：Scratch 接续按钮真实点击链路修复',
   guiBundle20.includes('"handleMobilePreview","handleHandoff","handleCloseMoreMenu"') &&
-  guiBundle20.includes('handleHandoff(){this.handleCloseMoreMenu();if(window.EditorPreload') &&
-  !guiBundle20.includes('handleHandoff(){this.handleCloseMoreMenu(),this.props.onClickHandoff') &&
+  guiBundle20.includes('EditorPreload.openHandoff') &&
+  guiBundle20.includes('createElement(pN,{onClick:this.handleHandoff},"接续")') &&
   editorShim20.includes('function chooseHandoffTarget ()') &&
   editorShim20.includes("mask.id = '__nw_handoff_dialog'") &&
   editorShim20.includes("bridge.invoke('handoff', 'listSendCandidates', {})") &&
@@ -936,10 +946,618 @@ add('接续 sb3：压缩 project.json 在 fixZip 前解压（修复 Unexpected t
   fs.existsSync(lzVendorPath22) &&
   fs.readFileSync(lzVendorPath22, 'utf8').includes('decompressFromUTF16') &&
   guiHtmlSrc22.includes('../assets/vendor/lz-string.min.js') &&
-  guiBundle20.includes('window.__nwDecompressProjectJson?window.__nwDecompressProjectJson(s0):s0') &&
-  editorShim21.includes('global.LZString.decompressFromUTF16(text)') &&
-  editorShim21.includes('looksLikeProjectJson(out)'),
-  '官方 LZString UTF16 解压器随包离线加载；GUI fixZip 先解压再 JSON.parse');
+  guiBundle20.includes('window.__nwDecompressProjectJson?window.__nwDecompressProjectJson(a):a') &&
+  (editorShim21.includes('validProjectJson(out)') || editorShim21.includes('looksLikeProjectJson(out)')),
+  '官方 LZString 解压器随包离线加载；GUI fixZip 先解压再 JSON.parse');
+
+/* ================= 0.0.6 接续 sb3 二次修复：fixJSON 汇聚点 + 全格式解压 =================
+   0.0.5 只 patch fixZip，但接续自动打开走 scratch-parser → fixJSON，直接 JSON.parse
+   压缩串，真机报 "Unexpected token '+', \"+wN...\"" / "Unexpected end of JSON input"。 */
+add('0.0.6①：fixJSON 汇聚点先解压（覆盖接续自动打开路径）',
+  guiBundle20.includes('const _nwwin=window.__nwDecompressProjectJson?window.__nwDecompressProjectJson(e):e') &&
+  guiBundle20.includes('const t=JSON.parse(_nwwin);return p(t),t'),
+  'fixJSON 的字符串分支在 JSON.parse 前经 __nwDecompressProjectJson 解压');
+
+add('0.0.6②：解压函数尝试 LZString 全格式并用 JSON.parse 校验',
+  editorShim21.includes("var methods = ['decompressFromUTF16', 'decompressFromBase64',") &&
+  editorShim21.includes("'decompressFromEncodedURIComponent', 'decompress'];") &&
+  editorShim21.includes('function validProjectJson (text)') &&
+  editorShim21.includes('if (validProjectJson(out)) return out;'),
+  'UTF16/base64/URI/raw 四格式逐一校验，首个合法 JSON 即返回');
+
+/* ================= 0.0.6 AI 助手联网：JS 白名单 + 原生拦截 + CSP 三层放行 ================= */
+const bridgeSrc06 = fs.readFileSync(`${RW}/assets/harmony-bridge.js`, 'utf8');
+const interceptorSrc06 = fs.readFileSync(`${PROJ}/entry/src/main/ets/bridge/HarmonyBridge.ets`, 'utf8');
+const aiShim06 = fs.readFileSync(`${RW}/assets/shims/ai-assistant.js`, 'utf8');
+const cspConst06 = fs.readFileSync(`${PROJ}/entry/src/main/ets/common/Constants.ets`, 'utf8');
+
+add('0.0.6③：JS fetch 放行非本地请求（原白名单 reject 已移除）',
+  !bridgeSrc06.includes('if (!isAllowed) return Promise.reject(new Error(OFFLINE_MESSAGE') &&
+  !bridgeSrc06.includes('var OFFLINE_FETCH_ALLOW') &&
+  bridgeSrc06.includes('if (originalFetch) return originalFetch(input, init);'),
+  '自定义 AI 端点（如 api.sy1.top）不再被 JS 层拒绝');
+
+add('0.0.6④：原生拦截层放行外部请求真实出网（保留本地映射）',
+  interceptorSrc06.includes('return null;\n  }') &&
+  !interceptorSrc06.includes('return this.emptyResponse();\n  }\n\n  /** 虚拟本地域名'),
+  'HarmonyBridge.intercept 末尾返回 null 交内核；素材/扩展仍映射 rawfile');
+
+add('0.0.6⑤：AI 直连（无代理令牌时回退 fetch）',
+  aiShim06.includes('getAiProxyToken: function ()') &&
+  aiShim06.includes('HarmonyOS 直连模式'),
+  '鸿蒙 shim 显式拒绝代理令牌，aiFetch 立即回退 fetch(endpoint) 直连');
+
+add('0.0.6⑥：响应头 CSP 与页面 meta CSP 均放开 connect-src',
+  cspConst06.includes("connect-src 'self' data: blob: ws: wss: http: https:;") &&
+  guiHtmlSrc22.includes("connect-src 'self' data: blob: ws: wss: http: https:"),
+  'AI 端点跨域请求不被 CSP 拦截');
+
+/* ================= 0.0.7 空 sb3 → Unexpected end of JSON input 修复 ================= */
+const editorShim07 = fs.readFileSync(`${RW}/assets/shims/editor.js`, 'utf8');
+const handoffMgr07 = fs.readFileSync(`${PROJ}/entry/src/main/ets/handoff/HandoffManager.ets`, 'utf8');
+
+add('0.0.7①：getInitialFile 拒绝 0B/损坏 sb3（PK 头校验）',
+  editorShim07.includes('var badZip = !bytes || bytes.length < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4B') &&
+  editorShim07.includes('项目文件为空或损坏'),
+  '空 zip 不喂给 vm.loadProject，避免 fixJSON 对空串 JSON.parse');
+
+add('0.0.7②：fixJSON 对空串抛友好错误（非裸 SyntaxError）',
+  guiBundle20.includes('if(!_nwwin||!_nwwin.trim())throw new Error("项目内容为空或缺失 project.json'),
+  '空 project.json 给出中文错误提示');
+
+add('0.0.7③：接收历史过滤 0B 文件 + 打开前拒绝',
+  handoffMgr07.includes('if (stat.size <= 0) continue;') &&
+  handoffMgr07.includes("if (fs.statSync(filePath).size <= 0) return '文件为空或损坏，请删除后重新接收';"),
+  '0B 残留文件不进列表、点击打开被拦截');
+
+/* ================= 0.0.7 接续页横屏 UI 重设计 ================= */
+const handoffHtml07 = fs.readFileSync(`${RW}/handoff/handoff.html`, 'utf8');
+
+add('0.0.7④：接续页横屏两栏布局（左二维码 · 右历史满高）',
+  handoffHtml07.includes('grid-template-areas: "start files" "qr files"') &&
+  handoffHtml07.includes('#receive-files-card { grid-area: files') &&
+  handoffHtml07.includes('#received-list { flex: 1; min-height: 0; overflow-y: auto') &&
+  handoffHtml07.includes('grid-template-columns: minmax(300px, 38%) minmax(0, 1fr)'),
+  '横屏左栏会话/二维码、右栏接收历史满高滚动，无大片留白');
+
+add('0.0.7⑤：停止会话改为克制描边按钮 + 文件行图标',
+  handoffHtml07.includes('class="big-btn subtle hidden" id="btn-stop-receive"') &&
+  handoffHtml07.includes("icon.className = 'file-icon';") &&
+  handoffHtml07.includes('id="event-card"'),
+  '弱化红色大色块，文件列表加图标，事件日志横屏隐藏');
+
+/* ================= 主页 Logo 换新（彩色渐变 N 标志） ================= */
+const homeHtmlLogo = fs.readFileSync(`${RW}/index.html`, 'utf8');
+const NEW_LOGO_B64 = 'UklGRjpzAABXRUJQVlA4'; // 新 N 标志 webp 头
+add('主页 Logo：内联 base64 已换为新的彩色 N 标志（两处）',
+  homeHtmlLogo.split(NEW_LOGO_B64).length - 1 === 2 &&
+  !homeHtmlLogo.includes('UklGRoIjAABXRUJQVlA4WAoAAAAQAAAAPwEAPwEAQUxQ'),
+  '静态 <img id="logo"> 与 applyBranding 默认分支均为新 Logo');
+add('主页 Logo：透明背景不裁圆（object-fit contain）',
+  homeHtmlLogo.includes('object-fit: contain;') &&
+  homeHtmlLogo.includes('border-radius: 0;'),
+  'N 标志完整显示，不被圆形裁剪切掉笔画');
+
+const homeShimLogo = fs.readFileSync(`${RW}/assets/shims/home.js`, 'utf8');
+add('主页 Logo：一次性迁移清除旧黑底缓存',
+  homeShimLogo.includes("var LOGO_MIGRATE_KEY = 'neowarp:homeLogoMigratedV2'") &&
+  homeShimLogo.includes("util.writeLocal('neowarp:homeLogo', null)") &&
+  homeShimLogo.includes('migrateHomeLogo();'),
+  'getInfo 读取前清掉旧 homeLogo 缓存，回落新默认 Logo（真机不再显示黑底旧图）');
+
+/* ============ 缓存破除：SW 缓存导致升级后一直跑旧代码（换 Logo 不生效） ============ */
+const pwaSrc = fs.readFileSync(`${RW}/pwa.js`, 'utf8');
+const swSrc = fs.readFileSync(`${RW}/sw.js`, 'utf8');
+const bridgeCacheSrc = fs.readFileSync(`${PROJ}/entry/src/main/ets/bridge/HarmonyBridge.ets`, 'utf8');
+
+add('缓存破除①：index.html 头部内联脚本注销 SW + 清 CacheStorage',
+  homeHtmlLogo.includes("var FLAG = 'nw:sw-purged-v3'") &&
+  homeHtmlLogo.includes('navigator.serviceWorker.getRegistrations()') &&
+  homeHtmlLogo.includes('caches.delete(k)') &&
+  homeHtmlLogo.indexOf('nw:sw-purged-v3') < homeHtmlLogo.indexOf('src="./pwa.js"'),
+  'HTML 走 networkFirst 必为最新，在任何外部 JS 前清旧 SW/缓存并 reload 一次');
+
+add('缓存破除②：pwa.js 在鸿蒙虚拟域名下禁用 SW 注册',
+  pwaSrc.includes('var IS_HARMONY_LOCAL =') &&
+  pwaSrc.includes('neowarp\\.local') &&
+  pwaSrc.includes('navigator.serviceWorker.getRegistrations().then') &&
+  pwaSrc.indexOf('IS_HARMONY_LOCAL') < pwaSrc.indexOf('navigator.serviceWorker.register(SW_URL)'),
+  'neowarp.local 下注销 SW、清空缓存、不再注册；网页版 PWA 行为不变');
+
+add('缓存破除③：rawfile 移除 immutable 一年缓存（JS 走 no-cache+校验）',
+  !bridgeCacheSrc.includes("'public, max-age=31536000, immutable'") &&
+  bridgeCacheSrc.includes("hash.length > 0 ? 'no-cache' : 'no-store'"),
+  '非 JS 资源 no-store 每次取最新；JS 用 no-cache + E-Tag 校验（既支持 CodeCache 又保证更新生效）');
+
+add('缓存破除④：sw.js 版本号升级（残留 SW 也换新缓存）',
+  swSrc.includes("const VERSION = '2.3.1-neowarp-harmony-nosw'"),
+  '旧 SW 缓存随版本变化被 activate 清理');
+
+/* ================= 华为文档：Web 内核预热 + JS 字节码预编译 ================= */
+const entryPerfSrc = fs.readFileSync(`${PROJ}/entry/src/main/ets/entryability/EntryAbility.ets`, 'utf8');
+const indexPerfSrc = fs.readFileSync(`${PROJ}/entry/src/main/ets/pages/Index.ets`, 'utf8');
+const bridgeCacheEts = fs.readFileSync(`${PROJ}/entry/src/main/ets/bridge/HarmonyBridge.ets`, 'utf8');
+const manifestPerf = JSON.parse(fs.readFileSync(`${RW}/asset-manifest.json`, 'utf8'));
+
+add('性能①：Web 内核预热 initializeWebEngine + prepareForPageLoad',
+  entryPerfSrc.includes('webview.WebviewController.initializeWebEngine()') &&
+  entryPerfSrc.includes('webview.WebviewController.prepareForPageLoad(VIRTUAL_ORIGIN + \'/index.html\', true, 2)'),
+  'onCreate 初始化内核并对首页预解析/预连接（华为文档加速Web页面访问）');
+
+add('性能②：JS 拦截响应带 E-Tag/Last-Modified/ResponseDataID（CodeCache）',
+  bridgeCacheEts.includes("headers.push({ headerKey: 'E-Tag', headerValue: '\"' + hash + '\"' })") &&
+  bridgeCacheEts.includes("headers.push({ headerKey: 'ResponseDataID', headerValue: hash })") &&
+  bridgeCacheEts.includes("hash.length > 0 ? 'no-cache' : 'no-store'"),
+  'JS 用 no-cache + 内容 SHA-256 标识，ArkWeb 生成字节码缓存且内容变则失效');
+
+add('性能③：onControllerAttached 调 precompileJavaScript 预编译热 JS',
+  indexPerfSrc.includes('.onControllerAttached(') &&
+  indexPerfSrc.includes('this.bridge.precompileHotScripts(this.controller)') &&
+  bridgeCacheEts.includes('controller.precompileJavaScript(VIRTUAL_ORIGIN + \'/\' + relative, content, {') &&
+  bridgeCacheEts.includes("headerKey: 'E-Tag', headerValue: '\"' + hash + '\"'"),
+  'controller 绑定后异步预编译，E-Tag 与 intercept 同源');
+
+add('性能④：manifest SHA-256 覆盖热 JS（E-Tag 标识源）',
+  ['gui/index.js', 'assets/nw-core.js', 'assets/harmony-bridge.js', 'assets/shims/editor.js']
+    .every(k => typeof manifestPerf.files[k] === 'string' && manifestPerf.files[k].length === 64),
+  '热 JS 均有 64 位 SHA-256，内容变更自动失效 CodeCache');
+
+/* ================= 0.0.31：AI 模型配置跨窗口共享（修复「设置里配好了，AI 里列表为空」） ================= */
+const aiCfgNativeEts = fs.readFileSync(`${PROJ}/entry/src/main/ets/bridge/NativeServices.ets`, 'utf8');
+const aiCfgConstEts = fs.readFileSync(`${PROJ}/entry/src/main/ets/common/Constants.ets`, 'utf8');
+
+add('0.0.31①：原生 preferences 提供 AI 模型配置共享存储',
+  aiCfgNativeEts.includes("const PREF_AI_MODELS: string = 'ai_model_configs'") &&
+  aiCfgNativeEts.includes("case 'ai.getModelConfigs': return await this.getAiModelConfigs();") &&
+  aiCfgNativeEts.includes("case 'ai.saveModelConfigs': return await this.saveAiModelConfigs(argsJson);") &&
+  aiCfgNativeEts.includes('private async getAiModelConfigs(): Promise<BridgeEnvelope>') &&
+  aiCfgNativeEts.includes('private async saveAiModelConfigs(argsJson: string): Promise<BridgeEnvelope>'),
+  '原生层用应用级 preferences 读写模型配置，跨独立 WebView 共享');
+
+add('0.0.31②：AI 配置方法加入桥接白名单',
+  aiCfgConstEts.includes("'ai.getModelConfigs', 'ai.saveModelConfigs'"),
+  'Constants 白名单放行两个原生方法');
+
+add('0.0.31③：JS 层 host.ai 直连 + 覆盖各 Preload 方法',
+  bridgeSrc.includes("getModelConfigs: function () { return invoke('ai', 'getModelConfigs', {}); }") &&
+  bridgeSrc.includes("saveModelConfigs: function (o) { return invoke('ai', 'saveModelConfigs', o || {}); }") &&
+  bridgeSrc.includes("function nativeGet () { return invoke('ai', 'getModelConfigs', {}); }") &&
+  bridgeSrc.includes("function nativeSave (payload) { return invoke('ai', 'saveModelConfigs', payload || {}); }") &&
+  bridgeSrc.includes("attach('AIAssistantPreload', 'getModelConfigs', 'saveModelConfigs')") &&
+  bridgeSrc.includes("attach('DesktopSettingsPreload', 'getAiModelConfigs', 'saveAiModelConfigs')") &&
+  bridgeSrc.includes("attach('ExtensionEditorPreload', 'getAiModelConfigs', 'saveAiModelConfigs')") &&
+  !bridgeSrc.includes('var aiHost = (NW.host && NW.host.ai)'),
+  'bridge 直连 invoke(ai,*) 覆盖各 Preload（不依赖不存在的 host.ai），绕开跨窗口 RPC 竞态');
+
+add('0.0.31④：保存后广播 aiModelConfigs 让其它窗口刷新',
+  bridgeSrc.includes("host.emit('desktop', 'aiModelConfigs', result)") &&
+  bridgeSrc.includes('NW.storage.emitAiConfigsChanged(result)'),
+  '配置保存后本机与跨窗口同步刷新');
+
+/* ================= 0.0.32：修复项目分析无法获取项目数据 ================= */
+const projAnNative = fs.readFileSync(`${PROJ}/entry/src/main/ets/bridge/NativeServices.ets`, 'utf8');
+const projAnBridgeEts = fs.readFileSync(`${PROJ}/entry/src/main/ets/bridge/HarmonyBridge.ets`, 'utf8');
+const projAnConst = fs.readFileSync(`${PROJ}/entry/src/main/ets/common/Constants.ets`, 'utf8');
+const projAnMisc = fs.readFileSync(`${RW}/assets/shims/misc.js`, 'utf8');
+const projAnEditor = fs.readFileSync(`${RW}/assets/shims/editor.js`, 'utf8');
+
+add('0.0.32①：editor 服务仅由 GUI 窗口注册（修复跨窗口路由到错误窗口）',
+  bridgeSrc.includes("var isEditorWindow = !!(global.EditorPreload && typeof global.EditorPreload.getProjectCode === 'function')") &&
+  bridgeSrc.includes('if (isEditorWindow) host.register(\'editor\''),
+  '避免非编辑器窗口 announce editor 覆盖 remoteServices，导致 getProjectCode 路由失败');
+
+add('0.0.32②：原生分片写缓存 + HTTP 端点无大小限制读取',
+  projAnNative.includes("const ANALYSIS_DIR: string = 'analysis-cache'") &&
+  projAnNative.includes("case 'analysis.begin': return this.analysisBegin();") &&
+  projAnNative.includes("case 'analysis.writeChunk': return await this.analysisWriteChunk(this.parse<AnalysisChunkArgs>(argsJson));") &&
+  projAnBridgeEts.includes("if (url.indexOf('/analysis-cache/') >= 0)") &&
+  projAnBridgeEts.includes('private respondAnalysisCache(): WebResourceResponse | null') &&
+  projAnConst.includes("'analysis.begin', 'analysis.writeChunk'"),
+  '大 projectJSON 分片写沙箱、HTTP setResponseData 读取，绕开 2MB 桥限制');
+
+add('0.0.32③：编辑器写缓存 + 项目分析读缓存',
+  projAnEditor.includes('cacheAnalysisProject(data && data.projectJSON)') &&
+  projAnEditor.includes('function cacheAnalysisProject (projectJSON)') &&
+  projAnMisc.includes("new URL('../analysis-cache/current-project.json', global.location.href).href") &&
+  projAnMisc.includes('pollCache(20)'),
+  '编辑器导出时分片缓存，分析窗口轮询读取并保留 RPC 兜底');
+
+/* ================= 0.0.33：修复发起协作打开加入页 ================= */
+const collabHome = fs.readFileSync(`${RW}/assets/shims/home.js`, 'utf8');
+const collabCore = fs.readFileSync(`${RW}/assets/nw-core.js`, 'utf8');
+
+add('0.0.33①：主页协作入口按模式区分（不再共用同一路由）',
+  collabHome.includes("openEditorWithCollab('join')") &&
+  collabHome.includes("openEditorWithCollab('host')") &&
+  !collabHome.includes("openCollabHostNew: function () {\n      NW.openRoute('collaboration');"),
+  '加入/发起按模式打开编辑器内协作弹窗，避免统一 key 缺省 join');
+
+add('0.0.33②：ROUTES 注册带模式的协作路由',
+  collabCore.includes("'collaboration-host': { url: 'collaboration/collaboration.html'") &&
+  collabCore.includes("'collaboration-join': { url: 'collaboration/collaboration.html'"),
+  'SubWindow 注入 #nwwin=collaboration-host|join，getMode 据此正确显示初始视图');
+
+/* ================= 0.0.34：协作返回/附近房间/加入效果 ================= */
+const collabShim = fs.readFileSync(`${RW}/assets/shims/collaboration.js`, 'utf8');
+const collabNativeEts = fs.readFileSync(`${PROJ}/entry/src/main/ets/bridge/NativeServices.ets`, 'utf8');
+
+add('0.0.34①：SOLO 由编辑器承载 + 协作从主页带参数打开编辑器弹窗',
+  collabHome.includes('function ensureEditorWindow ()') &&
+  collabHome.includes('try { gotoEditor(); }') &&
+  collabHome.includes('function openEditorWithCollab (mode)') &&
+  collabHome.includes("openSolo: function () {\n      ensureEditorWindow();"),
+  'SOLO 先开 editor；协作带 nwcollab=host|join 打开 editor，由页内弹窗承载项目同步');
+
+add('0.0.34②：协作发现会话补充本机 IP（点击附近房间可填 IP）',
+  collabNativeEts.includes("info['ip'] = ip.length > 0 ? ip : '127.0.0.1';") &&
+  collabNativeEts.includes('getLanIPv4') &&
+  collabShim.includes('hostAvatar: room.hostAvatar || room.avatar') &&
+  collabShim.includes('roomName: room.roomName'),
+  'discover 返回的房间带 ip/hostAvatar/roomName，点击后能填充 IP 并加入');
+
+/* ================= 0.0.35：协作协议 v3 + SOLO 修复 ================= */
+const wireSrc35 = fs.readFileSync(`${PROJ}/entry/src/main/ets/collab/CollabWire.ets`, 'utf8');
+const cryptoSrc35 = fs.readFileSync(`${PROJ}/entry/src/main/ets/collab/CollabCrypto.ets`, 'utf8');
+const policySrc35 = fs.readFileSync(`${PROJ}/entry/src/main/ets/collab/CollabPolicy.ets`, 'utf8');
+const serverSrc35 = fs.readFileSync(`${PROJ}/entry/src/main/ets/collab/CollabServer.ets`, 'utf8');
+const clientSrc35 = fs.readFileSync(`${PROJ}/entry/src/main/ets/collab/CollabClient.ets`, 'utf8');
+const nativeSrc35 = fs.readFileSync(`${PROJ}/entry/src/main/ets/bridge/NativeServices.ets`, 'utf8');
+const collabLan35 = fs.readFileSync(`${RW}/assets/collab-lan.js`, 'utf8');
+const editorShim35 = fs.readFileSync(`${RW}/assets/shims/editor.js`, 'utf8');
+const collabShim35 = fs.readFileSync(`${RW}/assets/shims/collaboration.js`, 'utf8');
+const homeShim35 = fs.readFileSync(`${RW}/assets/shims/home.js`, 'utf8');
+const aiShim35 = fs.readFileSync(`${RW}/assets/shims/ai-assistant.js`, 'utf8');
+
+add('0.0.35①：协作协议 v3 认证（PBKDF2 210000 + challenge/proof/serverProof/sessionKey）',
+  cryptoSrc35.includes('AUTH_PROTOCOL_VERSION: number = 3') &&
+  cryptoSrc35.includes('AUTH_KDF_ITERATIONS: number = 210000') &&
+  (serverSrc35 + clientSrc35).includes("':server'") && (serverSrc35 + clientSrc35).includes("':session'") &&
+  cryptoSrc35.includes('timingSafeEqualBytes') &&
+  serverSrc35.includes("'auth-challenge'") && serverSrc35.includes("'serverProof'") &&
+  clientSrc35.includes("'auth-init'") && clientSrc35.includes('serverProof'),
+  'PBKDF2-HMAC-SHA256 21 万次 + 挑战响应 + serverProof 校验 + 会话密钥派生');
+
+add('0.0.35②：协作协议 v3 会话帧签名（认证后入站验签/出站签名，验签失败丢弃）',
+  serverSrc35.includes('sendSigned(') && serverSrc35.includes(`,"mac":"`) &&
+  serverSrc35.includes('isHexOfLen(macStr, 64)') &&
+  clientSrc35.includes('sendJsonSigned') && clientSrc35.includes('timingSafeEqualBytes(given, expected)') &&
+  serverSrc35.includes('认证前丢弃其它所有消息') && clientSrc35.includes('认证前丢弃其它消息'),
+  'JSON 末尾追加 mac（HMAC-SHA256），常量时间比对，未认证消息一律丢弃');
+
+add('0.0.35③：协作协议 v3 传输安全（discover 无 CORS + 限流 + 拒绝 Origin + 连接上限）',
+  serverSrc35.includes("'Content-Type: '") && !serverSrc35.includes('Access-Control-Allow-Origin') &&
+  serverSrc35.includes('DISCOVER_LIMIT: number = 60') && serverSrc35.includes('Too Many Requests') &&
+  serverSrc35.includes("this.headerValue(head, 'origin')") &&
+  serverSrc35.includes('MAX_CONNECTIONS: number = 64') &&
+  serverSrc35.includes('MAX_CONNECTIONS_PER_IP: number = 16') &&
+  serverSrc35.includes('MAX_UNAUTHENTICATED: number = 32') &&
+  serverSrc35.includes('PREAUTH_BUFFER: number = 16 * 1024'),
+  '/discover 不下发 CORS、60/60s 限流、带 Origin 的升级拒绝、64/16/32 连接上限');
+
+add('0.0.35④：协作协议 v3 工程载荷解码与语义权限（sb3 严格 zip / json / 裸 JSON）',
+  policySrc35.includes('base64DecodeStrict') && policySrc35.includes('project.json') &&
+  policySrc35.includes('MAX_PROJECT_JSON: number = 32 * 1024 * 1024') &&
+  policySrc35.includes('MAX_PAYLOAD_TEXT: number = 96 * 1024 * 1024') &&
+  policySrc35.includes('inflateRawDeflate(compressed, entry.uncompSize)') &&
+  fs.existsSync(`${PROJ}/entry/src/main/ets/collab/CollabInflate.ets`) &&
+  fs.readFileSync(`${PROJ}/entry/src/main/ets/collab/CollabInflate.ets`, 'utf8').includes('decodeSymbol') &&
+  policySrc35.includes('evaluateProjectUpdate') &&
+  policySrc35.includes("'deleteSprite'") && policySrc35.includes("'addExtension'") &&
+  policySrc35.includes("'deleteExtension'") && policySrc35.includes("'changeExtensionURL'") &&
+  policySrc35.includes("'project-update-rejected'") === false &&
+  wireSrc35.includes('tryReadFrame') && wireSrc35.includes('buildWsFrame'),
+  '严格 base64 + 单 project.json + stored/deflate ≤32MB + 拒绝 zip64；语义 diff 权限判定');
+
+add('0.0.35⑤：协作协议 v3 拒绝流（project-update-rejected + 5 秒重发限流 + 主机通知）',
+  serverSrc35.includes("'project-update-rejected'") &&
+  serverSrc35.includes("'not-synchronized'") && serverSrc35.includes("'invalid-project'") &&
+  policySrc35.includes("'permission-denied'") && policySrc35.includes("'edit-disabled'") &&
+  serverSrc35.includes('REJECT_REISSUE_INTERVAL_MS: number = 5000') &&
+  nativeSrc35.includes("onProjectUpdateRejected") &&
+  nativeSrc35.includes("self.emitCollab('permission-denied', d)"),
+  '拒绝只回提交者并通知主机协作窗口；每客户端 5s 最多重发一次权威工程');
+
+add('0.0.35⑥：协作协议 v3 Web 侧适配（编辑器 host/participant 状态 + 二次权限校验）',
+  collabLan35.includes("NW.rpc.on('collab', 'host-started'") &&
+  collabLan35.includes("NW.rpc.on('collab', 'joined'") &&
+  collabLan35.includes('NW.collabPolicy') &&
+  collabLan35.includes('evaluateProjectUpdate') &&
+  editorShim35.includes('NW.collabPolicy.evaluateIncoming') &&
+  editorShim35.includes("NW.rpc.on('collab', 'project-update'") &&
+  !editorShim35.includes("NW.rpc.on('collab', 'server-message'") &&
+  collabShim35.includes('cleanError') &&
+  !collabShim35.includes('成功事件也由原生'),
+  'host/participant 状态同步（PROJECT_CHANGED 可触发同步）；服务器/编辑器双层权限校验');
+
+add('0.0.35⑦：SOLO 修复（主页先开 editor + AI 页 editor RPC 主动 discover 重试）',
+  homeShim35.includes('openSolo: function () {\n      ensureEditorWindow();') &&
+  aiShim35.includes('function editorCallRaw') &&
+  aiShim35.includes("msg.indexOf('宿主不可用') >= 0") &&
+  !aiShim35.includes('AI 助手需要由编辑器打开才能操作工程') &&
+  aiShim35.includes("editorCallRaw('getProjectCode'") &&
+  aiShim35.includes("editorCallRaw('getSpriteLibrary'"),
+  'SOLO 打开前确保编辑器窗口提供 editor 服务；不再因 isAvailable 竞态短路失败');
+
+add('0.0.35⑧：协作工程同步不再受 2MB 桥接上限限制',
+  nativeSrc35.includes("const isCollabProject: boolean = key === 'collab.pushProject' || key === 'collab.sendProject';") &&
+  nativeSrc35.includes('if (!isCollabProject && argsJson.length > BRIDGE_CHUNK_LIMIT)') &&
+  serverSrc35.includes('MAX_BUFFER') === false &&
+  serverSrc35.includes('AUTH_BUFFER: number = 64 * 1024 * 1024') &&
+  serverSrc35.includes('broadcastProject(projectJson: string, targetUsername: string)'),
+  'sb3 整包可超过 2MB 正常过桥；服务端单连接缓冲上限 64MB 与协议一致');
+
+/* ================= 0.0.36：同步上游 NeoWarp 2.5.0（设置/主页/AI+SOLO/图片编辑器/扩展编辑器等） ================= */
+const rw36 = rel => fs.readFileSync(`${RW}/${rel}`, 'utf8');
+const homeHtml36 = rw36('index.html');
+const aiHtml36 = rw36('ai/ai-assistant.html');
+const settingsHtml36 = rw36('desktop-settings/desktop-settings.html');
+const imageHtml36 = rw36('image-editor/index.html');
+const extHtml36 = rw36('extension-editor/extension-editor.html');
+const aiShared36 = rw36('extension-editor/ai-shared.js');
+const mobilePreview36 = rw36('mobile-preview/mobile-preview.html');
+const analysisHtml36 = rw36('project-analysis/project-analysis.html');
+const todoHtml36 = rw36('todo-list/todo-list.html');
+const detachedHtml36 = rw36('detached-stage/index.html');
+const homeShim36 = rw36('assets/shims/home.js');
+const aiShim36 = rw36('assets/shims/ai-assistant.js');
+const editorShim36 = rw36('assets/shims/editor.js');
+const imageShim36 = rw36('assets/shims/image-editor.js');
+const coreJs36 = rw36('assets/nw-core.js');
+const bridgeJs36 = rw36('assets/harmony-bridge.js');
+const guiHtml36 = rw36('gui/gui.html');
+const guiIndex36 = rw36('gui/index.js');
+const native36 = fs.readFileSync(`${PROJ}/entry/src/main/ets/bridge/NativeServices.ets`, 'utf8');
+const constants36 = fs.readFileSync(`${PROJ}/entry/src/main/ets/common/Constants.ets`, 'utf8');
+
+add('0.0.36①：主页同步 2.5.0（窄屏响应式布局 + 底部渐隐 + 保留鸿蒙 Logo/缓存破除/协作入口）',
+  homeHtml36.includes('justify-content: safe center') &&
+  homeHtml36.includes('@media (max-width: 560px)') &&
+  homeHtml36.includes('body::after') &&
+  homeHtml36.includes('.logo-wrap > .logo-default') &&
+  homeHtml36.includes('data:image/webp;base64,') &&
+  homeHtml36.includes('nw:sw-purged-v3') &&
+  homeHtml36.includes('viewport-fit=cover') &&
+  homeShim36.includes('ensureEditorWindow();'),
+  '主页引入上游窄屏/极窄屏排版与底部渐隐；鸿蒙内联 Logo、SW 清理、协作入口定制未被覆盖');
+
+add('0.0.36②：AI 助手 / SOLO 同步 2.5.0（SOLO 工程栏/舞台预览、工作流设置、JSONL 导出、快照上下文）',
+  aiHtml36.includes('id="soloProjectBar"') &&
+  aiHtml36.includes('id="soloStagePreview"') &&
+  aiHtml36.includes("typeof window.SoloPreload !== 'undefined'") &&
+  aiHtml36.includes('exportConversationJsonl') &&
+  aiHtml36.includes('getWorkflowSettings') &&
+  aiShim36.includes("editorCallRaw('getProjectCode', [{ snapshotOnly: true }]") &&
+  aiShim36.includes('exportConversationJsonl') &&
+  aiShim36.includes('getWorkflowSettings'),
+  'AI/SOLO 页面升级为 2.5.0；AI shim 以 snapshotOnly 请求工程快照并保留鸿蒙 editor discover 重试');
+
+add('0.0.36③：鸿蒙 SOLO 适配（SoloPreload + solo 路由 + 编辑器工程桥）',
+  bridgeJs36.includes('installSoloPreload') &&
+  bridgeJs36.includes('global.SoloPreload = {') &&
+  bridgeJs36.includes('nwwin=solo') &&
+  bridgeJs36.includes('openProjectFromSolo') &&
+  bridgeJs36.includes('exportProjectSb3') &&
+  editorShim36.includes('openProjectFromSolo: function') &&
+  editorShim36.includes('exportProjectSb3: function') &&
+  coreJs36.includes("'solo': { url: 'ai/ai-assistant.html'") &&
+  homeShim36.includes("NW.openRoute('solo'"),
+  'SOLO 窗口以 #nwwin=solo 注入 SoloPreload，选工程写入待打开缓冲重载、保存经编辑器导出 sb3');
+
+add('0.0.36④：桌面设置同步 2.5.0（模型品牌 Logo/分组 + 分区导航 + 保留桥注入）',
+  settingsHtml36.includes('model-brand') &&
+  settingsHtml36.includes('brand-logo') &&
+  settingsHtml36.includes('nav-item') &&
+  settingsHtml36.includes('NW_DESKTOP_SETTINGS_STRINGS') &&
+  settingsHtml36.includes('harmony-bridge.js') &&
+  rw36('assets/shims/desktop-settings.js').includes('getAiModelConfigs'),
+  '设置页 UI 更新（模型分组/Logo、分区导航）且 CSP 与鸿蒙桥仍注入');
+
+add('0.0.36⑤：图片编辑器同步 2.5.0（AI 图片编辑助手工具调用）',
+  imageHtml36.includes('aiToolCatalog') &&
+  imageHtml36.includes('create_document') &&
+  imageHtml36.includes('inspect_region') &&
+  imageHtml36.includes('harmony-bridge.js') &&
+  imageShim36.includes('getAiModelConfigs') &&
+  imageShim36.includes('onAiModelConfigsChanged') &&
+  imageShim36.includes('openDesktopSettings') &&
+  bridgeJs36.includes("attach('ImageEditorPreload', 'getAiModelConfigs', 'saveAiModelConfigs')"),
+  '图片编辑器升级 AI 助手（工具目录/流式对话）；shim 补齐模型配置并接原生共享存储');
+
+add('0.0.36⑥：扩展编辑器同步 2.5.0（AI 共享脚本增补 + 积木预览/弹窗脚本）',
+  aiShared36.includes('promptOptimize') &&
+  aiShared36.includes('myExtension') &&
+  extHtml36.includes('harmony-bridge.js') &&
+  rw36('extension-editor/ai-shared.js').includes('getAiProxyToken'),
+  '扩展编辑器 ai-shared.js 同步最新 DSL/提示词；页面桥接保持不变');
+
+add('0.0.36⑦：其它页面同步（手机观看舞台/项目分析/待办/分离舞台）',
+  mobilePreview36.includes('harmony-bridge.js') &&
+  analysisHtml36.includes('harmony-bridge.js') &&
+  todoHtml36.includes('harmony-bridge.js') &&
+  detachedHtml36.includes('harmony-bridge.js') &&
+  mobilePreview36.includes('手机观看舞台') &&
+  analysisHtml36.includes('NW_VERSION') === false,
+  '手机预览/项目分析/待办/分离舞台均替换为 2.5.0 最新页面并重新注入鸿蒙桥');
+
+add('0.0.36⑧：AI 工作流设置跨窗口持久化（原生 preferences + desktop/ai 服务）',
+  native36.includes("PREF_AI_WORKFLOW_DOCS: string = 'ai_workflow_docs_dir'") &&
+  native36.includes("case 'ai.getWorkflowSettings'") &&
+  native36.includes("case 'ai.saveWorkflowSettings'") &&
+  native36.includes('private async aiGetWorkflowSettings()') &&
+  native36.includes('private async aiSaveWorkflowSettings(') &&
+  constants36.includes("'ai.getWorkflowSettings'") &&
+  constants36.includes("'ai.saveWorkflowSettings'") &&
+  bridgeJs36.includes('getWorkflowSettings: function ()') &&
+  bridgeJs36.includes('saveWorkflowSettings: function (o)'),
+  'AI 设置页工作流目录选择后落盘，重开窗口仍可读取；桥接白名单同步放行');
+
+add('0.0.36⑨：编辑器 GUI 重建同步 2.5.0（积木预览 / AI 工具 / SOLO 舞台流）+ 保留鸿蒙解压补丁',
+  guiIndex36.includes('__nwDecompressProjectJson') &&
+  guiIndex36.includes('项目内容为空或缺失 project.json') &&
+  guiIndex36.includes('onStageFrameSize') &&
+  guiIndex36.includes('executeOperations') &&
+  guiIndex36.includes('getStageScreenshot') &&
+  guiIndex36.includes('window.vm') &&
+  guiHtml36.includes('splash-reset') &&
+  guiHtml36.includes('collab-lan.js') &&
+  guiHtml36.includes('lz-string.min.js') &&
+  guiHtml36.includes('harmony-bridge.js') &&
+  guiHtml36.includes('viewport-fit=cover') &&
+  fs.existsSync(`${RW}/gui/migrate-helper.html`),
+  'GUI 由最新 scratch-gui 补丁 + webpack5 重建；解压补丁、鸿蒙注入与迁移助手页保留');
+
+/* ================= 0.0.36 修复：SOLO 界面可见 + 协作改为页内弹窗（参考 Android） ================= */
+const collabDialogSrc = fs.readFileSync(`${RW}/assets/collab-dialog.js`, 'utf8');
+const subWinMgrSrc = fs.readFileSync(`${PROJ}/entry/src/main/ets/window/SubWindowManager.ets`, 'utf8');
+const collabHtmlSrc = fs.readFileSync(`${RW}/collaboration/collaboration.html`, 'utf8');
+const collabJsSrc = fs.readFileSync(`${RW}/collaboration/collaboration.js`, 'utf8');
+
+add('0.0.36⑩：SOLO 页面压栈串行队列（修复点 SOLO 只看到编辑器）',
+  subWinMgrSrc.includes('private pageQueue: SubWindowConfig[] = [];') &&
+  subWinMgrSrc.includes('private pagePushing: boolean = false;') &&
+  subWinMgrSrc.includes('private pumpPageQueue(): void') &&
+  subWinMgrSrc.includes('private pageHandoff: SubWindowConfig[] = [];') &&
+  homeShim36.includes('openSolo: function () {\n      ensureEditorWindow();\n      NW.openRoute(\'solo\''),
+  '连续打开编辑器 + SOLO 时按序间隔 pushUrl（配置走原生队列），后一页不再因并发被吞或串页');
+
+add('0.0.36⑪：协作页内弹窗（collab-dialog 浮窗 + iframe 嵌入代理）',
+  collabDialogSrc.includes('global.__nwEmbedHost') &&
+  collabDialogSrc.includes("frame.src = resolveCollabUrl(nextMode)") &&
+  collabDialogSrc.includes('__nwEmbedInvoke') &&
+  collabDialogSrc.includes('__nwEmbedEvt') &&
+  collabDialogSrc.includes('__nwEmbedCloseRequest') &&
+  collabDialogSrc.includes("ep.openCollaborationHost = function ()") &&
+  collabDialogSrc.includes("ep.openCollaborationJoin = function ()") &&
+  collabDialogSrc.includes('nwcollab=(host|join)') &&
+  guiHtml36.includes('assets/collab-dialog.js') &&
+  guiHtml36.includes('<body>\n    <script src="../assets/collab-dialog.js"></script>'),
+  '编辑器内以居中浮窗 + iframe 运行上游 collaboration.html；覆盖编辑器协作菜单入口，查询参数自动弹出');
+
+add('0.0.36⑫：嵌入模式桥接（iframe invoke 代理 + 事件转发 + 关闭弹窗）',
+  bridgeJs36.includes('global.__nwEmbedded = true;') &&
+  bridgeJs36.includes('__nwEmbedInvoke: true') &&
+  bridgeJs36.includes('__nwEmbedEvt') &&
+  bridgeJs36.includes('function toRelativeUrl (u, keepQuery)') &&
+  bridgeJs36.includes('if (merged.query)') &&
+  collabShim35.includes('if (global.__nwEmbedded)') &&
+  collabShim35.includes("global.parent.postMessage({ __nwEmbedClose: true }, '*')") &&
+  collabJsSrc.includes('__nwEmbedCloseRequest') &&
+  collabLan35.includes('collab.resetLocalState = resetState;'),
+  'iframe 中 harmony-bridge 走 postMessage 代发；协作事件进入 iframe；关闭后清理编辑器本地协作状态');
+
+add('0.0.36⑬：主页协作入口改为带参打开编辑器弹窗（含从文件发起）',
+  homeShim36.includes('function openEditorWithCollab (mode)') &&
+  homeShim36.includes("pendingEditorQuery = 'nwcollab=' + (mode === 'host' ? 'host' : 'join');") &&
+  homeShim36.includes("openCollabJoin: function () {\n      openEditorWithCollab('join');") &&
+  homeShim36.includes("openCollabHostNew: function () {\n      openEditorWithCollab('host');") &&
+  homeShim36.includes("pendingEditorQuery = 'nwcollab=host';") &&
+  homeShim36.includes('return pickProjectFile().then(function (ok) {'),
+  '主页发起/加入协作不再另压整页窗口，而是打开带 nwcollab 参数的编辑器并弹出协作浮窗');
+
+/* ================= 0.0.37：主页协作点不进去 + SOLO 仍是编辑器 ================= */
+const bridgeJs37 = fs.readFileSync(`${RW}/assets/harmony-bridge.js`, 'utf8');
+const subWinPage37 = fs.readFileSync(`${PROJ}/entry/src/main/ets/pages/SubWindow.ets`, 'utf8');
+const manifest37 = JSON.parse(fs.readFileSync(`${RW}/asset-manifest.json`, 'utf8'));
+
+add('0.0.37①：主页窗口打开不再被陈旧 handles 短路（协作点不进去）',
+  bridgeJs37.includes('改为每次打开都交给原生') &&
+  bridgeJs37.includes("invoke('window', 'open', {") &&
+  !/if \(handles\[o\.key\]\) \{\s*invoke\('window', 'focus'/.test(bridgeJs37) &&
+  subWinMgrSrc.includes('private pageReloaders: Map<string, (config: SubWindowConfig) => void>'),
+  '每次 open 都下发原生（原生判新建/重载/置顶）；同 key URL 变化回调重载页面');
+
+add('0.0.37②：页面压栈配置原生下发 + 显式 Standard + 间隔推进/失败重试',
+  subWinMgrSrc.includes('consumePageConfig()') &&
+  subWinMgrSrc.includes('private pageHandoff: SubWindowConfig[] = [];') &&
+  subWinMgrSrc.includes('router.RouterMode.Standard') &&
+  subWinMgrSrc.includes('}, 300);') &&
+  subWinMgrSrc.includes('private handlePagePushError(') &&
+  subWinPage37.includes('consumePageConfig()') &&
+  subWinPage37.includes('registerPageReloader(') &&
+  subWinPage37.includes('self.getUIContext().getRouter().back()'),
+  'SubWindow 从原生队列取配置（不依赖易残留的 router.getParams）；两页间隔 300ms 压栈，失败重试');
+
+add('0.0.37③：资源清单哈希同步（harmony-bridge.js 变更后 E-Tag/缓存一致）',
+  manifest37.files['assets/harmony-bridge.js'] ===
+    crypto.createHash('sha256').update(fs.readFileSync(`${RW}/assets/harmony-bridge.js`)).digest('hex'),
+  'asset-manifest SHA-256 与文件内容一致');
+
+/* ================= 0.0.39：SOLO create_project + 退出回主页 + 上游 2.6.0 同步 ================= */
+const aiShim39 = fs.readFileSync(`${RW}/assets/shims/ai-assistant.js`, 'utf8');
+const nwCore39 = fs.readFileSync(`${RW}/assets/nw-core.js`, 'utf8');
+const bridge39 = fs.readFileSync(`${RW}/assets/harmony-bridge.js`, 'utf8');
+const nativeSvc39 = fs.readFileSync(`${PROJ}/entry/src/main/ets/bridge/NativeServices.ets`, 'utf8');
+const settings39 = fs.readFileSync(`${RW}/desktop-settings/desktop-settings.html`, 'utf8');
+const imgEditor39 = fs.readFileSync(`${RW}/image-editor/index.html`, 'utf8');
+const imgEditorShim39 = fs.readFileSync(`${RW}/assets/shims/image-editor.js`, 'utf8');
+const manifest39 = JSON.parse(fs.readFileSync(`${RW}/asset-manifest.json`, 'utf8'));
+const manifest39Hash = (f) => manifest39.files[f];
+
+add('0.0.39①：SOLO create_project 由 AI shim 本地实现（sb3 空白工程组装 + js 文件创建）',
+  aiShim39.includes("if (toolName === 'createProject') return createSoloProject(params);") &&
+  aiShim39.includes('function buildBlankSb3 ()') &&
+  aiShim39.includes('function buildStoreZip (entries)') &&
+  aiShim39.includes("editorCallRaw('openProjectFromSolo', [sb3Name, bytesToBase64(zipBytes)], 180000)") &&
+  aiShim39.includes("'// ' + candidate + ' — NeoWarp SOLO\\n// Describe what this extension should do to the AI and it will write the code here.\\n'") &&
+  aiShim39.includes("global.localStorage.setItem(SOLO_JS_KEY_PREFIX + candidate, content);") &&
+  fs.existsSync(`${RW}/assets/solo-defaults/backdrop.svg`) &&
+  fs.existsSync(`${RW}/assets/solo-defaults/sprite.svg`) &&
+  aiShim39.includes('syncSoloState(jsProject)'),
+  '编辑器工具调度器无 createProject（上游属主进程能力）；SOLO 新建 sb3 走默认素材空白工程 + 接续挂载链路，js 走应用存储');
+
+add('0.0.39②：SOLO js 文件工具与撤销本地处理（sb3 撤销仍走编辑器 VM 侧）',
+  aiShim39.includes("if (toolName === 'readJsFile') return jsReadFile(params);") &&
+  aiShim39.includes("if (toolName === 'writeJsFile') return jsWriteFile(params && params.content, meta && meta.sessionId);") &&
+  aiShim39.includes("if (toolName === 'editJsFile') return jsEditFile(params, meta && meta.sessionId);") &&
+  aiShim39.includes('if (p && p.type === \'js\') return jsUndoTools(toolName, params, meta);') &&
+  aiShim39.includes('The code has a syntax error and was NOT written:') &&
+  aiShim39.includes('var deadline = Date.now() + 15000;'),
+  'readJsFile/writeJsFile/editJsFile 本地读写；getAIChangeStatus/undoAIChanges 仅 js 工程本地处理；编辑器重载等待窗口 8s→15s');
+
+add('0.0.39③：退出 SOLO 连带退出编辑器（页面栈 back 到主页 + 子窗口连带销毁）',
+  subWinMgrSrc.includes('private closeSoloWithEditor(idx: number): boolean') &&
+  subWinMgrSrc.includes("const home: router.RouterOptions = { url: 'pages/Index' };") &&
+  subWinMgrSrc.includes("uiRouter.back(home);") &&
+  subWinMgrSrc.includes("if (key === 'solo' && idx >= 0 && this.pageStack.indexOf('editor') >= 0)") &&
+  subWinMgrSrc.includes("if (key === 'solo') {\n      const editorSub: window.Window | undefined = this.windows.get('editor');"),
+  '对齐上游 disposeEditor 语义：关 SOLO 把编辑器一并退掉，直接回主页');
+
+add('0.0.39④：上游 2.6.0 生图模型配置（imageConfigs 全链路）',
+  nwCore39.includes("var AI_IMAGE_CONFIGS_KEY = 'neowarp:ai-image-model-configs';") &&
+  nwCore39.includes('function normalizeImageConfig (raw, index)') &&
+  nwCore39.includes('return { configs: configs, activeId: activeId, imageConfigs: getImageModelConfigs() };') &&
+  bridge39.includes('var IMAGE_CONFIG_FIELDS = [') &&
+  bridge39.includes("payload.imageConfigs.forEach(function (raw, idx)") &&
+  nativeSvc39.includes('if (Array.isArray(payload[\'imageConfigs\'])) imageConfigs = payload[\'imageConfigs\'] as Object[];') &&
+  nativeSvc39.includes('JSON.stringify({ configs: [], activeId: null, initialized: true, imageConfigs: [] })'),
+  'nw-core / harmony-bridge 规范化 / 原生 preferences 三层均支持生图模型独立配置与缺省沿用');
+
+add('0.0.39⑤：上游 2.6.0 页面同步（桌面设置 + 图片编辑器 + 鸿蒙补丁保持）',
+  settings39.includes('harmony-bridge.js') &&
+  settings39.includes('imageConfigs') &&
+  settings39.includes('viewport-fit=cover') &&
+  imgEditor39.includes('harmony-bridge.js') &&
+  imgEditor39.includes('imageConfigs'),
+  '上游 5ca5a31（扩散模型独立配置 + 图片编辑器生图菜单）已同步并保留鸿蒙 CSP/桥接注入');
+
+add('0.0.39⑥：资源清单哈希同步（本轮全部变更文件）',
+  ['assets/nw-core.js', 'assets/harmony-bridge.js', 'assets/shims/ai-assistant.js',
+   'assets/shims/image-editor.js', 'desktop-settings/desktop-settings.html',
+   'image-editor/index.html', 'assets/solo-defaults/backdrop.svg', 'assets/solo-defaults/sprite.svg']
+    .every(f => manifest39Hash(f) === crypto.createHash('sha256').update(fs.readFileSync(`${RW}/${f}`)).digest('hex')),
+  'asset-manifest SHA-256 与文件内容一致（含新增 SOLO 默认素材）');
+
+add('0.0.39⑦：主页「NeoWarp」标题下不显示版本号（brand-version 保持 hidden）',
+  (() => {
+    const homeHtml = fs.readFileSync(`${RW}/index.html`, 'utf8');
+    return homeHtml.includes('id="brand-version" hidden') &&
+      !homeHtml.includes('brandVersion.hidden = false') &&
+      !homeHtml.includes("brandVersion.textContent = 'v'") &&
+      homeHtml.includes('主页「NeoWarp」标题下不显示版本号') &&
+      manifest39Hash('index.html') ===
+        crypto.createHash('sha256').update(fs.readFileSync(`${RW}/index.html`)).digest('hex');
+  })(),
+  '主页品牌区不再写入/展示版本号胶囊；设置→关于仍显示版本');
 
 // 工具链版本
 const env = { ...process.env, PATH: `${CLI}/bin:${process.env.JAVA_HOME || ''}/bin:${process.env.PATH}` };

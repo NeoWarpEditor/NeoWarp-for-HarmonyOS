@@ -93,6 +93,36 @@
     }
   };
 
+  /* ============================================================================
+     【鸿蒙版】禁用 Service Worker。
+     所有资源本就在本地 rawfile，SW 缓存没有任何加速意义；反而因为 sw.js 的
+     VERSION 固定、staleWhileRevalidate 先返回旧缓存，导致应用升级后主页/JS
+     一直跑旧文件（换 Logo、改代码都不生效）。这里在鸿蒙虚拟域名下启动即
+     注销所有 SW 并清空 CacheStorage，保证每次都读最新 rawfile。
+     网页部署（非 neowarp.local）保持原有 PWA 行为不变。
+     ============================================================================ */
+  var IS_HARMONY_LOCAL = /^https?:\/\/neowarp\.local(:\d+)?$/i.test(location.origin);
+  if (IS_HARMONY_LOCAL) {
+    (function disableSW () {
+      var wipe = function () {
+        return clearAllCaches().catch(function () {});
+      };
+      try {
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.getRegistrations().then(function (regs) {
+            return Promise.all((regs || []).map(function (r) { return r.unregister(); }));
+          }).then(wipe).catch(wipe);
+        } else {
+          wipe();
+        }
+      } catch (e) { /* 忽略 */ }
+    })();
+    // 不注册 SW、不预热、不监听 controllerchange；暴露空操作保持接口兼容
+    window.NeoWarpPWA.warmup = function () {};
+    window.NeoWarpPWA.warmupEditor = function () {};
+    return;
+  }
+
   if (!supported) return;
 
   window.addEventListener('load', function () {

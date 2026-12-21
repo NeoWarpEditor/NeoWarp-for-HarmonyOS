@@ -65,7 +65,7 @@ export class HandoffManager {
   private activeUiContext: UIContext | null = null;
   private server: HandoffServer | null = null;
   private client: HandoffClient | null = null;
-  private appVersion: string = '0.0.4';
+  private appVersion: string = '0.0.5';
   private pendingOpen: PendingOpenState | null = null;
   private startedAt: number = 0;
   private handoffOpenSeq: number = 0;
@@ -100,7 +100,7 @@ export class HandoffManager {
   }
 
   /**
-   * 【0.0.4】鸿蒙文件管理器“使用 NeoWarp 打开”入口。
+   * 【0.0.5】鸿蒙文件管理器“使用 NeoWarp 打开”入口。
    * 系统按 module.json5 + utd.json5 拉起 EntryAbility 并给出文件 URI；
    * 这里把 URI 授权文件复制进沙箱 handoff 目录，再复用接收历史/接续的
    * 自动打开链路（sb3 → Scratch 编辑器，js → 扩展编辑器）。
@@ -611,6 +611,9 @@ export class HandoffManager {
     const filePath: string = `${this.saveDir()}/${name}`;
     try {
       if (!fs.accessSync(filePath)) return '文件不存在或已被清理';
+      // 0.0.7：拒绝打开 0B 空文件（早期传输中断的残留），避免空 zip 触发
+      // "Unexpected end of JSON input"。这类垃圾应在接续页被过滤/删除。
+      if (fs.statSync(filePath).size <= 0) return '文件为空或损坏，请删除后重新接收';
     } catch (_e) {
       return '文件不存在或已被清理';
     }
@@ -648,6 +651,8 @@ export class HandoffManager {
       for (const name of names) {
         if (name.endsWith('.part')) continue;
         const stat = fs.statSync(`${this.saveDir()}/${name}`);
+        // 0.0.7：跳过 0B 空文件（传输中断残留），它们打开只会报 JSON 解析错误。
+        if (stat.size <= 0) continue;
         const item: Record<string, Object> = {
           'name': name,
           'size': stat.size,
