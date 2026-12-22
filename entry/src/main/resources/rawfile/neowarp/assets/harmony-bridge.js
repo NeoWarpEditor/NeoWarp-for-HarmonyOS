@@ -1198,12 +1198,8 @@
       if (!pending || !pending.name) return Promise.resolve(false);
       if (!NW.storage || typeof NW.storage.putPendingFile !== 'function') return Promise.resolve(false);
       // 页面本身在 https://neowarp.local/gui/gui.html，origin 根即 rawfile/neowarp/
-      // .npnp 是桌面端密码加密格式，鸿蒙版没有解密实现。不要写入 pending DB，
-      // 否则 GUI 会把密文当 JSON/ZIP 解析并弹出 SyntaxError。
-      if (/\.npnp$/i.test(pending.name)) {
-        if (NW.util && NW.util.toast) NW.util.toast('鸿蒙版暂不支持 .npnp 加密项目，请用 .sb3 / .np1 / .viewsb3');
-        return Promise.resolve(false);
-      }
+      // .npnp 也照常写入 pending DB：编辑器 getFile 返回 isEncrypted，
+      // 由 GUI 弹出密码框并调用 EditorPreload.decryptNpnpFile 解密后再加载。
       var url = '/handoff-files/' + encodeURIComponent(pending.name);
       return fetch(url).then(function (r) {
         if (!r.ok) throw new Error('handoff 文件读取失败（' + r.status + '）');

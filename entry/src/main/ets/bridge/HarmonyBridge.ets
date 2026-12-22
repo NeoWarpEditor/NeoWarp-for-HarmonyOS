@@ -228,6 +228,11 @@ export class HarmonyBridge {
       return this.respondAsset(this.extensionPath(url));
     }
 
+    // 2.4) 上游扩展镜像协议 tw-extensions://./<file> → extensions/**
+    if (url.startsWith('tw-extensions://')) {
+      return this.respondAsset(this.extensionPath(url));
+    }
+
     // 2.5) 接续接收文件：neowarp.local/handoff-files/<name> → 沙箱 filesDir/handoff/<name>
     //      编辑器通过该路径流式加载接收的 sb3/js（避免 base64 过桥的体积与内存问题）
     if (url.indexOf('/handoff-files/') >= 0) {

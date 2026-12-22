@@ -57,6 +57,661 @@
   var util = NW.util;
   var storage = NW.storage;
 
+  /* ------------------------ .npnp 加密项目读写 ------------------------
+     与桌面版 NeoWarp（src-main/windows/editor.js）的 encryptNpnp / decryptNpnp
+     完全一致：
+       magic   = "NPNP\x01"（5 字节）
+       salt    = 16 字节，iv = 12 字节，authTag = 16 字节
+       key     = PBKDF2-HMAC-SHA512(password_utf8, salt, 100000, 32)
+       cipher  = AES-256-GCM(key, iv, 明文)
+       文件布局 = magic | salt | iv | authTag | 密文
+     优先使用 WebCrypto（crypto.subtle）；不可用时回退内置纯 JS 实现。 */
+  var NPNP_MAGIC = [0x4E, 0x50, 0x4E, 0x50, 0x01];
+  var NPNP_SALT_LENGTH = 16;
+  var NPNP_IV_LENGTH = 12;
+  var NPNP_TAG_LENGTH = 16;
+  var NPNP_ITERATIONS = 100000;
+  var NPNP_HEADER_LENGTH = 5 + NPNP_SALT_LENGTH + NPNP_IV_LENGTH + NPNP_TAG_LENGTH;
+
+  function npnpToBytes (data) {
+    if (!data) return new Uint8Array(0);
+    if (data instanceof Uint8Array) return data;
+    if (typeof ArrayBuffer !== 'undefined') {
+      if (data instanceof ArrayBuffer) return new Uint8Array(data);
+      if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    }
+    if (typeof data.length === 'number') return new Uint8Array(data);
+    return new Uint8Array(0);
+  }
+
+  function npnpHasMagic (bytes) {
+    if (!bytes || bytes.length < 5) return false;
+    for (var i = 0; i < 5; i++) {
+      if (bytes[i] !== NPNP_MAGIC[i]) return false;
+    }
+    return true;
+  }
+
+  function isNpnpFile (name, bytes) {
+    return /\.npnp$/i.test(String(name || '')) || npnpHasMagic(bytes);
+  }
+
+  function npnpUtf8 (text) {
+    if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(String(text));
+    var s = String(text);
+    var out = [];
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charCodeAt(i);
+      if (c < 0x80) out.push(c);
+      else if (c < 0x800) out.push(0xC0 | (c >> 6), 0x80 | (c & 0x3F));
+      else out.push(0xE0 | (c >> 12), 0x80 | ((c >> 6) & 0x3F), 0x80 | (c & 0x3F));
+    }
+    return new Uint8Array(out);
+  }
+
+  function npnpRandomBytes (len) {
+    var out = new Uint8Array(len);
+    if (global.crypto && typeof global.crypto.getRandomValues === 'function') {
+      global.crypto.getRandomValues(out);
+      return out;
+    }
+    for (var i = 0; i < len; i++) out[i] = Math.floor(Math.random() * 256);
+    return out;
+  }
+
+  function npnpGetSubtle () {
+    try {
+      if (global.crypto && global.crypto.subtle &&
+          typeof global.crypto.subtle.importKey === 'function' &&
+          typeof global.crypto.subtle.deriveKey === 'function' &&
+          typeof global.crypto.subtle.encrypt === 'function' &&
+          typeof global.crypto.subtle.decrypt === 'function') {
+        return global.crypto.subtle;
+      }
+    } catch (_e) { /* no-op */ }
+    return null;
+  }
+
+  /* -------- 纯 JS 兜底：SHA-512 / HMAC-SHA512 / PBKDF2-HMAC-SHA512 -------- */
+  var _npnpSha512K = [
+    0x428a2f98, 0xd728ae22, 0x71374491, 0x23ef65cd, 0xb5c0fbcf, 0xec4d3b2f, 0xe9b5dba5, 0x8189dbbc,
+    0x3956c25b, 0xf348b538, 0x59f111f1, 0xb605d019, 0x923f82a4, 0xaf194f9b, 0xab1c5ed5, 0xda6d8118,
+    0xd807aa98, 0xa3030242, 0x12835b01, 0x45706fbe, 0x243185be, 0x4ee4b28c, 0x550c7dc3, 0xd5ffb4e2,
+    0x72be5d74, 0xf27b896f, 0x80deb1fe, 0x3b1696b1, 0x9bdc06a7, 0x25c71235, 0xc19bf174, 0xcf692694,
+    0xe49b69c1, 0x9ef14ad2, 0xefbe4786, 0x384f25e3, 0x0fc19dc6, 0x8b8cd5b5, 0x240ca1cc, 0x77ac9c65,
+    0x2de92c6f, 0x592b0275, 0x4a7484aa, 0x6ea6e483, 0x5cb0a9dc, 0xbd41fbd4, 0x76f988da, 0x831153b5,
+    0x983e5152, 0xee66dfab, 0xa831c66d, 0x2db43210, 0xb00327c8, 0x98fb213f, 0xbf597fc7, 0xbeef0ee4,
+    0xc6e00bf3, 0x3da88fc2, 0xd5a79147, 0x930aa725, 0x06ca6351, 0xe003826f, 0x14292967, 0x0a0e6e70,
+    0x27b70a85, 0x46d22ffc, 0x2e1b2138, 0x5c26c926, 0x4d2c6dfc, 0x5ac42aed, 0x53380d13, 0x9d95b3df,
+    0x650a7354, 0x8baf63de, 0x766a0abb, 0x3c77b2a8, 0x81c2c92e, 0x47edaee6, 0x92722c85, 0x1482353b,
+    0xa2bfe8a1, 0x4cf10364, 0xa81a664b, 0xbc423001, 0xc24b8b70, 0xd0f89791, 0xc76c51a3, 0x0654be30,
+    0xd192e819, 0xd6ef5218, 0xd6990624, 0x5565a910, 0xf40e3585, 0x5771202a, 0x106aa070, 0x32bbd1b8,
+    0x19a4c116, 0xb8d2d0c8, 0x1e376c08, 0x5141ab53, 0x2748774c, 0xdf8eeb99, 0x34b0bcb5, 0xe19b48a8,
+    0x391c0cb3, 0xc5c95a63, 0x4ed8aa4a, 0xe3418acb, 0x5b9cca4f, 0x7763e373, 0x682e6ff3, 0xd6b2b8a3,
+    0x748f82ee, 0x5defb2fc, 0x78a5636f, 0x43172f60, 0x84c87814, 0xa1f0ab72, 0x8cc70208, 0x1a6439ec,
+    0x90befffa, 0x23631e28, 0xa4506ceb, 0xde82bde9, 0xbef9a3f7, 0xb2c67915, 0xc67178f2, 0xe372532b,
+    0xca273ece, 0xea26619c, 0xd186b8c7, 0x21c0c207, 0xeada7dd6, 0xcde0eb1e, 0xf57d4f7f, 0xee6ed178,
+    0x06f067aa, 0x72176fba, 0x0a637dc5, 0xa2c898a6, 0x113f9804, 0xbef90dae, 0x1b710b35, 0x131c471b,
+    0x28db77f5, 0x23047d84, 0x32caab7b, 0x40c72493, 0x3c9ebe0a, 0x15c9bebc, 0x431d67c4, 0x9c100d4c,
+    0x4cc5d4be, 0xcb3e42b6, 0x597f299c, 0xfc657e2a, 0x5fcb6fab, 0x3ad6faec, 0x6c44198c, 0x4a475817
+  ];
+  var _npnpShaW = new Uint32Array(160);
+
+  function npnpSha512InitState () {
+    return new Uint32Array([
+      0x6a09e667, 0xf3bcc908, 0xbb67ae85, 0x84caa73b,
+      0x3c6ef372, 0xfe94f82b, 0xa54ff53a, 0x5f1d36f1,
+      0x510e527f, 0xade682d1, 0x9b05688c, 0x2b3e6c1f,
+      0x1f83d9ab, 0xfb41bd6b, 0x5be0cd19, 0x137e2179
+    ]);
+  }
+
+  function npnpSha512Compress (state, block, off) {
+    var W = _npnpShaW;
+    var i;
+    for (i = 0; i < 16; i++) {
+      var p = off + (i << 3);
+      W[i << 1] = ((block[p] << 24) | (block[p + 1] << 16) | (block[p + 2] << 8) | block[p + 3]) >>> 0;
+      W[(i << 1) + 1] = ((block[p + 4] << 24) | (block[p + 5] << 16) | (block[p + 6] << 8) | block[p + 7]) >>> 0;
+    }
+    for (i = 16; i < 80; i++) {
+      var xh = W[(i - 15) << 1];
+      var xl = W[((i - 15) << 1) + 1];
+      var s0h = ((xh >>> 1) | (xl << 31)) ^ ((xh >>> 8) | (xl << 24)) ^ (xh >>> 7);
+      var s0l = ((xl >>> 1) | (xh << 31)) ^ ((xl >>> 8) | (xh << 24)) ^ ((xl >>> 7) | (xh << 25));
+      var yh = W[(i - 2) << 1];
+      var yl = W[((i - 2) << 1) + 1];
+      var s1h = ((yh >>> 19) | (yl << 13)) ^ ((yl >>> 29) | (yh << 3)) ^ (yh >>> 6);
+      var s1l = ((yl >>> 19) | (yh << 13)) ^ ((yh >>> 29) | (yl << 3)) ^ ((yl >>> 6) | (yh << 26));
+      var wlo = (W[((i - 16) << 1) + 1] >>> 0) + (s0l >>> 0) +
+        (W[((i - 7) << 1) + 1] >>> 0) + (s1l >>> 0);
+      var whi = (W[(i - 16) << 1] >>> 0) + (s0h >>> 0) +
+        (W[(i - 7) << 1] >>> 0) + (s1h >>> 0) + ((wlo / 4294967296) | 0);
+      W[i << 1] = whi >>> 0;
+      W[(i << 1) + 1] = wlo >>> 0;
+    }
+    var ah = state[0], al = state[1], bh = state[2], bl = state[3];
+    var ch = state[4], cl = state[5], dh = state[6], dl = state[7];
+    var eh = state[8], el = state[9], fh = state[10], fl = state[11];
+    var gh = state[12], gl = state[13], hh = state[14], hl = state[15];
+    for (i = 0; i < 80; i++) {
+      var S1h = ((eh >>> 14) | (el << 18)) ^ ((eh >>> 18) | (el << 14)) ^ ((el >>> 9) | (eh << 23));
+      var S1l = ((el >>> 14) | (eh << 18)) ^ ((el >>> 18) | (eh << 14)) ^ ((eh >>> 9) | (el << 23));
+      var chh = (eh & fh) ^ (~eh & gh);
+      var chl = (el & fl) ^ (~el & gl);
+      var t1lo = (hl >>> 0) + (S1l >>> 0) + (chl >>> 0) +
+        (_npnpSha512K[(i << 1) + 1] >>> 0) + (W[(i << 1) + 1] >>> 0);
+      var t1hi = (hh >>> 0) + (S1h >>> 0) + (chh >>> 0) +
+        (_npnpSha512K[i << 1] >>> 0) + (W[i << 1] >>> 0) + ((t1lo / 4294967296) | 0);
+      var t1l = t1lo >>> 0;
+      var t1h = t1hi >>> 0;
+      var S0h = ((ah >>> 28) | (al << 4)) ^ ((al >>> 2) | (ah << 30)) ^ ((al >>> 7) | (ah << 25));
+      var S0l = ((al >>> 28) | (ah << 4)) ^ ((ah >>> 2) | (al << 30)) ^ ((ah >>> 7) | (al << 25));
+      var majh = (ah & bh) ^ (ah & ch) ^ (bh & ch);
+      var majl = (al & bl) ^ (al & cl) ^ (bl & cl);
+      var t2lo = (S0l >>> 0) + (majl >>> 0);
+      var t2hi = (S0h >>> 0) + (majh >>> 0) + ((t2lo / 4294967296) | 0);
+      var t2l = t2lo >>> 0;
+      var t2h = t2hi >>> 0;
+      var neLo = (dl >>> 0) + t1l;
+      var neHi = (dh >>> 0) + t1h + ((neLo / 4294967296) | 0);
+      var naLo = t1l + t2l;
+      var naHi = t1h + t2h + ((naLo / 4294967296) | 0);
+      hh = gh; hl = gl;
+      gh = fh; gl = fl;
+      fh = eh; fl = el;
+      eh = neHi >>> 0; el = neLo >>> 0;
+      dh = ch; dl = cl;
+      ch = bh; cl = bl;
+      bh = ah; bl = al;
+      ah = naHi >>> 0; al = naLo >>> 0;
+    }
+    var add = [ah, al, bh, bl, ch, cl, dh, dl, eh, el, fh, fl, gh, gl, hh, hl];
+    for (i = 0; i < 16; i += 2) {
+      var slo = (state[i + 1] >>> 0) + (add[i + 1] >>> 0);
+      var shi = (state[i] >>> 0) + (add[i] >>> 0) + ((slo / 4294967296) | 0);
+      state[i] = shi >>> 0;
+      state[i + 1] = slo >>> 0;
+    }
+  }
+
+  function npnpSha512Bytes (msg) {
+    var state = npnpSha512InitState();
+    var len = msg.length;
+    var full = len - (len % 128);
+    var i;
+    for (i = 0; i < full; i += 128) npnpSha512Compress(state, msg, i);
+    var rem = len - full;
+    var tailLen = rem < 112 ? 128 : 256;
+    var tail = new Uint8Array(tailLen);
+    for (i = 0; i < rem; i++) tail[i] = msg[full + i];
+    tail[rem] = 0x80;
+    var bitLen = len * 8;
+    var bitsLo = bitLen >>> 0;
+    var bitsHi = Math.floor(bitLen / 4294967296) >>> 0;
+    tail[tailLen - 8] = (bitsHi >>> 24) & 0xff;
+    tail[tailLen - 7] = (bitsHi >>> 16) & 0xff;
+    tail[tailLen - 6] = (bitsHi >>> 8) & 0xff;
+    tail[tailLen - 5] = bitsHi & 0xff;
+    tail[tailLen - 4] = (bitsLo >>> 24) & 0xff;
+    tail[tailLen - 3] = (bitsLo >>> 16) & 0xff;
+    tail[tailLen - 2] = (bitsLo >>> 8) & 0xff;
+    tail[tailLen - 1] = bitsLo & 0xff;
+    for (i = 0; i < tailLen; i += 128) npnpSha512Compress(state, tail, i);
+    var out = new Uint8Array(64);
+    for (i = 0; i < 8; i++) {
+      var hi = state[i * 2];
+      var lo = state[i * 2 + 1];
+      out[i * 8] = (hi >>> 24) & 0xff;
+      out[i * 8 + 1] = (hi >>> 16) & 0xff;
+      out[i * 8 + 2] = (hi >>> 8) & 0xff;
+      out[i * 8 + 3] = hi & 0xff;
+      out[i * 8 + 4] = (lo >>> 24) & 0xff;
+      out[i * 8 + 5] = (lo >>> 16) & 0xff;
+      out[i * 8 + 6] = (lo >>> 8) & 0xff;
+      out[i * 8 + 7] = lo & 0xff;
+    }
+    return out;
+  }
+
+  var _npnpSha512Pad192 = (function () {
+    var p = new Uint8Array(128);
+    p[64] = 0x80;
+    // 总消息长度 128 + 64 = 192 字节 = 1536 bit = 0x600
+    p[126] = 0x06;
+    return p;
+  })();
+  var _npnpSha512Pad192Tail = _npnpSha512Pad192.subarray(64);
+
+  function npnpHmacSha512 (key, msg) {
+    var k = key.length > 128 ? npnpSha512Bytes(key) : key;
+    var ipad = new Uint8Array(128);
+    var opad = new Uint8Array(128);
+    var i;
+    for (i = 0; i < 128; i++) {
+      var kb = i < k.length ? k[i] : 0;
+      ipad[i] = kb ^ 0x36;
+      opad[i] = kb ^ 0x5c;
+    }
+    var inner = new Uint8Array(128 + msg.length);
+    inner.set(ipad, 0);
+    inner.set(msg, 128);
+    var innerHash = npnpSha512Bytes(inner);
+    var outer = new Uint8Array(192);
+    outer.set(opad, 0);
+    outer.set(innerHash, 128);
+    return npnpSha512Bytes(outer);
+  }
+
+  function npnpHmacSha512Prepare (key) {
+    var k = key.length > 128 ? npnpSha512Bytes(key) : key;
+    var ipad = new Uint8Array(128);
+    var opad = new Uint8Array(128);
+    for (var i = 0; i < 128; i++) {
+      var kb = i < k.length ? k[i] : 0;
+      ipad[i] = kb ^ 0x36;
+      opad[i] = kb ^ 0x5c;
+    }
+    var inner = npnpSha512InitState();
+    npnpSha512Compress(inner, ipad, 0);
+    var outer = npnpSha512InitState();
+    npnpSha512Compress(outer, opad, 0);
+    return { inner: inner, outer: outer };
+  }
+
+  function npnpHmacSha512Prepared64 (prep, msg, out, scratch) {
+    // 内层：ipad 块（预计算）+ 第二个块（64 字节消息 + 0x80 填充 + 192 字节长度）
+    var block = scratch.block;
+    block.set(msg, 0);
+    block.set(_npnpSha512Pad192Tail, 64);
+    var st = scratch.inner;
+    st.set(prep.inner);
+    npnpSha512Compress(st, block, 0);
+    var digest = scratch.digest;
+    for (var i = 0; i < 8; i++) {
+      var hi = st[i * 2];
+      var lo = st[i * 2 + 1];
+      digest[i * 8] = (hi >>> 24) & 0xff;
+      digest[i * 8 + 1] = (hi >>> 16) & 0xff;
+      digest[i * 8 + 2] = (hi >>> 8) & 0xff;
+      digest[i * 8 + 3] = hi & 0xff;
+      digest[i * 8 + 4] = (lo >>> 24) & 0xff;
+      digest[i * 8 + 5] = (lo >>> 16) & 0xff;
+      digest[i * 8 + 6] = (lo >>> 8) & 0xff;
+      digest[i * 8 + 7] = lo & 0xff;
+    }
+    // 外层：opad 块（预计算）+ 第二个块（64 字节摘要 + 0x80 填充 + 192 字节长度）
+    block.set(digest, 0);
+    block.set(_npnpSha512Pad192Tail, 64);
+    var ost = scratch.outer;
+    ost.set(prep.outer);
+    npnpSha512Compress(ost, block, 0);
+    for (var j = 0; j < 8; j++) {
+      var ohi = ost[j * 2];
+      var olo = ost[j * 2 + 1];
+      out[j * 8] = (ohi >>> 24) & 0xff;
+      out[j * 8 + 1] = (ohi >>> 16) & 0xff;
+      out[j * 8 + 2] = (ohi >>> 8) & 0xff;
+      out[j * 8 + 3] = ohi & 0xff;
+      out[j * 8 + 4] = (olo >>> 24) & 0xff;
+      out[j * 8 + 5] = (olo >>> 16) & 0xff;
+      out[j * 8 + 6] = (olo >>> 8) & 0xff;
+      out[j * 8 + 7] = olo & 0xff;
+    }
+    return out;
+  }
+
+  function npnpPbkdf2Sha512 (passwordBytes, salt, iterations, keyLen) {
+    var prep = npnpHmacSha512Prepare(passwordBytes);
+    var first = new Uint8Array(salt.length + 4);
+    first.set(salt, 0);
+    first[salt.length] = 0;
+    first[salt.length + 1] = 0;
+    first[salt.length + 2] = 0;
+    first[salt.length + 3] = 1;
+    var u = npnpHmacSha512(passwordBytes, first);
+    var t = new Uint8Array(u);
+    var next = new Uint8Array(64);
+    var scratch = {
+      inner: new Uint32Array(16),
+      outer: new Uint32Array(16),
+      digest: new Uint8Array(64),
+      block: new Uint8Array(128)
+    };
+    for (var i = 1; i < iterations; i++) {
+      npnpHmacSha512Prepared64(prep, u, next, scratch);
+      var tmp = u;
+      u = next;
+      next = tmp;
+      for (var j = 0; j < 64; j++) t[j] ^= u[j];
+    }
+    return t.slice(0, keyLen);
+  }
+
+  /* -------- 纯 JS 兜底：AES-256-GCM -------- */
+  var _npnpAesSbox = (function () {
+    var sbox = new Uint8Array(256);
+    var p = 1;
+    var q = 1;
+    var x;
+    do {
+      p = (p ^ (p << 1) ^ ((p & 0x80) ? 0x1B : 0)) & 0xFF;
+      q ^= q << 1;
+      q ^= q << 2;
+      q ^= q << 4;
+      q &= 0xFF;
+      if (q & 0x80) q ^= 0x09;
+      x = (q ^ ((q << 1) | (q >>> 7)) ^ ((q << 2) | (q >>> 6)) ^
+        ((q << 3) | (q >>> 5)) ^ ((q << 4) | (q >>> 4))) & 0xFF;
+      sbox[p] = (x ^ 0x63) & 0xFF;
+    } while (p !== 1);
+    sbox[0] = 0x63;
+    return sbox;
+  })();
+
+  function npnpAesXtime (x) {
+    return ((x << 1) ^ ((x & 0x80) ? 0x1B : 0)) & 0xFF;
+  }
+
+  function npnpAes256ExpandKey (key) {
+    var rk = new Uint8Array(240);
+    rk.set(key, 0);
+    var rcon = 0x01;
+    var bytes = 32;
+    var temp = new Uint8Array(4);
+    while (bytes < 240) {
+      temp[0] = rk[bytes - 4];
+      temp[1] = rk[bytes - 3];
+      temp[2] = rk[bytes - 2];
+      temp[3] = rk[bytes - 1];
+      if (bytes % 32 === 0) {
+        var t0 = temp[0];
+        temp[0] = _npnpAesSbox[temp[1]] ^ rcon;
+        temp[1] = _npnpAesSbox[temp[2]];
+        temp[2] = _npnpAesSbox[temp[3]];
+        temp[3] = _npnpAesSbox[t0];
+        rcon = npnpAesXtime(rcon);
+      } else if (bytes % 32 === 16) {
+        temp[0] = _npnpAesSbox[temp[0]];
+        temp[1] = _npnpAesSbox[temp[1]];
+        temp[2] = _npnpAesSbox[temp[2]];
+        temp[3] = _npnpAesSbox[temp[3]];
+      }
+      for (var i = 0; i < 4; i++) {
+        rk[bytes] = rk[bytes - 32] ^ temp[i];
+        bytes++;
+      }
+    }
+    return rk;
+  }
+
+  var _npnpAesS = new Uint8Array(16);
+  var _npnpAesT = new Uint8Array(16);
+
+  function npnpAes256EncryptBlock (rk, input, out) {
+    var s = _npnpAesS;
+    var t = _npnpAesT;
+    var i;
+    for (i = 0; i < 16; i++) s[i] = input[i] ^ rk[i];
+    var round;
+    var r;
+    var c;
+    for (round = 1; round <= 13; round++) {
+      // SubBytes + ShiftRows
+      for (r = 0; r < 4; r++) {
+        for (c = 0; c < 4; c++) {
+          t[r + (c << 2)] = _npnpAesSbox[s[r + (((c + r) & 3) << 2)]];
+        }
+      }
+      // MixColumns + AddRoundKey
+      var base = round << 4;
+      for (c = 0; c < 4; c++) {
+        var o = c << 2;
+        var a0 = t[o];
+        var a1 = t[o + 1];
+        var a2 = t[o + 2];
+        var a3 = t[o + 3];
+        var u = a0 ^ a1 ^ a2 ^ a3;
+        s[o] = a0 ^ u ^ npnpAesXtime(a0 ^ a1) ^ rk[base + o];
+        s[o + 1] = a1 ^ u ^ npnpAesXtime(a1 ^ a2) ^ rk[base + o + 1];
+        s[o + 2] = a2 ^ u ^ npnpAesXtime(a2 ^ a3) ^ rk[base + o + 2];
+        s[o + 3] = a3 ^ u ^ npnpAesXtime(a3 ^ a0) ^ rk[base + o + 3];
+      }
+    }
+    // 最终轮（无 MixColumns）
+    for (r = 0; r < 4; r++) {
+      for (c = 0; c < 4; c++) {
+        t[r + (c << 2)] = _npnpAesSbox[s[r + (((c + r) & 3) << 2)]];
+      }
+    }
+    for (i = 0; i < 16; i++) out[i] = t[i] ^ rk[224 + i];
+  }
+
+  var _npnpGhashOut = new Uint32Array(4);
+
+  function npnpGhashMul (x0, x1, x2, x3, y0, y1, y2, y3) {
+    var z0 = 0, z1 = 0, z2 = 0, z3 = 0;
+    var v0 = y0 >>> 0, v1 = y1 >>> 0, v2 = y2 >>> 0, v3 = y3 >>> 0;
+    for (var wi = 0; wi < 4; wi++) {
+      var xw = wi === 0 ? x0 : (wi === 1 ? x1 : (wi === 2 ? x2 : x3));
+      for (var b = 31; b >= 0; b--) {
+        if ((xw >>> b) & 1) {
+          z0 ^= v0; z1 ^= v1; z2 ^= v2; z3 ^= v3;
+        }
+        var lsb = v3 & 1;
+        v3 = (v3 >>> 1) | (v2 << 31);
+        v2 = (v2 >>> 1) | (v1 << 31);
+        v1 = (v1 >>> 1) | (v0 << 31);
+        v0 = (v0 >>> 1) ^ (lsb ? 0xe1000000 : 0);
+      }
+    }
+    _npnpGhashOut[0] = z0 >>> 0;
+    _npnpGhashOut[1] = z1 >>> 0;
+    _npnpGhashOut[2] = z2 >>> 0;
+    _npnpGhashOut[3] = z3 >>> 0;
+    return _npnpGhashOut;
+  }
+
+  function npnpGhashBytes (h, data) {
+    var y0 = 0, y1 = 0, y2 = 0, y3 = 0;
+    var len = data.length;
+    var pos = 0;
+    while (pos < len) {
+      var b0 = 0, b1 = 0, b2 = 0, b3 = 0;
+      var end = Math.min(pos + 16, len);
+      var p;
+      for (p = pos; p < end; p++) {
+        var shift = 24 - ((p - pos) & 3) * 8;
+        var byte = data[p];
+        var idx = (p - pos) >> 2;
+        if (idx === 0) b0 |= byte << shift;
+        else if (idx === 1) b1 |= byte << shift;
+        else if (idx === 2) b2 |= byte << shift;
+        else b3 |= byte << shift;
+      }
+      var m = npnpGhashMul(y0 ^ b0, y1 ^ b1, y2 ^ b2, y3 ^ b3, h[0], h[1], h[2], h[3]);
+      y0 = m[0]; y1 = m[1]; y2 = m[2]; y3 = m[3];
+      pos += 16;
+    }
+    var bitLen = len * 8;
+    var lenLo = bitLen >>> 0;
+    var lenHi = Math.floor(bitLen / 4294967296) >>> 0;
+    var m2 = npnpGhashMul(y0, y1, y2 ^ lenHi, y3 ^ lenLo, h[0], h[1], h[2], h[3]);
+    return new Uint32Array([m2[0], m2[1], m2[2], m2[3]]);
+  }
+
+  function npnpAes256GcmEncrypt (key, iv, plaintext) {
+    var rk = npnpAes256ExpandKey(key);
+    var hBytes = new Uint8Array(16);
+    npnpAes256EncryptBlock(rk, new Uint8Array(16), hBytes);
+    var h = [
+      ((hBytes[0] << 24) | (hBytes[1] << 16) | (hBytes[2] << 8) | hBytes[3]) >>> 0,
+      ((hBytes[4] << 24) | (hBytes[5] << 16) | (hBytes[6] << 8) | hBytes[7]) >>> 0,
+      ((hBytes[8] << 24) | (hBytes[9] << 16) | (hBytes[10] << 8) | hBytes[11]) >>> 0,
+      ((hBytes[12] << 24) | (hBytes[13] << 16) | (hBytes[14] << 8) | hBytes[15]) >>> 0
+    ];
+    var j0 = new Uint8Array(16);
+    j0.set(iv, 0);
+    j0[15] = 1;
+    var ctr = new Uint8Array(j0);
+    var ks = new Uint8Array(16);
+    var ciphertext = new Uint8Array(plaintext.length);
+    var pos = 0;
+    while (pos < plaintext.length) {
+      var c = 15;
+      while (c >= 12) {
+        ctr[c] = (ctr[c] + 1) & 0xff;
+        if (ctr[c] !== 0) break;
+        c--;
+      }
+      npnpAes256EncryptBlock(rk, ctr, ks);
+      var n = Math.min(16, plaintext.length - pos);
+      for (var i = 0; i < n; i++) ciphertext[pos + i] = plaintext[pos + i] ^ ks[i];
+      pos += n;
+    }
+    var g = npnpGhashBytes(h, ciphertext);
+    npnpAes256EncryptBlock(rk, j0, ks);
+    var tag = new Uint8Array(16);
+    for (var j = 0; j < 4; j++) {
+      var w = g[j];
+      tag[j * 4] = ((w >>> 24) & 0xff) ^ ks[j * 4];
+      tag[j * 4 + 1] = ((w >>> 16) & 0xff) ^ ks[j * 4 + 1];
+      tag[j * 4 + 2] = ((w >>> 8) & 0xff) ^ ks[j * 4 + 2];
+      tag[j * 4 + 3] = (w & 0xff) ^ ks[j * 4 + 3];
+    }
+    return { ciphertext: ciphertext, tag: tag };
+  }
+
+  function npnpAes256GcmDecrypt (key, iv, ciphertext, tag) {
+    var rk = npnpAes256ExpandKey(key);
+    var hBytes = new Uint8Array(16);
+    npnpAes256EncryptBlock(rk, new Uint8Array(16), hBytes);
+    var h = [
+      ((hBytes[0] << 24) | (hBytes[1] << 16) | (hBytes[2] << 8) | hBytes[3]) >>> 0,
+      ((hBytes[4] << 24) | (hBytes[5] << 16) | (hBytes[6] << 8) | hBytes[7]) >>> 0,
+      ((hBytes[8] << 24) | (hBytes[9] << 16) | (hBytes[10] << 8) | hBytes[11]) >>> 0,
+      ((hBytes[12] << 24) | (hBytes[13] << 16) | (hBytes[14] << 8) | hBytes[15]) >>> 0
+    ];
+    var j0 = new Uint8Array(16);
+    j0.set(iv, 0);
+    j0[15] = 1;
+    var g = npnpGhashBytes(h, ciphertext);
+    var ks = new Uint8Array(16);
+    npnpAes256EncryptBlock(rk, j0, ks);
+    var expected = new Uint8Array(16);
+    for (var j = 0; j < 4; j++) {
+      var w = g[j];
+      expected[j * 4] = ((w >>> 24) & 0xff) ^ ks[j * 4];
+      expected[j * 4 + 1] = ((w >>> 16) & 0xff) ^ ks[j * 4 + 1];
+      expected[j * 4 + 2] = ((w >>> 8) & 0xff) ^ ks[j * 4 + 2];
+      expected[j * 4 + 3] = (w & 0xff) ^ ks[j * 4 + 3];
+    }
+    var diff = 0;
+    for (var i = 0; i < 16; i++) diff |= expected[i] ^ tag[i];
+    if (diff !== 0) throw new Error('Wrong password or corrupted file');
+    var ctr = new Uint8Array(j0);
+    var plaintext = new Uint8Array(ciphertext.length);
+    var pos = 0;
+    while (pos < ciphertext.length) {
+      var c = 15;
+      while (c >= 12) {
+        ctr[c] = (ctr[c] + 1) & 0xff;
+        if (ctr[c] !== 0) break;
+        c--;
+      }
+      npnpAes256EncryptBlock(rk, ctr, ks);
+      var n = Math.min(16, ciphertext.length - pos);
+      for (var k = 0; k < n; k++) plaintext[pos + k] = ciphertext[pos + k] ^ ks[k];
+      pos += n;
+    }
+    return plaintext;
+  }
+
+  /* -------- WebCrypto 主路径 + 纯 JS 兜底 -------- */
+  async function npnpDeriveKeyWebCrypto (subtle, password, salt, usages) {
+    var baseKey = await subtle.importKey('raw', npnpUtf8(password), { name: 'PBKDF2' }, false, ['deriveKey']);
+    return await subtle.deriveKey({
+      name: 'PBKDF2',
+      salt: salt,
+      iterations: NPNP_ITERATIONS,
+      hash: 'SHA-512'
+    }, baseKey, { name: 'AES-GCM', length: 256 }, false, usages);
+  }
+
+  async function npnpDecryptBytes (data, password) {
+    var bytes = npnpToBytes(data);
+    if (bytes.length < NPNP_HEADER_LENGTH || !npnpHasMagic(bytes)) {
+      throw new Error('Not a valid .npnp file');
+    }
+    var salt = bytes.slice(5, 5 + NPNP_SALT_LENGTH);
+    var iv = bytes.slice(5 + NPNP_SALT_LENGTH, 5 + NPNP_SALT_LENGTH + NPNP_IV_LENGTH);
+    var tag = bytes.slice(5 + NPNP_SALT_LENGTH + NPNP_IV_LENGTH, NPNP_HEADER_LENGTH);
+    var ciphertext = bytes.slice(NPNP_HEADER_LENGTH);
+
+    var subtle = npnpGetSubtle();
+    if (subtle) {
+      try {
+        var key = await npnpDeriveKeyWebCrypto(subtle, password, salt, ['decrypt']);
+        var combined = new Uint8Array(ciphertext.length + tag.length);
+        combined.set(ciphertext, 0);
+        combined.set(tag, ciphertext.length);
+        var plain = await subtle.decrypt({ name: 'AES-GCM', iv: iv, tagLength: 128 }, key, combined);
+        return new Uint8Array(plain);
+      } catch (e) {
+        // AES-GCM 认证失败统一抛 OperationError（密码错误或文件损坏）；
+        // 其余错误（算法不支持等）交给纯 JS 兜底实现再试。
+        if (e && e.name === 'OperationError') {
+          throw new Error('Wrong password or corrupted file');
+        }
+        subtle = null;
+      }
+    }
+    var keyBytes = npnpPbkdf2Sha512(npnpUtf8(password), salt, NPNP_ITERATIONS, 32);
+    try {
+      return npnpAes256GcmDecrypt(keyBytes, iv, ciphertext, tag);
+    } catch (_e2) {
+      throw new Error('Wrong password or corrupted file');
+    }
+  }
+
+  async function npnpEncryptBytes (data, password) {
+    var plain = npnpToBytes(data);
+    var salt = npnpRandomBytes(NPNP_SALT_LENGTH);
+    var iv = npnpRandomBytes(NPNP_IV_LENGTH);
+    var ciphertext = null;
+    var tag = null;
+    var subtle = npnpGetSubtle();
+    if (subtle) {
+      try {
+        var key = await npnpDeriveKeyWebCrypto(subtle, password, salt, ['encrypt']);
+        var combined = new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv: iv, tagLength: 128 }, key, plain));
+        if (combined.length < 16) throw new Error('encrypt failed');
+        ciphertext = combined.subarray(0, combined.length - 16);
+        tag = combined.subarray(combined.length - 16);
+      } catch (_e) {
+        // 任意 WebCrypto 失败都回退纯 JS 实现，保证加密保存可用
+        subtle = null;
+      }
+    }
+    if (!subtle) {
+      var keyBytes = npnpPbkdf2Sha512(npnpUtf8(password), salt, NPNP_ITERATIONS, 32);
+      var result = npnpAes256GcmEncrypt(keyBytes, iv, plain);
+      ciphertext = result.ciphertext;
+      tag = result.tag;
+    }
+    var out = new Uint8Array(NPNP_HEADER_LENGTH + ciphertext.length);
+    out[0] = 0x4E;
+    out[1] = 0x50;
+    out[2] = 0x4E;
+    out[3] = 0x50;
+    out[4] = 0x01;
+    out.set(salt, 5);
+    out.set(iv, 5 + NPNP_SALT_LENGTH);
+    out.set(tag, 5 + NPNP_SALT_LENGTH + NPNP_IV_LENGTH);
+    out.set(ciphertext, NPNP_HEADER_LENGTH);
+    return out;
+  }
+
   /* ------------------------ 环境兜底：mediaDevices ------------------------ */
   if (!global.navigator.mediaDevices) {
     try {
@@ -79,9 +734,10 @@
   var handleMap = new Map();     // id -> FileSystemFileHandle
   var writableMap = new Map();   // id -> 可写流
   var pendingFileMap = new Map();
+  var encryptedDataMap = new Map(); // id -> .npnp 密文字节（供 decryptNpnpFile 反复尝试密码）
 
   var FILE_OPEN_ACCEPTS = [
-    { description: '项目文件', accept: { 'application/json': ['.sb3', '.np1', '.viewsb3', '.sb2', '.sb'] } },
+    { description: '项目文件', accept: { 'application/json': ['.sb3', '.np1', '.npnp', '.viewsb3', '.sb2', '.sb'] } },
     { description: '所有文件', accept: { '*/*': ['*'] } }
   ];
 
@@ -139,10 +795,6 @@
         var handles = await global.showOpenFilePicker({ types: FILE_OPEN_ACCEPTS, multiple: false });
         if (handles && handles.length) {
           var file = await handles[0].getFile();
-          if (/\.npnp$/i.test(file.name || '')) {
-            if (NW.util && NW.util.toast) NW.util.toast('鸿蒙版暂不支持 .npnp 加密项目，请改用 .sb3 / .np1 / .viewsb3');
-            return null;
-          }
           var id = 'file-' + (++fileSeq);
           fileMap.set(id, file);
           handleMap.set(id, handles[0]);
@@ -161,15 +813,10 @@
     return new Promise(function (resolve) {
       var input = global.document.createElement('input');
       input.type = 'file';
-      input.accept = '.sb3,.np1,.viewsb3,.sb2,.sb';
+      input.accept = '.sb3,.np1,.npnp,.viewsb3,.sb2,.sb';
       input.addEventListener('change', function () {
         var file = input.files && input.files[0];
         if (!file) {
-          resolve(null);
-          return;
-        }
-        if (/\.npnp$/i.test(file.name || '')) {
-          if (NW.util && NW.util.toast) NW.util.toast('鸿蒙版暂不支持 .npnp 加密项目，请改用 .sb3 / .np1 / .viewsb3');
           resolve(null);
           return;
         }
@@ -202,23 +849,80 @@
     return { id: downloadId, name: name };
   };
 
+  var showEncryptedSaveFilePicker = async function (suggestedName) {
+    var base = String(suggestedName || 'project');
+    var name = /\.npnp$/i.test(base) ? base : base + '.npnp';
+    if (global.showSaveFilePicker) {
+      try {
+        var handle = await global.showSaveFilePicker({
+          suggestedName: name,
+          types: [{ description: 'NeoWarp 加密项目', accept: { 'application/octet-stream': ['.npnp'] } }]
+        });
+        var id = 'save-' + (++fileSeq);
+        handleMap.set(id, handle);
+        return { id: id, name: handle.name || name };
+      } catch (error) {
+        if (error && error.name === 'AbortError') return null;
+      }
+    }
+    // 兜底：下载模式
+    var downloadId = 'save-' + (++fileSeq);
+    handleMap.set(downloadId, { __downloadMode: true, name: name });
+    return { id: downloadId, name: name };
+  };
+
+  async function encryptAndSave (id, data, password) {
+    var handle = handleMap.get(id);
+    if (!handle) throw new Error('保存目标不存在');
+    if (typeof password !== 'string' || password.length === 0) throw new Error('密码不能为空');
+    var encrypted = await npnpEncryptBytes(data, password);
+    var writable = await handle.createWritable();
+    await writable.write(encrypted);
+    await writable.close();
+  }
+
+  async function decryptNpnpFile (id, password) {
+    var encrypted = encryptedDataMap.get(id);
+    if (!encrypted) {
+      var file = fileMap.get(id);
+      if (file) {
+        encrypted = new Uint8Array(await file.arrayBuffer());
+        encryptedDataMap.set(id, encrypted);
+      }
+    }
+    if (!encrypted) throw new Error('加密文件数据不存在');
+    return await npnpDecryptBytes(encrypted, String(password || ''));
+  }
+
   async function getFile (id) {
     if (pendingFileMap.has(id)) {
       var pending = pendingFileMap.get(id);
       pendingFileMap.delete(id);
       var pname = String(pending.name || '');
+      var pbytes = npnpToBytes(pending.buffer);
+      var pEncrypted = isNpnpFile(pname, pbytes);
+      if (pEncrypted) encryptedDataMap.set(id, pbytes);
       return {
-        data: new Uint8Array(pending.buffer),
+        data: pEncrypted ? null : pbytes,
         name: pname,
         type: 'file',
-        isEncrypted: /\.npnp$/i.test(pname),
+        isEncrypted: pEncrypted,
         isViewOnly: !!(pending.viewOnly || /\.viewsb3$/i.test(pname))
       };
     }
     var file = fileMap.get(id);
     if (!file) throw new Error('文件未找到');
     var buffer = await file.arrayBuffer();
-    return { data: new Uint8Array(buffer), name: file.name, type: 'file', isEncrypted: false, isViewOnly: false };
+    var bytes = new Uint8Array(buffer);
+    var encrypted = isNpnpFile(file.name, bytes);
+    if (encrypted) encryptedDataMap.set(id, bytes);
+    return {
+      data: encrypted ? null : bytes,
+      name: file.name,
+      type: 'file',
+      isEncrypted: encrypted,
+      isViewOnly: false
+    };
   }
 
   function startWriteStream (id) {
@@ -967,18 +1671,48 @@
     });
   })();
 
+  /* GUI 的加密保存 / 打开密码框从 EditorPreload.setLocale(locale).strings 取文案，
+     空对象会把弹窗默认文案覆盖成 undefined，这里补齐中英文（对应桌面版 l10n）。 */
+  var EDITOR_LOCALE_STRINGS = {
+    zh: {
+      'prompt.ok': '确定',
+      'prompt.cancel': '取消',
+      'encrypted-save.title': '加密保存',
+      'encrypted-save.title-label': '标题',
+      'encrypted-save.password-label': '密码',
+      'encrypted-save.confirm-password-label': '确认密码',
+      'encrypted-save.save-button': '加密并保存',
+      'encrypted-save.cancel-button': '取消',
+      'encrypted-save.password-mismatch': '两次输入的密码不一致',
+      'encrypted-save.empty-password': '密码不能为空',
+      'encrypted-save.empty-title': '标题不能为空',
+      'encrypted-save.wrong-password': '密码错误，请重试。',
+      'encrypted-save.ok-button': '确定'
+    },
+    en: {
+      'prompt.ok': 'OK',
+      'prompt.cancel': 'Cancel',
+      'encrypted-save.title': 'Encrypted Save',
+      'encrypted-save.title-label': 'Title',
+      'encrypted-save.password-label': 'Password',
+      'encrypted-save.confirm-password-label': 'Confirm Password',
+      'encrypted-save.save-button': 'Encrypt & Save',
+      'encrypted-save.cancel-button': 'Cancel',
+      'encrypted-save.password-mismatch': 'Passwords do not match',
+      'encrypted-save.empty-password': 'Password cannot be empty',
+      'encrypted-save.empty-title': 'Title cannot be empty',
+      'encrypted-save.wrong-password': 'Wrong password. Please try again.',
+      'encrypted-save.ok-button': 'OK'
+    }
+  };
+
   var EditorPreload = {
     /* ---- 基础 ---- */
     isInitiallyFullscreen: () => false,
     getInitialFile: () => storage.takePendingFile().then(function (pending) {
       if (!pending || !pending.buffer) return null;
-      // .npnp 是 NeoWarp 桌面端的密码加密格式，鸿蒙版尚无解密实现。
-      // 直接喂给 vm.loadProject 会把密文当 JSON/ZIP 解析，产生
-      // "Unexpected token '+' ... is not valid JSON"。这里明确拦截并提示。
-      if (/\.npnp$/i.test(String(pending.name || ''))) {
-        if (NW.util && NW.util.toast) NW.util.toast('鸿蒙版暂不支持 .npnp 加密项目，请用 .sb3 / .np1 / .viewsb3');
-        return null;
-      }
+      // .npnp 加密项目由 GUI 密码框 + EditorPreload.decryptNpnpFile 解密后加载，
+      // 这里照常返回 id，不再拦截。
       // 0.0.7 校验：接收历史里可能残留 0B / 损坏的 sb3（传输中断留下）。
       // 空 zip 里没有 project.json，GUI 的 fixJSON 会对空串 JSON.parse('') 抛
       // "Unexpected end of JSON input"。这里在喂给 vm.loadProject 前拦截：
@@ -1013,15 +1747,19 @@
     closedFile: () => {},
     showOpenFilePicker: showOpenFilePicker,
     showSaveFilePicker: showSaveFilePicker,
-    showEncryptedSaveFilePicker: showSaveFilePicker,
+    showEncryptedSaveFilePicker: showEncryptedSaveFilePicker,
     showViewsb3SaveFilePicker: showSaveFilePicker,
     startWriteStream: startWriteStream,
 
-    encryptAndSave: async () => { throw new Error('网页版暂不支持加密保存（.npnp）'); },
-    decryptNpnpFile: async () => { throw new Error('鸿蒙版暂不支持 .npnp 加密项目，请改用 .sb3 / .np1 / .viewsb3'); },
+    encryptAndSave: encryptAndSave,
+    decryptNpnpFile: decryptNpnpFile,
     encryptAndSaveViewsb3: async () => { throw new Error('网页版暂不支持只读分享（.viewsb3）'); },
 
-    setLocale: () => ({ strings: {} }),
+    setLocale: (locale) => {
+      var lang = String(locale || '').toLowerCase();
+      var strings = lang.indexOf('zh') === 0 ? EDITOR_LOCALE_STRINGS.zh : EDITOR_LOCALE_STRINGS.en;
+      return { strings: strings };
+    },
     /* 未保存更改标记：gui 每次工程状态变化时调用；保存成功由桥接层清除。
        平板端返回条据此弹出「未保存更改」确认框 */
     setChanged: (changed) => {

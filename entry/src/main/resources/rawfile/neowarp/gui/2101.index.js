@@ -1,1 +1,1 @@
-"use strict";(self.webpackChunkneowarp=self.webpackChunkneowarp||[]).push([[2101],{28509(s,e,n){async function r(s){s.addon.tab.traps.vm.setCompilerOptions({enabled:!1})}n.r(e),n.d(e,{resources:()=>a}),n.dn(r);const a={"userscript.js":r}}}]);
+"use strict";(self.webpackChunkneowarp=self.webpackChunkneowarp||[]).push([[2101],{28509(e,s,n){async function r(e){let{addon:s}=e;s.tab.traps.vm.setCompilerOptions({enabled:!1})}n.r(s),n.d(s,{resources:()=>t}),n.dn(r);const t={"userscript.js":r}}}]);

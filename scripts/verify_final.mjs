@@ -935,17 +935,23 @@ add('0.0.20：Scratch 接续按钮真实点击链路修复',
   editorShim20.includes("new URL('../handoff/handoff-qr.html', global.location.href).href"),
   '上游 handleHandoff 补 autobind 并直连 shim；编辑器顶层方向框直接调原生桥，不再依赖 props/promptAction');
 
-/* ================= 项目加载：.npnp 不支持时明确拦截 ================= */
+/* ================= 项目加载：.npnp 密码解密 / 加密保存 ================= */
 const bridgeSrc21 = fs.readFileSync(`${RW}/assets/harmony-bridge.js`, 'utf8');
 const editorShim21 = fs.readFileSync(`${RW}/assets/shims/editor.js`, 'utf8');
 
-add('项目加载：.npnp 不进 JSON 解析且 .viewsb3 标记只读',
-  bridgeSrc21.includes("if (/\\.npnp$/i.test(pending.name))") &&
+add('项目加载：.npnp 走密码解密（桌面同算法）且 .viewsb3 标记只读',
+  !bridgeSrc21.includes("if (/\\.npnp$/i.test(pending.name))") &&
   bridgeSrc21.includes("viewOnly: /\\.viewsb3$/i.test(pending.name)") &&
-  editorShim21.includes("if (/\\.npnp$/i.test(String(pending.name || '')))") &&
-  editorShim21.includes("isViewOnly: !!(pending.viewOnly || /\\.viewsb3$/i.test(pname))") &&
-  !editorShim21.includes("'application/json': ['.sb3', '.np1', '.npnp'"),
-  '密文 npnp 不写 pending DB 并提示；viewsb3 带 isViewOnly，避免密文当 JSON 解析报错');
+  editorShim21.includes("accept: { 'application/json': ['.sb3', '.np1', '.npnp', '.viewsb3', '.sb2', '.sb'] }") &&
+  editorShim21.includes('var NPNP_ITERATIONS = 100000;') &&
+  editorShim21.includes("hash: 'SHA-512'") &&
+  editorShim21.includes("throw new Error('Wrong password or corrupted file')") &&
+  editorShim21.includes('decryptNpnpFile: decryptNpnpFile') &&
+  editorShim21.includes('encryptAndSave: encryptAndSave') &&
+  editorShim21.includes('showEncryptedSaveFilePicker: showEncryptedSaveFilePicker') &&
+  editorShim21.includes('isEncrypted: pEncrypted') &&
+  editorShim21.includes("isViewOnly: !!(pending.viewOnly || /\\.viewsb3$/i.test(pname))"),
+  'npnp 密文经 getFile isEncrypted → GUI 密码框 → decryptNpnpFile；加密保存走 showEncryptedSaveFilePicker + encryptAndSave');
 
 /* ================= 接续 sb3：TurboWarp 压缩 project.json 解压 ================= */
 const guiHtmlSrc22 = fs.readFileSync(`${RW}/gui/gui.html`, 'utf8');
@@ -1570,6 +1576,38 @@ add('0.0.39⑦：主页「NeoWarp」标题下不显示版本号（brand-version 
         crypto.createHash('sha256').update(fs.readFileSync(`${RW}/index.html`)).digest('hex');
   })(),
   '主页品牌区不再写入/展示版本号胶囊；设置→关于仍显示版本');
+
+/* ================= 0.0.5：同步上游近期更新（AI 扩展加载容错 / tw-extensions 镜像协议 / GUI 重建） ================= */
+const guiIndex40 = fs.readFileSync(`${RW}/gui/index.js`, 'utf8');
+const bridgeEts40 = fs.readFileSync(`${PROJ}/entry/src/main/ets/bridge/HarmonyBridge.ets`, 'utf8');
+const manifest40 = JSON.parse(fs.readFileSync(`${RW}/asset-manifest.json`, 'utf8'));
+const guiSha40 = crypto.createHash('sha256').update(fs.readFileSync(`${RW}/gui/index.js`)).digest('hex');
+
+add('0.0.5①：编辑器 GUI 重建同步上游（AI 扩展加载超时释放 + tw-extensions://./ 镜像 + 扩展未注册即失败）',
+  guiIndex40.includes('__nwExtensionGuardInstalled') &&
+  guiIndex40.includes('Extension loading abandoned after timeout') &&
+  guiIndex40.includes('Scratch.extensions.register was not called') &&
+  guiIndex40.includes('tw-extensions://./') &&
+  guiIndex40.includes('NeoWarpEditor') &&
+  guiIndex40.includes('__nwDecompressProjectJson') &&
+  fs.existsSync(`${RW}/gui/js/extension-worker/extension-worker.0c8da162226e99cde167.js`) &&
+  !fs.existsSync(`${RW}/gui/js/extension-worker/extension-worker.ad47ed9cff70b4737dc5.js`),
+  'scratch-vm 补丁与 desktop-hoc 扩展加载容错进入 GUI bundle；鸿蒙解压补丁保留');
+
+add('0.0.5②：鸿蒙桥拦截 tw-extensions:// 标准协议（本地扩展镜像）',
+  bridgeEts40.includes("url.startsWith('tw-extensions://')") &&
+  bridgeEts40.includes('return this.respondAsset(this.extensionPath(url));'),
+  '上游镜像地址改为 tw-extensions://./<文件> 后仍映射到 rawfile/extensions/**');
+
+add('0.0.5③：资源清单哈希同步（GUI bundle / worker / 静态资源 / 历史漏刷文件）',
+  manifest40.files['gui/index.js'] === guiSha40 &&
+  ['assets/harmony-bridge.js', 'assets/nw-core.js', 'assets/shims/ai-assistant.js',
+   'assets/shims/editor.js', 'assets/shims/extension-editor.js',
+   'extension-editor/extension-editor.js', 'image-editor/index.html']
+    .every(f => manifest40.files[f] === crypto.createHash('sha256').update(fs.readFileSync(`${RW}/${f}`)).digest('hex')) &&
+  manifest40.files['gui/js/extension-worker/extension-worker.0c8da162226e99cde167.js'] !== undefined &&
+  manifest40.files['gui/js/extension-worker/extension-worker.ad47ed9cff70b4737dc5.js'] === undefined,
+  'asset-manifest SHA-256 与文件内容一致（含历史漏刷的 7 个文件）');
 
 // 工具链版本
 const env = { ...process.env, PATH: `${CLI}/bin:${process.env.JAVA_HOME || ''}/bin:${process.env.PATH}` };
