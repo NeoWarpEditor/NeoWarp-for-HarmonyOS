@@ -49,6 +49,22 @@ const ASSET_DIR: string = 'assets';
 
 interface SaveProjectArgs { name: string; data: string; }
 interface SaveAsArgs { name: string; data: string; }
+
+interface SaveSessionArgs {
+  session: string;
+}
+
+interface SaveChunkWriteArgs {
+  session: string;
+  offset: number;
+  data: string;
+}
+
+interface SaveCommitArgs {
+  session: string;
+  name: string;
+  uri: string;
+}
 interface CacheSendFileArgs { name: string; data: string; }
 interface ReadAssetArgs { name: string; }
 /** 项目分析缓存分片写入：data 为 base64，offset 为文件内字节偏移 */
@@ -95,6 +111,7 @@ export interface WindowHost {
   currentSnapshot: () => DeviceSnapshot;
   openExternal: (url: string) => Promise<boolean>;
   setTopColor: (key: string, color: string) => void;
+  isAiAlive: () => boolean;
 }
 
 export class NativeServices {
@@ -141,6 +158,11 @@ export class NativeServices {
       case 'fs.openProject': return await this.openProject();
       case 'fs.saveProject': return await this.saveProject(this.parse<SaveProjectArgs>(argsJson));
       case 'fs.saveAs': return await this.saveAs(this.parse<SaveAsArgs>(argsJson));
+      case 'fs.pickSaveUri': return await this.pickSaveUri(this.parse<SaveCommitArgs>(argsJson));
+      case 'fs.saveChunkBegin': return this.saveChunkBegin(this.parse<SaveSessionArgs>(argsJson));
+      case 'fs.saveChunkWrite': return this.saveChunkWrite(this.parse<SaveChunkWriteArgs>(argsJson));
+      case 'fs.saveCommit': return await this.saveCommit(this.parse<SaveCommitArgs>(argsJson));
+      case 'fs.saveChunkAbort': return this.saveChunkAbort(this.parse<SaveSessionArgs>(argsJson));
       case 'fs.listRecent': return await this.listRecent();
       case 'fs.deleteRecent': return await this.deleteRecent(this.parse<WindowKeyArgs>(argsJson));
       case 'fs.readAsset': return await this.readAsset(this.parse<ReadAssetArgs>(argsJson));
@@ -166,6 +188,7 @@ export class NativeServices {
       case 'window.setTitle': return this.windowSetTitle(this.parse<WindowTitleArgs>(argsJson));
       case 'window.fullscreen': return this.windowFullscreen(this.parse<FullscreenArgs>(argsJson));
       case 'window.has': return this.windowHas(this.parse<WindowKeyArgs>(argsJson));
+      case 'window.aiAlive': return this.windowAiAlive();
       case 'window.topColor': return this.windowTopColor(this.parse<TopColorArgs>(argsJson));
       case 'bus.publish': return this.busPublish(this.parse<BusPublishArgs>(argsJson));
       case 'collab.startHost': return await this.collabStartHost(this.parse<CollabHostArgs>(argsJson));
@@ -299,21 +322,178 @@ export class NativeServices {
     }
   }
 
-  /** 临时文件 + rename，保证断电/崩溃不会留下写一半的项目 */
+  /** 临时文件 + rename，保证断电/崩溃不会留下写一半的项目。
+   *  注意：DocumentViewPicker 返回的 file://docs 授权 URI 只允许写该精确 URI，
+   *  绝不可拼 .tmp 另建文件或 renameSync 到 URI——URI 直接打开写入。 */
   private async atomicWrite(dest: string, data: string): Promise<BridgeEnvelope> {
-    const tmp: string = dest + '.tmp';
+    const isUri: boolean = dest.indexOf('://') >= 0;
+    const target: string = isUri ? dest : dest + '.tmp';
     try {
       const bytes: Uint8Array = this.fromBase64(data);
-      const file = fs.openSync(tmp, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
-      fs.writeSync(file.fd, bytes.buffer);
+      const exact: ArrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+      const file = fs.openSync(target, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+      fs.writeSync(file.fd, exact);
       fs.fsyncSync(file.fd);
       fs.closeSync(file);
-      fs.renameSync(tmp, dest);
+      if (!isUri) fs.renameSync(target, dest);
       return okEnvelope(JSON.stringify({ path: dest, size: bytes.length }));
     } catch (_e) {
-      try { fs.unlinkSync(tmp); } catch (_ignored) { /* no-op */ }
-      return errEnvelope(BRIDGE_ERR_IO, 'atomic write failed');
+      if (!isUri) { try { fs.unlinkSync(target); } catch (_ignored) { /* 忽略 */ } }
+      return errEnvelope(BRIDGE_ERR_IO, isUri ? 'write to uri failed' : 'atomic write failed');
     }
+  }
+
+  /* ===================== 大项目分块保存（绕开 2MB 桥参数限制） ===================== */
+
+  private safeProjectName(name: string): string {
+    let base: string = (name || 'project.sb3').trim();
+    const slash: number = Math.max(base.lastIndexOf('/'), base.lastIndexOf('\\'));
+    if (slash >= 0) base = base.substring(slash + 1);
+    base = base.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_');
+    if (!base || base === '.' || base === '..') base = 'project.sb3';
+    return base.substring(0, 120);
+  }
+
+  private saveSessionSuffix(session: string): string {
+    const s: string = (session || 'default').replace(/[^a-zA-Z0-9_-]/g, '').substring(0, 32);
+    return s.length > 0 ? s : 'default';
+  }
+
+  private saveStagingPath(session: string): string {
+    return `${this.sandbox}/${PROJECT_DIR}/.save-${this.saveSessionSuffix(session)}.part`;
+  }
+
+  /** 另存为立即弹系统保存框，返回用户授权的 URI（用户取消返回 cancelled:true） */
+  private async pickSaveUri(args: SaveCommitArgs): Promise<BridgeEnvelope> {
+    try {
+      const safeName: string = this.safeProjectName(args.name);
+      const options = new picker.DocumentSaveOptions();
+      options.newFileNames = [safeName];
+      const viewPicker = new picker.DocumentViewPicker(this.context);
+      const uris: string[] = await viewPicker.save(options);
+      const uri: string = uris && uris.length > 0 ? uris[0] : '';
+      if (uri.length === 0) return okEnvelope('{"cancelled":true}');
+      let displayName: string = this.fileName(uri);
+      try { displayName = decodeURIComponent(displayName); } catch (_e) { /* 保留 */ }
+      if (!displayName || displayName.indexOf('.') < 0) displayName = safeName;
+      return okEnvelope(JSON.stringify({ cancelled: false, uri: uri, name: displayName }));
+    } catch (_e) {
+      return errEnvelope(BRIDGE_ERR_IO, 'open save picker failed');
+    }
+  }
+
+  private saveChunkBegin(args: SaveSessionArgs): BridgeEnvelope {
+    try {
+      this.ensureDir(this.sandbox + '/' + PROJECT_DIR);
+      const path: string = this.saveStagingPath(args.session);
+      const file = fs.openSync(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+      fs.closeSync(file);
+      return okEnvelope('{"begun":true}');
+    } catch (_e) {
+      return errEnvelope(BRIDGE_ERR_IO, 'save chunk begin failed');
+    }
+  }
+
+  private saveChunkWrite(args: SaveChunkWriteArgs): BridgeEnvelope {
+    if (!args || typeof args.data !== 'string' || typeof args.offset !== 'number' || args.offset < 0) {
+      return errEnvelope(BRIDGE_ERR_BAD_ARGS, 'offset/data required');
+    }
+    try {
+      const path: string = this.saveStagingPath(args.session);
+      const bytes: Uint8Array = this.fromBase64(args.data);
+      if (bytes.byteLength === 0) return okEnvelope('{"written":0}');
+      const exact: ArrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+      const file = fs.openSync(path, fs.OpenMode.READ_WRITE);
+      try {
+        // WriteOptions.offset 是文件内写入位置；分片按 Web 端指定 offset 精确落位
+        let written: number = 0;
+        while (written < exact.byteLength) {
+          const view: ArrayBuffer = written === 0 ? exact : exact.slice(written);
+          const n: number = fs.writeSync(file.fd, view, { offset: args.offset + written, length: exact.byteLength - written });
+          if (n <= 0) break;
+          written += n;
+        }
+        if (written !== exact.byteLength) {
+          return errEnvelope(BRIDGE_ERR_IO, 'short write to staging');
+        }
+      } finally {
+        fs.closeSync(file);
+      }
+      return okEnvelope(JSON.stringify({ written: exact.byteLength }));
+    } catch (_e) {
+      return errEnvelope(BRIDGE_ERR_IO, 'save chunk write failed');
+    }
+  }
+
+  /** 把暂存文件流式拷贝到目标 fd（4MB 分块顺序读、顺序写） */
+  private copyStagingToFd(stagingPath: string, destFd: number, size: number): void {
+    const src = fs.openSync(stagingPath, fs.OpenMode.READ_ONLY);
+    try {
+      const chunk: number = 1024 * 1024;
+      let copied: number = 0;
+      while (copied < size) {
+        const want: number = Math.min(chunk, size - copied);
+        const buf: ArrayBuffer = new ArrayBuffer(want);
+        // 不传 offset：顺序读，数据写入 buf 索引 0
+        const n: number = fs.readSync(src.fd, buf, { length: want });
+        if (n <= 0) break;
+        const payload: ArrayBuffer = n === want ? buf : buf.slice(0, n);
+        fs.writeSync(destFd, payload); // 顺序写，文件指针自动推进 n 字节
+        copied += n;
+      }
+      if (copied !== size) throw new Error('incomplete copy');
+    } finally {
+      try { fs.closeSync(src); } catch (_e) { /* 忽略 */ }
+    }
+  }
+
+  private async saveCommit(args: SaveCommitArgs): Promise<BridgeEnvelope> {
+    const staging: string = this.saveStagingPath(args.session);
+    try {
+      if (!fs.accessSync(staging)) return errEnvelope(BRIDGE_ERR_IO, 'staging file missing');
+      const total: number = fs.statSync(staging).size;
+      const safeName: string = this.safeProjectName(args.name);
+      const copyDir: string = this.sandbox + '/' + PROJECT_DIR;
+      this.ensureDir(copyDir);
+      const copyPath: string = `${copyDir}/${safeName}`;
+
+      if (args.uri && args.uri.length > 0) {
+        // 另存为到用户选择的 URI：直接写授权 URI（TRUNC），绝不拼 .tmp
+        const destFile = fs.openSync(args.uri, fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
+        try {
+          this.copyStagingToFd(staging, destFile.fd, total);
+          fs.fsyncSync(destFile.fd);
+        } finally {
+          try { fs.closeSync(destFile); } catch (_e) { /* 忽略 */ }
+        }
+        // 同步一份沙箱副本供「接续」服务器读取（服务器无法读 file://docs URI）
+        try {
+          const tmpCopy: string = copyPath + '.savetmp';
+          fs.copyFileSync(staging, tmpCopy);
+          fs.renameSync(tmpCopy, copyPath);
+          HandoffManager.get().currentFilePath = copyPath;
+        } catch (_c) { /* 副本失败不影响用户已保存文件 */ }
+        try { fs.unlinkSync(staging); } catch (_e) { /* 忽略 */ }
+        await this.pushRecent(safeName, args.uri);
+        return okEnvelope(JSON.stringify({ path: args.uri, name: safeName, size: total }));
+      }
+
+      // 普通保存（内部沙箱）：原子 rename 覆盖同名项目，保证「接续」可发最新内容
+      fs.renameSync(staging, copyPath);
+      HandoffManager.get().currentFilePath = copyPath;
+      await this.pushRecent(safeName, copyPath);
+      return okEnvelope(JSON.stringify({ path: copyPath, name: safeName, size: total }));
+    } catch (_e) {
+      return errEnvelope(BRIDGE_ERR_IO, 'save commit failed');
+    }
+  }
+
+  private saveChunkAbort(args: SaveSessionArgs): BridgeEnvelope {
+    try {
+      const path: string = this.saveStagingPath(args.session);
+      if (fs.accessSync(path)) fs.unlinkSync(path);
+    } catch (_e) { /* 忽略 */ }
+    return okEnvelope('{"aborted":true}');
   }
 
   private async listRecent(): Promise<BridgeEnvelope> {
@@ -625,6 +805,12 @@ export class NativeServices {
     return okEnvelope(exists ? '{"exists":true}' : '{"exists":false}');
   }
 
+  /** NeoWarp AI 会话是否仍在后台保持（编辑器「AI」按钮据此显示） */
+  private windowAiAlive(): BridgeEnvelope {
+    const alive: boolean = this.host !== null && this.host.isAiAlive();
+    return okEnvelope(alive ? '{"alive":true}' : '{"alive":false}');
+  }
+
   /** 平板返回条颜色跟随当页顶部：Web 上报实际渲染的顶部背景色 */
   private windowTopColor(args: TopColorArgs): BridgeEnvelope {
     if (this.host === null) return errEnvelope(BRIDGE_ERR_IO, 'window host not attached');
@@ -726,6 +912,9 @@ export class NativeServices {
 
   private collabEnd(): BridgeEnvelope {
     this.collabEndInternal();
+    // 通知本机编辑器与协作窗口退出协作状态（协议 v3 6.3/7.2：isCollaborating=false 后忽略远程更新）
+    const ended: Record<string, Object> = { 'reason': 'host-ended' };
+    this.emitCollab('collaboration-ended', ended);
     return okEnvelope('{"ended":true}');
   }
 
@@ -847,6 +1036,9 @@ export class NativeServices {
       this.collabClient.leave();
       this.collabClient = null;
     }
+    // 主动退出时广播 left，让编辑器窗口复位 isCollaborating（原生主动 leave 不触发 onDisconnected）
+    const d: Record<string, Object> = { 'reason': 'left' };
+    this.emitCollab('left', d);
     return okEnvelope('{"left":true}');
   }
 

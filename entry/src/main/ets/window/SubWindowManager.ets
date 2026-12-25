@@ -72,8 +72,43 @@ export class SubWindowManager implements WindowHost {
   private pageRetries: Map<string, number> = new Map();
   // 平板返回条颜色跟随当页顶部：页面组件注册的回调（key → setter）
   private topColorCallbacks: Map<string, (color: string) => void> = new Map();
+  // NeoWarp AI 进程保持：编辑器页面内常驻的 AI 覆盖层（pageMode）。
+  // 退出 AI 只隐藏 ArkWeb 而不销毁，会话、流式请求与后台任务得以继续；
+  // 点编辑器顶部「AI」按钮再显示原实例，不重建页面。
+  private aiOverlayHost: ((visible: boolean) => void) | null = null;
+  private aiOverlayCreated: boolean = false;
+  private aiOverlayOpen: boolean = false;
 
   private constructor() {}
+
+  /** 当前页面栈中是否有可承载 AI 覆盖层的编辑器页面 */
+  private hasEditorHostPage(): boolean {
+    if (this.pageStack.indexOf('editor') >= 0) {
+      return true;
+    }
+    let found: boolean = false;
+    this.pageLive.forEach((cfg: SubWindowConfig): void => {
+      if (cfg.url.indexOf('gui/') >= 0) {
+        found = true;
+      }
+    });
+    return found;
+  }
+
+  /** 编辑器页面注册/注销 AI 覆盖层宿主 */
+  registerAiOverlayHost(host: ((visible: boolean) => void) | null): void {
+    this.aiOverlayHost = host;
+    if (host === null) {
+      this.aiOverlayCreated = false;
+      this.aiOverlayOpen = false;
+      WindowBus.get().unregister('ai-assistant');
+    }
+  }
+
+  /** AI 会话实例是否仍在（隐藏但存活也算），供编辑器「AI」按钮显示判断 */
+  isAiAlive(): boolean {
+    return this.aiOverlayCreated;
+  }
 
   /** 页面组件注册返回条颜色 setter；页面销毁时注销 */
   registerTopColorSink(key: string, sink: (color: string) => void): void {
@@ -179,6 +214,10 @@ export class SubWindowManager implements WindowHost {
     this.pageRetries.delete(key);
     WindowBus.get().unregister(key);
     this.announceState(key, false);
+    // 编辑器销毁时其内嵌的常驻 AI 覆盖层一并销毁，清掉存活标记避免按钮残留
+    if (key === 'editor') {
+      this.registerAiOverlayHost(null);
+    }
   }
 
   // ── WindowHost ────────────────────────────────────────────────────────
@@ -204,6 +243,17 @@ export class SubWindowManager implements WindowHost {
    *  多次连续调用会进入串行队列，逐页间隔压栈，避免 router.pushUrl 并发/同帧
    *  调用被页面栈保护吞掉导致后一页丢失（点 SOLO 只见编辑器）。 */
   private openAsPage(config: SubWindowConfig): void {
+    // NeoWarp AI 由编辑器打开：在编辑器页面内以常驻覆盖层呈现，
+    // 返回编辑器时仅隐藏，AI 会话与进行中的任务继续保持（点「AI」可恢复）。
+    if (config.key === 'ai-assistant' && this.hasEditorHostPage() &&
+        this.aiOverlayHost !== null) {
+      this.aiOverlayCreated = true;
+      this.aiOverlayOpen = true;
+      this.pageLive.set(config.key, config);
+      this.announceState(config.key, true);
+      this.aiOverlayHost(true);
+      return;
+    }
     if (this.pageStack.indexOf(config.key) >= 0) {
       // 已打开：同一 key 若 URL 变化（如编辑器已开时带协作参数重开）则通知该页重载；
       // 相同 URL 的重复打开直接忽略，避免重复压栈叠加页面。
@@ -316,6 +366,17 @@ export class SubWindowManager implements WindowHost {
   /** 页面模式返回：由页面返回条或 Web 侧 window.close 触发。
    *  返回 true 表示已从原生页面栈中移除；false 表示账本无此页（调用方兜底返回）。 */
   closePage(key: string): boolean {
+    // AI 覆盖层退出：只隐藏编辑器内的 AI ArkWeb，不执行 router.back()，
+    // 保证 AI 会话与任务进程持续运行，点「AI」按钮即可重新显示。
+    if (key === 'ai-assistant' && this.aiOverlayCreated) {
+      this.aiOverlayOpen = false;
+      this.pageLive.delete(key);
+      this.announceState(key, false);
+      if (this.aiOverlayHost !== null) {
+        this.aiOverlayHost(false);
+      }
+      return true;
+    }
     // SOLO 页面是主页连带编辑器一起压栈的（栈形如 Index→editor→solo）。对齐上游
     // 桌面版「关闭 SOLO 即 disposeEditor」的语义：退出 SOLO 把编辑器一并退掉，
     // 直接回到主页，而不是停在 Scratch 编辑器。

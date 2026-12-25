@@ -37,6 +37,17 @@ struct SubWindow {
   // 不可靠，浅色模式下背景变白但字色不刷新，导致白底白字。改由染色回调一次性
   // 计算背景+前景两个 @State，确保同帧刷新。
   @State private barForegroundColor: string = '#ffffff';
+  // 编辑器内常驻的 NeoWarp AI 覆盖层：隐藏而不销毁，保持 AI 会话与任务进程
+  @State private aiVisible: boolean = false;
+  @State private aiBarColor: string = '#000000';
+  @State private aiBarForegroundColor: string = '#ffffff';
+  // 华为文档《@State：组件内状态》：普通类成员变量变化不会触发 UI 重新渲染，
+  // 只有 @State 状态变量改变才会驱动 build/if 分支重建。aiSrc 必须是 @State。
+  @State private aiSrc: string = '';
+  private aiController: webview.WebviewController = new webview.WebviewController();
+  private aiBridge: HarmonyBridge | null = null;
+  private aiTopColorSink: ((color: string) => void) | null = null;
+  private isAiOverlayHostPage: boolean = false;
 
   /** 依据背景色计算对比色：浅色底用深色字，深色底用白字 */
   private computeForeground(color: string): string {
@@ -124,6 +135,40 @@ struct SubWindow {
       this.topColorSink = sink;
       SubWindowManager.get().registerTopColorSink(this.busId, sink);
     }
+    // 编辑器页面承载常驻 AI 覆盖层：打开 AI 时显示、返回编辑器时仅隐藏。
+    // 按 URL 含 gui/ 一并识别，兼容非 'editor' key 打开编辑器的情况。
+    if (this.pageMode && (this.busId === 'editor' || this.src.indexOf('/gui/') >= 0)) {
+      this.isAiOverlayHostPage = true;
+      const self = this;
+      SubWindowManager.get().registerAiOverlayHost((visible: boolean): void => {
+        if (visible) {
+          self.ensureAiOverlay();
+        }
+        self.aiVisible = visible;
+      });
+    }
+  }
+
+  /** 首次打开 AI 时创建常驻覆盖层的 Web 实例（之后只切显隐，不销毁） */
+  private ensureAiOverlay(): void {
+    if (this.aiSrc.length > 0) {
+      return;
+    }
+    // 先准备好桥接与总线注册，再最后写入 @State aiSrc 触发 UI 创建 AI Web，
+    // 保证 Web 首次渲染时 this.aiBridge 已非空、javaScriptProxy 绑定有效实例。
+    const ctx = getContext(this) as common.UIAbilityContext;
+    const services: NativeServices | null = Runtime.get().services;
+    if (services !== null) {
+      this.aiBridge = new HarmonyBridge(this.aiController, ctx, services, Runtime.get().perf);
+    }
+    WindowBus.get().register('ai-assistant', this.aiController);
+    const sink = (color: string): void => {
+      this.aiBarColor = color;
+      this.aiBarForegroundColor = this.computeForeground(color);
+    };
+    this.aiTopColorSink = sink;
+    SubWindowManager.get().registerTopColorSink('ai-assistant', sink);
+    this.aiSrc = VIRTUAL_ORIGIN + '/ai/ai-assistant.html#nwwin=ai-assistant';
   }
 
   /**
@@ -161,8 +206,57 @@ struct SubWindow {
   }
 
   /**
-   * 应用内返回：有未保存更改时先弹确认框。
-   * dirty 标记由 Web 侧维护（编辑器 setChanged / 通用输入监听；保存成功自动清除）。
+   * 执行 Web 侧布尔探针并严格解析。
+   * 华为 ArkWeb 文档规定：前端传到应用侧的 string 会被视为 JSON 格式数据
+   * （JS 返回 "false"，getString() 实际得到 "\"false\""）。旧实现直接拿
+   * getString() 与 'false' 比较，导致三类编辑器无修改退出也必弹保存框，
+   * 且异常时保守弹框进一步放大误报。按华为弹出框规范，弹出框是强干扰控件，
+   * 仅在明确读到 true 时使用；结果为 false 或未就绪一律直接返回。
+   */
+  private evalBool(script: string, done: (value: boolean) => void): void {
+    try {
+      this.controller.runJavaScriptExt(script).then((res: webview.JsMessageExt) => {
+        const errDesc: string | null = res.getErrorDescription();
+        if (errDesc !== null && errDesc.length > 0) {
+          done(false);
+          return;
+        }
+        const type: webview.JsMessageType = res.getType();
+        if (type === webview.JsMessageType.BOOLEAN) {
+          done(res.getBoolean() === true);
+          return;
+        }
+        if (type === webview.JsMessageType.STRING) {
+          const raw: string = res.getString();
+          done(raw === 'true' || raw === '"true"');
+          return;
+        }
+        done(false);
+      }).catch((_e: Object) => { done(false); });
+    } catch (_e) {
+      done(false);
+    }
+  }
+
+  /** SOLO 的 AI 任务尚未结束时，按华为「操作影响 + 二次确定」规范弹确认框 */
+  private confirmSoloTaskRunning(close: () => void): void {
+    const stay: promptAction.Button = { text: '继续等待', color: '#8e8e93' };
+    const back: promptAction.Button = { text: '确定返回', color: '#0a84ff' };
+    const options: promptAction.ShowDialogOptions = {
+      message: '任务仍在进行中，确定要返回么？',
+      buttons: [stay, back]
+    };
+    // 华为文档：showDialog 需经 UIContext.getPromptAction() 获取对象再调用
+    this.getUIContext().getPromptAction().showDialog(options)
+      .then((response: promptAction.ShowDialogSuccessResponse): void => {
+        if (response.index === 1) {
+          close();
+        }
+      }).catch((_e: Object): void => { /* 取消则留在页面 */ });
+  }
+
+  /**
+   * 应用内返回：仅确有未保存更改时弹确认框；SOLO 任务未结束时弹任务确认框。
    */
   private goBack(): void {
     if (!this.pageMode) {
@@ -181,68 +275,59 @@ struct SubWindow {
         }
       }
     };
-    // 非编辑器页面（设置/接续/协作/任务管理器等）没有"未保存"概念，直接返回，
-    // 不跑 dirty 检测、更不弹确认框。
+    // SOLO 退出后后台任务会终止：AI 任务进行中时先确认
+    if (self.busId === 'solo') {
+      this.evalBool(
+        'Boolean(typeof window.__NW_AI_TASK_RUNNING === "function" ? window.__NW_AI_TASK_RUNNING() : false)',
+        (running: boolean): void => {
+          if (!running) {
+            close();
+          } else {
+            self.confirmSoloTaskRunning(close);
+          }
+        }
+      );
+      return;
+    }
+    // 非编辑器页面（设置/接续/协作/任务管理器等）没有"未保存"概念，直接返回
     if (!this.isEditorWindow) {
       close();
       return;
     }
-    // 未保存时弹确认框。检测脚本可能失败，失败一律按「可能有未保存内容」处理，
-    // 绝不因检测异常而直接关闭页面导致代码丢失。
-    const confirmAndMaybeClose = (dirty: boolean): void => {
-      if (!dirty) {
-        close();
-        return;
-      }
-      const save: promptAction.Button = { text: '保存并返回', color: '#0a84ff' };
-      const discard: promptAction.Button = { text: '放弃并返回', color: '#ff453a' };
-      const stay: promptAction.Button = { text: '继续编辑', color: '#8e8e93' };
-      const options: promptAction.ShowDialogOptions = {
-        title: '有未保存的更改',
-        message: '当前内容尚未保存。保存后再返回，或放弃更改直接返回？',
-        buttons: [save, discard, stay]
-      };
-      // 华为文档：showDialog 需经 UIContext.getPromptAction() 获取对象再调用，
-      // 全局 promptAction.showDialog 在异步回调链中可能无法追踪 UIContext。
-      this.getUIContext().getPromptAction().showDialog(options).then((response: promptAction.ShowDialogSuccessResponse) => {
-        if (response.index === 1) {
-          // 放弃并返回
+    // 编辑器：权威脏标记由 Web 页面维护（GUI projectChanged / tab.dirty / docDirty）
+    this.evalBool(
+      'Boolean(typeof window.__NW_HAS_UNSAVED === "function" ? ' +
+      'window.__NW_HAS_UNSAVED() : (window.__NW_DIRTY === true))',
+      (dirty: boolean): void => {
+        if (!dirty) {
           close();
-        } else if (response.index === 0) {
-          // 保存并返回【0.0.17 修复】：
-          // 旧实现派发保存后 600ms 无条件 close，异步写盘 / 新项目保存位置选择器
-          // 来不及完成 → 表现为"点了保存并返回，实际没保存就返回了"。
-          // 新实现：Web 侧 __NW_SAVE_AND_RETURN() 负责在真正保存落盘后自行关闭窗口
-          // （新项目会先弹原生保存位置选择器）。原生此处不再强制关闭，避免中断写入；
-          // 若 Web 侧未能关闭（保存被取消/异常），页面保留、不丢代码。
-          self.controller.runJavaScript(
-            'if (window.__NW_SAVE_AND_RETURN) { window.__NW_SAVE_AND_RETURN(); true; } else { false; }'
-          ).catch((_e: Object) => { /* 保存不可用时保留页面 */ });
+          return;
         }
-        // index===2（继续编辑）：不关闭
-      }).catch((_e: Object) => { /* 取消则留在页面 */ });
-    };
-    try {
-      // 明确返回字符串，避免 JSValue 类型判断的不确定性
-      this.controller.runJavaScriptExt(
-        'String(typeof window.__NW_HAS_UNSAVED === "function" ? ' +
-        'window.__NW_HAS_UNSAVED() : (window.__NW_DIRTY === true))'
-      ).then((res) => {
-        let dirty: boolean = true; // 解析失败时保守处理
-        try {
-          const raw: string = res.getString();
-          dirty = raw !== 'false'; // 只有明确返回 "false" 才视为无未保存内容
-        } catch (_e) {
-          dirty = true;
-        }
-        confirmAndMaybeClose(dirty);
-      }).catch((_e: Object) => {
-        // 检测失败：保守弹框，绝不直接关闭丢代码
-        confirmAndMaybeClose(true);
-      });
-    } catch (_e) {
-      confirmAndMaybeClose(true);
-    }
+        const save: promptAction.Button = { text: '保存并返回', color: '#0a84ff' };
+        const discard: promptAction.Button = { text: '放弃并返回', color: '#ff453a' };
+        const stay: promptAction.Button = { text: '继续编辑', color: '#8e8e93' };
+        const options: promptAction.ShowDialogOptions = {
+          title: '有未保存的更改',
+          message: '当前内容尚未保存。保存后再返回，或放弃更改直接返回？',
+          buttons: [save, discard, stay]
+        };
+        // 华为文档：showDialog 需经 UIContext.getPromptAction() 获取对象再调用，
+        // 全局 promptAction.showDialog 在异步回调链中可能无法追踪 UIContext。
+        self.getUIContext().getPromptAction().showDialog(options).then((response: promptAction.ShowDialogSuccessResponse) => {
+          if (response.index === 1) {
+            // 放弃并返回
+            close();
+          } else if (response.index === 0) {
+            // 保存并返回：Web 侧 __NW_SAVE_AND_RETURN() 在真正落盘后自行关闭窗口
+            // （新项目会先弹原生保存位置选择器），原生不再强制关闭以免中断写入。
+            self.controller.runJavaScript(
+              'if (window.__NW_SAVE_AND_RETURN) { window.__NW_SAVE_AND_RETURN(); true; } else { false; }'
+            ).catch((_e: Object) => { /* 保存不可用时保留页面 */ });
+          }
+          // index===2（继续编辑）：不关闭
+        }).catch((_e: Object) => { /* 取消则留在页面 */ });
+      }
+    );
   }
 
   aboutToDisappear(): void {
@@ -250,23 +335,40 @@ struct SubWindow {
       SubWindowManager.get().unregisterTopColorSink(this.busId);
       this.topColorSink = null;
     }
+    if (this.isAiOverlayHostPage) {
+      SubWindowManager.get().registerAiOverlayHost(null);
+      this.isAiOverlayHostPage = false;
+    }
+    if (this.aiTopColorSink !== null) {
+      SubWindowManager.get().unregisterTopColorSink('ai-assistant');
+      this.aiTopColorSink = null;
+    }
+    if (this.aiSrc.length > 0) {
+      WindowBus.get().unregister('ai-assistant');
+    }
+    this.aiBridge = null;
     SubWindowManager.get().unregisterPageReloader(this.busId);
     WindowBus.get().unregister(this.busId);
     SubWindowManager.get().onWindowDestroyed(this.busId);
     HandoffManager.get().resetActiveUIContext();
   }
 
-  /** 系统返回键/手势：有未保存更改时同样走确认框（goBack 内处理），消费本次返回 */
+  /** 系统返回键/手势：AI 覆盖层打开时先收起 AI（进程保持），否则走 goBack */
   onBackPress(): boolean {
     if (!this.pageMode) {
       return false;
+    }
+    if (this.aiVisible) {
+      SubWindowManager.get().closePage('ai-assistant');
+      return true;
     }
     this.goBack();
     return true;
   }
 
   build() {
-    Column() {
+    Stack() {
+      Column() {
       // 页面模式（平板/手机）：应用内返回条，替代非 2in1 形态缺失的系统标题栏三键
       if (this.pageMode) {
         Row() {
@@ -332,10 +434,80 @@ struct SubWindow {
           .width('100%')
           .layoutWeight(1)
       }
+      }
+      .width('100%')
+      .height('100%')
+      .backgroundColor(Color.White)
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+
+      // NeoWarp AI 常驻覆盖层：Visibility.Hidden 保留 ArkWeb 实例，
+      // 返回编辑器时仅隐藏，AI 会话与任务进程不中断；点「AI」按钮恢复显示。
+      if (this.aiSrc.length > 0) {
+        Column() {
+          Row() {
+            Row() {
+              Text('‹')
+                .fontSize(30)
+                .fontColor(this.aiBarForegroundColor)
+                .margin({ right: 6, bottom: 3 })
+              Text('返回')
+                .fontSize(16)
+                .fontColor(this.aiBarForegroundColor)
+            }
+            .onClick((): void => { SubWindowManager.get().closePage('ai-assistant'); })
+            .padding({ left: 8, right: 12, top: 4, bottom: 4 })
+            .borderRadius(16)
+
+            Text('NeoWarp AI')
+              .fontSize(16)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.aiBarForegroundColor)
+              .layoutWeight(1)
+              .textAlign(TextAlign.Center)
+              .margin({ right: 64 })
+          }
+          .width('100%')
+          .height(44 + this.topSafe)
+          .padding({ top: this.topSafe, left: 8, right: 8 })
+          .backgroundColor(this.aiBarColor)
+
+          Web({ src: this.aiSrc, controller: this.aiController })
+            .javaScriptAccess(true)
+            .domStorageAccess(true)
+            .fileAccess(true)
+            .imageAccess(true)
+            .onlineImageAccess(true)
+            .mixedMode(MixedMode.None)
+            .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+            .zoomAccess(false)
+            .textZoomRatio(100)
+            .horizontalScrollBarAccess(false)
+            .verticalScrollBarAccess(false)
+            .backgroundColor(Color.White)
+            .javaScriptProxy({
+              object: this.aiBridge as HarmonyBridge,
+              name: BRIDGE_OBJECT_NAME,
+              methodList: [],
+              asyncMethodList: ['invoke'],
+              controller: this.aiController
+            })
+            .onInterceptRequest((event) => {
+              if (this.aiBridge !== null && event.request !== undefined) {
+                return this.aiBridge.intercept(event.request);
+              }
+              return null;
+            })
+            .width('100%')
+            .layoutWeight(1)
+        }
+        .width('100%')
+        .height('100%')
+        .backgroundColor(Color.White)
+        .visibility(this.aiVisible ? Visibility.Visible : Visibility.Hidden)
+        .zIndex(10)
+      }
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(Color.White)
-    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
   }
 }

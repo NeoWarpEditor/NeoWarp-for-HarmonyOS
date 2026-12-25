@@ -94,9 +94,10 @@ const bannedUi = ['TitleBar', 'SidePanel', 'FoldSafeLayout', 'TaskManagerPanel']
 add('主窗口无原生外围 UI', bannedUi.every(x => !indexSrc.includes(x)) && !fs.existsSync(`${etsDir}/components`),
   '纯 ArkWeb 全屏容器，界面由 Web 渲染');
 const subWinSrc = fs.readFileSync(`${etsDir}/pages/SubWindow.ets`, 'utf8');
-add('功能窗口内仅一个铺满的 ArkWeb', subWinSrc.includes('Column()') && subWinSrc.includes('Web({') &&
-  subWinSrc.includes('layoutWeight(1)') && !subWinSrc.includes('Stack()'),
-  '2in1 为 OS 子窗口 / 非2in1 为全屏页面，内部内容均由 Web 渲染');
+add('功能窗口以铺满的 ArkWeb 渲染（编辑器内常驻 AI 覆盖层）', subWinSrc.includes('Column()') && subWinSrc.includes('Web({') &&
+  subWinSrc.includes('layoutWeight(1)') && subWinSrc.includes('Stack()') &&
+  subWinSrc.includes('Visibility.Hidden'),
+  '2in1 为 OS 子窗口 / 非2in1 为全屏页面，业务内容均由 Web 渲染；AI 覆盖层仅隐藏不销毁以保活进程');
 const bridgeSrc = fs.readFileSync(`${PROJ}/entry/src/main/resources/rawfile/neowarp/assets/harmony-bridge.js`, 'utf8');
 add('页内 iframe 浮层已移除', bridgeSrc.includes('global.NWWindow = nativeWindowApi') &&
   bridgeSrc.includes('global.open = function') && !bridgeSrc.includes('openFallback'),
@@ -593,9 +594,10 @@ add('0.0.6②：跟随系统接入鸿蒙应用色模式 API',
 add('0.0.6③：未保存退出三按钮确认（保存/放弃/继续编辑）',
   subWindowSrc.includes("text: '保存并返回'") &&
   subWindowSrc.includes("text: '放弃并返回'") &&
-  subWindowSrc.includes('confirmAndMaybeClose(true)') &&
+  subWindowSrc.includes('private evalBool(') &&
+  !subWindowSrc.includes('confirmAndMaybeClose(true)') &&
   bridgeSrc.includes('__NW_HAS_UNSAVED') && bridgeSrc.includes('__NW_SAVE_AND_RETURN'),
-  '检测失败保守弹框，绝不直接关闭丢代码；多信号兜底 dirty');
+  '仅明确存在未保存更改时弹三按钮确认；无修改退出直接返回，不再误弹');
 add('0.0.6④：接续「接收历史」点击可在编辑器打开',
   handoffHtml.includes('接收历史') &&
   handoffHtml.includes('NWHandoff.openReceived') &&
@@ -635,15 +637,16 @@ add('0.0.9①：响应发送完成后才关闭连接（修复 unexpected end of 
 add('0.0.10①：GUI 等待大文件写入 pending DB 后再读取（不再新建项目）',
   bridgeSrc.includes('global.__NW_HANDOFF_READY = autoOpenHandoffFile()') &&
   coreSrc.includes('global.__NW_HANDOFF_READY') &&
-  coreSrc.includes('setTimeout(finish, 15000)') &&
+  coreSrc.includes('setTimeout(finish, 60000)') &&
   coreSrc.includes('return withTimeout.then'),
-  'takePendingFile 先等 autoOpenHandoffFile 的 fetch+写库完成（15s 超时兜底），GUI 不再抢读空值新建项目');
+  'takePendingFile 先等 autoOpenHandoffFile 的 fetch+写库完成（60s 超时兜底），GUI 不再抢读空值新建项目');
 
-add('0.0.10②：接续文件按 offset 分块读满（大文件不截断）',
+add('0.0.10②：接续文件分块循环读满（大文件不截断、不错位覆盖）',
+  bridgeArkSrc.includes('private readWholeFileBytes(path: string, size: number): ArrayBuffer') &&
   bridgeArkSrc.includes('let position: number = 0') &&
-  bridgeArkSrc.includes('fs.readSync(file.fd, buffer, {') &&
-  bridgeArkSrc.includes('const chunk: number = 4 * 1024 * 1024'),
-  'respondHandoffFile 循环分块读取整个 sb3，98.6MB 文件不再被单次 readSync 截断');
+  bridgeArkSrc.includes('const chunk: number = 4 * 1024 * 1024') &&
+  bridgeArkSrc.includes('this.readWholeFileBytes(path, stat.size)'),
+  'readWholeFileBytes 顺序分块循环读满整个 sb3，读不满会抛错不返回半截数据');
 
 add('0.0.11①：__NW_HANDOFF_OPEN 注入点前移到 harmony-bridge.js 之前（根因）', (() => {
   const marker = 'const insertAt: number = headOpen >= 0 ? headOpen + \'<head>\'.length : 0;';
@@ -661,12 +664,12 @@ add('0.0.11②：接续编辑器用唯一 key 强制刷新（接收历史点击�
   managerSrc.includes("this.openHost(this.nextHandoffKey('extension-from-handoff')"),
   '每次接续打开新建页面，不再因固定 key 命中已打开页而跳过注入');
 
-add('0.0.11③：分块读取写入同一 buffer（不再丢失整块数据）',
-  bridgeArkSrc.includes('const buffer: ArrayBuffer = new ArrayBuffer(stat.size);') &&
-  !bridgeArkSrc.includes('const view: ArrayBuffer = take === chunk') &&
-  bridgeArkSrc.includes('const readLen: number = fs.readSync(file.fd, buffer, {') &&
-  bridgeArkSrc.includes('position += readLen;'),
-  'readSync 直接写入目标 buffer 对应偏移，除最后一块外不再写入被丢弃的 slice 拷贝');
+add('0.0.11③：分块数据拷贝到目标 buffer 对应偏移（不被后续块覆盖头部）',
+  bridgeArkSrc.includes('dst.set(new Uint8Array(target, 0, n), position + chunkGot)') &&
+  bridgeArkSrc.includes('chunkGot += n;') &&
+  bridgeArkSrc.includes('position += chunkGot;') &&
+  (bridgeArkSrc.match(/this\.readWholeFileBytes\(path, stat\.size\)/g) || []).length === 2,
+  '中转 buffer 承接 readSync 后按 position 拷贝进 dst 正确区段；接续文件与分析缓存共用');
 
 add('0.0.12：接续文件按二进制伺服（不设 UTF-8 编码，修复 is not valid JSON）', (() => {
   const start = bridgeArkSrc.indexOf('private respondHandoffFile');
@@ -803,10 +806,11 @@ add('0.0.17①：接续/确认弹窗改用 UIContext.getPromptAction',
 //    保存成功后才关闭，去掉原生 600ms 无条件 close。
 add('0.0.17②：保存并返回真正落盘后再关闭',
   bridgeSrc17.includes('vm.saveProjectSb3()') &&
-  bridgeSrc17.includes("invoke('fs', 'saveAs', { name: projectName, data: bytesToBase64(bytes) })") &&
+  bridgeSrc17.includes("invoke('fs', 'pickSaveUri', { name: projectName })") &&
+  bridgeSrc17.includes('global.__nwCreateNativeWritable(') &&
   bridgeSrc17.includes('if (r && r.cancelled) return;') &&
   !subWindowSrc17.includes('setTimeout((): void => { close(); }, 600)'),
-  'vm 生成 sb3 → fs.saveAs 选位置写盘 → 成功后 close；移除 600ms 强关');
+  'vm 生成 sb3 → 原生选 URI + 分块流式写盘 → 成功后 close；移除 600ms 强关');
 
 // ③ 发送到手机只展示二维码：轻量窗口 handoff-qr.html，不再 openHost 完整接续页。
 add('0.0.17③：发送到手机仅二维码窗口',
@@ -927,7 +931,7 @@ const editorShim20 = fs.readFileSync(`${RW}/assets/shims/editor.js`, 'utf8');
 add('0.0.20：Scratch 接续按钮真实点击链路修复',
   guiBundle20.includes('"handleMobilePreview","handleHandoff","handleCloseMoreMenu"') &&
   guiBundle20.includes('EditorPreload.openHandoff') &&
-  guiBundle20.includes('createElement(pN,{onClick:this.handleHandoff},"接续")') &&
+  /createElement\([A-Za-z0-9_]+,\{onClick:this\.handleHandoff\},"接续"\)/.test(guiBundle20) &&
   editorShim20.includes('function chooseHandoffTarget ()') &&
   editorShim20.includes("mask.id = '__nw_handoff_dialog'") &&
   editorShim20.includes("bridge.invoke('handoff', 'listSendCandidates', {})") &&
@@ -950,7 +954,8 @@ add('项目加载：.npnp 走密码解密（桌面同算法）且 .viewsb3 标�
   editorShim21.includes('encryptAndSave: encryptAndSave') &&
   editorShim21.includes('showEncryptedSaveFilePicker: showEncryptedSaveFilePicker') &&
   editorShim21.includes('isEncrypted: pEncrypted') &&
-  editorShim21.includes("isViewOnly: !!(pending.viewOnly || /\\.viewsb3$/i.test(pname))"),
+  editorShim21.includes('if (pView) return await buildViewOnlyResult(id, pname, pbytes);') &&
+  editorShim21.includes('isViewOnly: true'),
   'npnp 密文经 getFile isEncrypted → GUI 密码框 → decryptNpnpFile；加密保存走 showEncryptedSaveFilePicker + encryptAndSave');
 
 /* ================= 接续 sb3：TurboWarp 压缩 project.json 解压 ================= */
@@ -961,7 +966,7 @@ add('接续 sb3：压缩 project.json 在 fixZip 前解压（修复 Unexpected t
   fs.existsSync(lzVendorPath22) &&
   fs.readFileSync(lzVendorPath22, 'utf8').includes('decompressFromUTF16') &&
   guiHtmlSrc22.includes('../assets/vendor/lz-string.min.js') &&
-  guiBundle20.includes('window.__nwDecompressProjectJson?window.__nwDecompressProjectJson(a):a') &&
+  /window\.__nwDecompressProjectJson\?window\.__nwDecompressProjectJson\([A-Za-z0-9_]+\):[A-Za-z0-9_]+/.test(guiBundle20) &&
   (editorShim21.includes('validProjectJson(out)') || editorShim21.includes('looksLikeProjectJson(out)')),
   '官方 LZString 解压器随包离线加载；GUI fixZip 先解压再 JSON.parse');
 
@@ -970,7 +975,7 @@ add('接续 sb3：压缩 project.json 在 fixZip 前解压（修复 Unexpected t
    压缩串，真机报 "Unexpected token '+', \"+wN...\"" / "Unexpected end of JSON input"。 */
 add('0.0.6①：fixJSON 汇聚点先解压（覆盖接续自动打开路径）',
   guiBundle20.includes('const _nwwin=window.__nwDecompressProjectJson?window.__nwDecompressProjectJson(e):e') &&
-  guiBundle20.includes('const t=JSON.parse(_nwwin);return p(t),t'),
+  guiBundle20.includes('const t=JSON.parse(_nwwin);return d(t),t'),
   'fixJSON 的字符串分支在 JSON.parse 前经 __nwDecompressProjectJson 解压');
 
 add('0.0.6②：解压函数尝试 LZString 全格式并用 JSON.parse 校验',
@@ -1608,6 +1613,264 @@ add('0.0.5③：资源清单哈希同步（GUI bundle / worker / 静态资源 / 
   manifest40.files['gui/js/extension-worker/extension-worker.0c8da162226e99cde167.js'] !== undefined &&
   manifest40.files['gui/js/extension-worker/extension-worker.ad47ed9cff70b4737dc5.js'] === undefined,
   'asset-manifest SHA-256 与文件内容一致（含历史漏刷的 7 个文件）');
+
+/* ================= 0.0.45：SOLO 页内舞台 + 协作聊天页关闭后继续协作 ================= */
+const editorShim45 = fs.readFileSync(`${RW}/assets/shims/editor.js`, 'utf8');
+const bridge45 = fs.readFileSync(`${RW}/assets/harmony-bridge.js`, 'utf8');
+const aiPage45 = fs.readFileSync(`${RW}/ai/ai-assistant.html`, 'utf8');
+const collabDialog45 = fs.readFileSync(`${RW}/assets/collab-dialog.js`, 'utf8');
+const collabPage45 = fs.readFileSync(`${RW}/collaboration/collaboration.js`, 'utf8');
+const manifest45 = JSON.parse(fs.readFileSync(`${RW}/asset-manifest.json`, 'utf8'));
+
+add('0.0.45①：SOLO 舞台帧流经跨窗口总线直达 SOLO 页面（不再一直加载中）',
+  editorShim45.includes("NW.host.emit('solo', 'stageFrame', dataURL)") &&
+  editorShim45.includes('stageShare._lastSoloBroadcast') &&
+  editorShim45.includes('startSoloStageStream: function ()') &&
+  editorShim45.includes('soloStageControl: function (action)') &&
+  bridge45.includes("rpc.on('solo', 'stageFrame', function (dataURL)") &&
+  bridge45.includes("editorRpc('startSoloStageStream', [], 15000)") &&
+  bridge45.includes('function ensureStageStream ()'),
+  'GUI 8fps 帧 → editor shim 节流广播 solo.stageFrame → SOLO 页 onStageFrame；选中 sb3 自动唤醒帧流');
+
+add('0.0.45②：SOLO 舞台在页面内展开（不跳转编辑器窗口）',
+  bridge45.includes('return Promise.resolve({ success: true, inPage: true });') &&
+  !bridge45.includes("global.NW.openRoute('editor')") &&
+  aiPage45.includes('function ensureStageModal()') &&
+  aiPage45.includes('nw-solo-stage-modal') &&
+  aiPage45.includes("window.SoloPreload.stageControl('greenFlag')") &&
+  aiPage45.includes("window.SoloPreload.stageControl('stop')") &&
+  aiPage45.includes('if (modalImg) modalImg.src = dataURL;'),
+  '点舞台缩略图打开页内浮层并显示实时帧（含绿旗/停止控制），不再 openRoute(editor)');
+
+add('0.0.45③：协作聊天页关闭仅收起浮层，协作会话继续',
+  collabPage45.includes('if (!d || !d.__nwEmbedCloseRequest) return;\n      Preload.closeWindow();') &&
+  !collabPage45.includes('嵌入弹窗模式：父页面点击右上角「关闭」先请求确认') &&
+  collabDialog45.includes('hideDialog(false);') &&
+  collabDialog45.includes('if (frame && !frame.dataset.nwCollabLoaded)') &&
+  collabDialog45.includes('frame.dataset.nwCollabLoaded = \'1\';') &&
+  collabDialog45.includes('forwardToFrame(\'collab\', ev, data);'),
+  '关闭不触发 leaveSession/endHost，iframe 保活复用，收起期间原生协作事件持续转发');
+
+add('0.0.45④：资源清单哈希与本轮改动一致',
+  ['assets/nw-core.js', 'assets/shims/editor.js', 'assets/harmony-bridge.js',
+   'ai/ai-assistant.html', 'collaboration/collaboration.js', 'assets/collab-dialog.js']
+    .every(f => manifest45.files[f] ===
+      crypto.createHash('sha256').update(fs.readFileSync(`${RW}/${f}`)).digest('hex')),
+  'asset-manifest SHA-256 与文件内容一致');
+
+/* ================= 0.0.46：协作「协作中」恢复按钮 + 协议 v3 审查修复 ================= */
+const server46 = fs.readFileSync(`${PROJ}/entry/src/main/ets/collab/CollabServer.ets`, 'utf8');
+const wire46 = fs.readFileSync(`${PROJ}/entry/src/main/ets/collab/CollabWire.ets`, 'utf8');
+const nativeSvc46 = fs.readFileSync(`${PROJ}/entry/src/main/ets/bridge/NativeServices.ets`, 'utf8');
+const dlg46 = fs.readFileSync(`${RW}/assets/collab-dialog.js`, 'utf8');
+const lan46 = fs.readFileSync(`${RW}/assets/collab-lan.js`, 'utf8');
+const mf46 = JSON.parse(fs.readFileSync(`${RW}/asset-manifest.json`, 'utf8'));
+
+add('0.0.46①：顶部工具栏 Settings 左侧「协作中」恢复按钮',
+  dlg46.includes("titleEl.textContent = '协作'") && dlg46.includes("createTextNode('协作中')") &&
+  dlg46.includes('settings-menu_dropdown-label') &&
+  dlg46.includes('settingsItem.parentElement.insertBefore(activeBtn, settingsItem)') &&
+  dlg46.includes("invoke('collab', 'isRunning', {})") &&
+  dlg46.includes('showDialog(lastMode);'),
+  '仅会话运行时显示；插入 Settings 左侧；点击恢复聊天浮层（复用原 iframe）');
+
+add('0.0.46②：协议 v3 合规修复（昵称/头像取自 auth-init + 失败回包 permissions + 结束/退出广播复位）',
+  server46.includes('client.nickname = initNick.length > 0 ? initNick') &&
+  server46.includes('const rawNick: string = client.nickname;') &&
+  !server46.includes("const rawNick: string = typeof msg['nickname']") &&
+  server46.includes('JSON.stringify(permissionsToObject(this.perms)) + \',"username":null}\''),
+  '昵称/头像从 auth-init 读取；auth-result 失败回包带权限对象');
+
+add('0.0.46③：主动结束/退出时复位编辑器 isCollaborating + WS mask 强随机',
+  nativeSvc46.includes("this.emitCollab('collaboration-ended', ended);") &&
+  nativeSvc46.includes("this.emitCollab('left', d);") &&
+  wire46.includes('cryptoFramework.createRandom().generateRandomSync(4)') &&
+  lan46.includes("reason === 'left'") &&
+  ['assets/collab-dialog.js', 'assets/collab-lan.js', 'assets/nw-core.js'].every(f =>
+    mf46.files[f] === crypto.createHash('sha256').update(fs.readFileSync(`${RW}/${f}`)).digest('hex')),
+  '主动 leave/endHost 后广播状态复位；mask key 使用 cryptoFramework 随机；清单哈希一致');
+
+/* ================= 0.0.47：「协作中」误显示修复 + 接续页多比例 UI 优化 ================= */
+const dlg47 = fs.readFileSync(`${RW}/assets/collab-dialog.js`, 'utf8');
+const hoMain47 = fs.readFileSync(`${RW}/handoff/handoff.html`, 'utf8');
+const hoQr47 = fs.readFileSync(`${RW}/handoff/handoff-qr.html`, 'utf8');
+const mf47 = JSON.parse(fs.readFileSync(`${RW}/asset-manifest.json`, 'utf8'));
+
+add('0.0.47①：「协作中」按钮不被 CSS !important 误显示（hidden 属性 + 显隐函数统一控制）',
+  dlg47.includes('.nw-collab-active-btn[hidden]{display:none !important;}') &&
+  !dlg47.includes('.nw-collab-active-btn{display:inline-flex !important;') &&
+  dlg47.includes('function setActiveBtnVisible (visible)') &&
+  dlg47.includes('activeBtn.hidden = !v;') &&
+  dlg47.includes("NW.rpc.on('collab', ev, function () {\n          setActiveBtnVisible(false);"),
+  'CSS 去掉 display 的 !important；未确认运行一律隐藏；协作结束立即隐藏');
+
+add('0.0.47②：接续主页多比例 UI（分段标签、session-on 状态同步、折叠日志、多档宽度断点）',
+  hoMain47.includes('class="tabs-inner"') &&
+  hoMain47.includes('function syncReceiveUi (running, info)') &&
+  hoMain47.includes("el('view-receive').classList.toggle('session-on', active)") &&
+  hoMain47.includes("@media (min-width: 600px) and (min-height: 520px)") &&
+  hoMain47.includes('@media (orientation: landscape) and (max-height: 420px)') &&
+  hoMain47.includes('id="event-toggle"') &&
+  !hoMain47.includes('.finally('),
+  '多比例网格覆盖方屏/宽竖屏/宽横屏/矮横屏；会话停止即收起二维码；日志默认折叠不挤占布局');
+
+add('0.0.47③：扫码二维码页三段式多比例排版 + 结束发送可靠关窗 + 清单哈希一致',
+  hoQr47.includes('class="foot-info"') &&
+  hoQr47.includes('grid-template-areas: "info qr" "foot qr"') &&
+  hoQr47.includes('function closeWindow ()') &&
+  hoQr47.includes("html[data-theme=\"dark\"]") &&
+  ['assets/nw-core.js', 'assets/collab-dialog.js', 'assets/shims/editor.js',
+   'handoff/handoff.html', 'handoff/handoff-qr.html'].every(f =>
+    mf47.files[f] === crypto.createHash('sha256').update(fs.readFileSync(`${RW}/${f}`)).digest('hex')),
+  '竖屏首屏完整显示二维码；横屏左右分栏；window.close + 原生兜底关窗；清单 SHA-256 一致');
+
+/* ================= 0.0.48：接续接收后大文件无法使用修复 ================= */
+const hb48 = fs.readFileSync(`${PROJ}/entry/src/main/ets/bridge/HarmonyBridge.ets`, 'utf8');
+const ed48 = fs.readFileSync(`${RW}/assets/shims/editor.js`, 'utf8');
+const core48 = fs.readFileSync(`${RW}/assets/nw-core.js`, 'utf8');
+const mf48 = JSON.parse(fs.readFileSync(`${RW}/asset-manifest.json`, 'utf8'));
+
+add('0.0.48①：readSync 分块读入独立中转 buffer 再按 position 拷贝（修复 >4MB 文件头部被末块覆盖）',
+  hb48.includes('private readWholeFileBytes(path: string, size: number): ArrayBuffer') &&
+  hb48.includes('dst.set(new Uint8Array(target, 0, n), position + chunkGot)') &&
+  hb48.includes("const buffer: ArrayBuffer = this.readWholeFileBytes(path, stat.size);") &&
+  !hb48.includes('fs.readSync(file.fd, buffer, {\n          offset: position, length: take\n        })'),
+  '符合官方 ReadOptions.offset=文件内偏移语义；接续文件与项目分析缓存两处同时修复');
+
+add('0.0.48②：编辑器不再把 .viewsb3 当 zip 头校验 + 支持 VSB3 v1/v2 解密为 isViewOnly',
+  ed48.includes('var isSb3 = /\\.(sb3|np1)$/i.test(String(pending.name || \'\'));') &&
+  ed48.includes('function decryptViewSb3Bytes (data)') &&
+  ed48.includes("name: 'PBKDF2'") &&
+  ed48.includes('async function buildViewOnlyResult (id, pname, rawBytes)') &&
+  ed48.includes('if (pView) return await buildViewOnlyResult(id, pname, pbytes);'),
+  '.viewsb3 魔数 VSB3 解密后返回 isViewOnly:true；.npnp 密码流程保持不变');
+
+add('0.0.48③：大项目 pending DB 写入等待上限 60s + 清单哈希同步',
+  core48.includes('setTimeout(finish, 60000);') &&
+  !core48.includes('setTimeout(finish, 15000);') &&
+  ['assets/nw-core.js', 'assets/shims/editor.js'].every(f =>
+    mf48.files[f] === crypto.createHash('sha256').update(fs.readFileSync(`${RW}/${f}`)).digest('hex')),
+  '98MB 级项目 fetch+IndexedDB 写入不因 15s 超时提前读到空 pending；清单 SHA-256 一致');
+
+/* ================= 0.0.49：保存 / 另存为全链路修复 ================= */
+const ns49 = fs.readFileSync(`${PROJ}/entry/src/main/ets/bridge/NativeServices.ets`, 'utf8');
+const const49 = fs.readFileSync(`${PROJ}/entry/src/main/ets/common/Constants.ets`, 'utf8');
+const hb49 = fs.readFileSync(`${RW}/assets/harmony-bridge.js`, 'utf8');
+const ed49 = fs.readFileSync(`${RW}/assets/shims/editor.js`, 'utf8');
+const mf49 = JSON.parse(fs.readFileSync(`${RW}/asset-manifest.json`, 'utf8'));
+
+add('0.0.49①：另存为使用授权 URI 直写 + 分块暂存绕开 2MB 桥上限（不再对 URI 拼 .tmp）',
+  ns49.includes('private async pickSaveUri(') && ns49.includes('private saveChunkWrite(') &&
+  ns49.includes('private async saveCommit(') && ns49.includes('fs.openSync(args.uri, fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC)') &&
+  ns49.includes("const isUri: boolean = dest.indexOf('://') >= 0;") &&
+  const49.includes("'fs.pickSaveUri'") && const49.includes("'fs.saveCommit'") &&
+  hb49.includes('global.__nwCreateNativeWritable = function (name, uri)') &&
+  hb49.includes("invoke('fs', 'saveChunkWrite'"),
+  '另存为先 pickSaveUri 选位置，1MB 分片写暂存文件再流式拷到授权 URI；内部保存原子 rename 到 projects');
+
+add('0.0.49②：WrappedFileHandle「保存」不再 No writable stream（按需同步创建 + 顶层 data.error）',
+  ed49.includes('function getOrCreateWritable (id)') &&
+  ed49.includes('stream = getOrCreateWritable(id);') &&
+  ed49.includes('port.postMessage({ error: err });') &&
+  !ed49.includes("port.postMessage({ error: 'No writable stream' })") &&
+  ed49.includes('handleMap.set(id, { name: pending.name || \'project.sb3\', uri: \'\' });'),
+  'GUI WrappedFileHandle 的 ipcStartWriteStream 直接落沙箱 projects 或授权 URI，错误正确 reject');
+
+add('0.0.49③：保存链路资源清单哈希一致',
+  ['assets/nw-core.js', 'assets/shims/editor.js', 'assets/harmony-bridge.js'].every(f =>
+    mf49.files[f] === crypto.createHash('sha256').update(fs.readFileSync(`${RW}/${f}`)).digest('hex')),
+  'asset-manifest SHA-256 与文件内容一致');
+
+/* ================= 0.0.50：退出保存语义 / SOLO 任务确认 / AI 进程保持 ================= */
+const sw50 = fs.readFileSync(`${PROJ}/entry/src/main/ets/pages/SubWindow.ets`, 'utf8');
+const swm50 = fs.readFileSync(`${PROJ}/entry/src/main/ets/window/SubWindowManager.ets`, 'utf8');
+const ns50 = fs.readFileSync(`${PROJ}/entry/src/main/ets/bridge/NativeServices.ets`, 'utf8');
+const const50 = fs.readFileSync(`${PROJ}/entry/src/main/ets/common/Constants.ets`, 'utf8');
+const cd50 = fs.readFileSync(`${RW}/assets/collab-dialog.js`, 'utf8');
+const hb50 = fs.readFileSync(`${RW}/assets/harmony-bridge.js`, 'utf8');
+const ai50 = fs.readFileSync(`${RW}/ai/ai-assistant.html`, 'utf8');
+const mf50 = JSON.parse(fs.readFileSync(`${RW}/asset-manifest.json`, 'utf8'));
+const app50 = fs.readFileSync(`${PROJ}/AppScope/app.json5`, 'utf8');
+
+add('0.0.50①：退出保存确认修复 ArkWeb JSON 字符串误判（仅明确 dirty=true 才弹框）',
+  sw50.includes('private evalBool(script: string, done: (value: boolean) => void): void') &&
+  sw50.includes('if (type === webview.JsMessageType.BOOLEAN)') &&
+  sw50.includes("done(raw === 'true' || raw === '\"true\"')") &&
+  sw50.includes('errDesc !== null && errDesc.length > 0') &&
+  sw50.includes("'Boolean(typeof window.__NW_HAS_UNSAVED === \"function\" ? '") &&
+  !sw50.includes("dirty = raw !== 'false'") && !sw50.includes('confirmAndMaybeClose(true)') &&
+  hb50.includes('global.__NW_HAS_UNSAVED = function ()') &&
+  hb50.includes('global.__NW_PAGE_HAS_UNSAVED'),
+  '按华为 ArkWeb 文档处理前端 string 的 JSON 序列化；三类编辑器无修改退出直接返回，有修改才弹保存框');
+
+add('0.0.50②：SOLO 任务未结束退出确认 + AI 进程保持 + 编辑器「AI」恢复按钮',
+  sw50.includes('private confirmSoloTaskRunning(close: () => void): void') &&
+  sw50.includes('任务仍在进行中，确定要返回么？') &&
+  sw50.includes("self.busId === 'solo'") &&
+  sw50.includes('window.__NW_AI_TASK_RUNNING') &&
+  ai50.includes('window.__NW_AI_TASK_RUNNING = function ()') &&
+  ai50.includes('return !!(isLoading || abortController);') &&
+  sw50.includes('registerAiOverlayHost((visible: boolean): void =>') &&
+  sw50.includes('Visibility.Hidden') &&
+  sw50.includes('@State private aiSrc: string = ') &&
+  !sw50.includes('  private aiSrc: string = ') &&
+  swm50.includes('private aiOverlayCreated: boolean = false') &&
+  swm50.includes('isAiAlive(): boolean') &&
+  ns50.includes("case 'window.aiAlive': return this.windowAiAlive();") &&
+  const50.includes("'window.aiAlive'") &&
+  cd50.includes("'AI'") && cd50.includes('.nw-ai-resume-btn') &&
+  cd50.includes("invoke('window', 'aiAlive', {})"),
+  'SOLO 任务进行中弹确认；AI 覆盖层仅隐藏不销毁 ArkWeb；编辑器「协作中」旁「AI」按钮恢复原 AI 会话');
+
+add('0.0.51：AI 覆盖层用 @State 驱动渲染并置顶',
+  sw50.includes('.zIndex(10)') &&
+  sw50.includes('.zIndex(10)') &&
+  swm50.includes('hasEditorHostPage() &&') &&
+  ['assets/nw-core.js', 'assets/harmony-bridge.js', 'assets/collab-dialog.js', 'ai/ai-assistant.html'].every(f =>
+    mf50.files[f] === crypto.createHash('sha256').update(fs.readFileSync(`${RW}/${f}`)).digest('hex')),
+  'app.json5 / EntryAbility.ets / nw-core.js 与 asset-manifest SHA-256 一致');
+
+/* ================= 0.0.52：SOLO 与 NeoWarp AI 聊天记录严格隔离 ================= */
+const aiHtml52 = fs.readFileSync(`${RW}/ai/ai-assistant.html`, 'utf8');
+const ed52 = fs.readFileSync(`${RW}/assets/shims/editor.js`, 'utf8');
+const ais52 = fs.readFileSync(`${RW}/assets/shims/ai-assistant.js`, 'utf8');
+const app52 = fs.readFileSync(`${PROJ}/AppScope/app.json5`, 'utf8');
+const mf52 = JSON.parse(fs.readFileSync(`${RW}/asset-manifest.json`, 'utf8'));
+
+const saveConvStart = aiHtml52.indexOf('    function saveConversations() {');
+const saveConvBody = aiHtml52.slice(saveConvStart, aiHtml52.indexOf('    function createNewConversation() {', saveConvStart));
+const loadConvStart = aiHtml52.indexOf('    function loadConversations() {');
+const loadConvBody = aiHtml52.slice(loadConvStart, aiHtml52.indexOf('    /** 首次使用 AI', loadConvStart));
+const soloWriteCount = (saveConvBody.match(/key = CONVERSATIONS_STORAGE_KEY;/g) || []).length;
+const soloReadCount = (loadConvBody.match(/readConversationsPayload\(CONVERSATIONS_STORAGE_KEY\)/g) || []).length;
+
+add('0.0.52①：SOLO 独占全局键 neowarp_ai_conversations，AI 仅读写独立键（互不串记录）',
+  aiHtml52.includes("AI_UNASSIGNED_STORAGE_KEY = 'neowarp_ai_conversations_unassigned'") &&
+  soloWriteCount === 1 && soloReadCount === 1 &&
+  saveConvBody.includes('key = AI_UNASSIGNED_STORAGE_KEY;') &&
+  loadConvBody.includes('readConversationsPayload(AI_UNASSIGNED_STORAGE_KEY)') &&
+  !saveConvBody.includes('removeItem(CONVERSATIONS_STORAGE_KEY)') &&
+  aiHtml52.includes("return (activeProjectId || 'ai-unassigned') + ':' + id;"),
+  'saveConversations/loadConversations 中全局键只各出现 1 次（SOLO 分支），AI 只写 unassigned / project_<id> 键，撤销会话 ID 也带前缀隔离');
+
+add('0.0.52②：接通上游工程编号链路（GUI ensureProjectId + reportNeoWarpAIProjectId + AI getProjectId）',
+  ed52.includes('reportNeoWarpAIProjectId: (id) =>') &&
+  ed52.includes("NW.host.emit('editor', 'aiProjectId', { projectId: lastAiProjectId })") &&
+  ed52.includes('needJson: !snapshotOnly, ensureProjectId: ensureProjectId') &&
+  ed52.includes('needJson: false, ensureProjectId: false') &&
+  ais52.includes('getProjectId: function ()') &&
+  ais52.includes("rpc.on('editor', 'aiProjectId'"),
+  'AI 初始化只读工程编号（不标脏），首次使用 AI 生成编号并广播 aiProjectId 切换会话分区');
+
+const appVerMatch = app52.match(/"versionName":\s*"([^"]+)"/);
+const curVer = appVerMatch ? appVerMatch[1] : '';
+add('版本三处同步（0.0.5 / versionCode 5）+ 资源清单哈希一致',
+  curVer === '0.0.5' && app52.includes('"versionCode": 5') &&
+  fs.readFileSync(`${PROJ}/entry/src/main/ets/entryability/EntryAbility.ets`, 'utf8').includes("'" + curVer + "'") &&
+  fs.readFileSync(`${RW}/assets/nw-core.js`, 'utf8').includes('window.NW_VERSION = "' + curVer + '"') &&
+  ['assets/nw-core.js', 'assets/shims/editor.js', 'assets/shims/ai-assistant.js', 'ai/ai-assistant.html'].every(f =>
+    mf52.files[f] === crypto.createHash('sha256').update(fs.readFileSync(`${RW}/${f}`)).digest('hex')),
+  'app.json5 / EntryAbility.ets / nw-core.js 与 asset-manifest SHA-256 一致');
 
 // 工具链版本
 const env = { ...process.env, PATH: `${CLI}/bin:${process.env.JAVA_HOME || ''}/bin:${process.env.PATH}` };

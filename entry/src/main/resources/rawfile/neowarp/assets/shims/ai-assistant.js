@@ -511,6 +511,18 @@
       return editorCallRaw('getProjectCode', [{ snapshotOnly: true }], 60000).catch(function () { return null; });
     },
 
+    /* NeoWarp AI 工程编号（按项目隔离会话）：初始化只读；首次发消息时由
+       getProjectCode 在编辑器分配并回传 projectId，同时经广播同步切换 */
+    getProjectId: function () {
+      return editorCallRaw('getProjectId', [], 20000).catch(function () { return null; });
+    },
+
+    onProjectIdChanged: function (callback) {
+      rpc.on('editor', 'aiProjectId', function (data) {
+        try { callback({ projectId: (data && data.projectId) || null }); } catch (_e) { /* 忽略 */ }
+      });
+    },
+
     applyProject: function (projectJSON, sessionId) {
       return editor('applyProject', [projectJSON, sessionId], 120000);
     },

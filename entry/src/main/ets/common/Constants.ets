@@ -136,6 +136,7 @@ export const ASSET_MANIFEST: string = 'neowarp/asset-manifest.json';
 /** 原生服务白名单：显式分派，禁止字符串反射到方法 */
 export const ALLOWED_BRIDGE_METHODS: string[] = [
   'fs.openProject', 'fs.saveProject', 'fs.saveAs', 'fs.listRecent', 'fs.deleteRecent',
+  'fs.pickSaveUri', 'fs.saveChunkBegin', 'fs.saveChunkWrite', 'fs.saveCommit', 'fs.saveChunkAbort',
   'fs.readAsset', 'fs.writeAsset', 'fs.cacheSendFile',
   'crypto.hash', 'crypto.encrypt', 'crypto.decrypt',
   'system.getStats', 'system.getMemoryInfo', 'system.openExternal', 'system.reportSpriteStats',
@@ -144,7 +145,7 @@ export const ALLOWED_BRIDGE_METHODS: string[] = [
   'ai.getModelConfigs', 'ai.saveModelConfigs',
   // 项目分析缓存：分片写入沙箱文件，绕开 javaScriptProxy/跨窗口 RPC 的 2MB 限制
   'analysis.begin', 'analysis.writeChunk',
-  'window.open', 'window.close', 'window.focus', 'window.setTitle', 'window.fullscreen', 'window.has', 'window.topColor',
+  'window.open', 'window.close', 'window.focus', 'window.setTitle', 'window.fullscreen', 'window.has', 'window.aiAlive', 'window.topColor',
   'media.enumerateDevices', 'media.requestPermission',
   'perf.setProfile', 'perf.getMetrics', 'perf.notifyVisibility',
   'package.html', 'package.zip',

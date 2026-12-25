@@ -217,12 +217,12 @@ export function buildWsFrame(opcode: number, payload: Uint8Array, mask: boolean)
     out[p++] = len & 0xff;
   }
   if (mask) {
-    const maskBytes: Uint8Array = new Uint8Array(4);
-    for (let i = 0; i < 4; i++) maskBytes[i] = Math.floor(Math.random() * 256) & 0xff;
-    out.set(maskBytes, p);
+    // RFC 6455 5.3：客户端 mask key 需来自不可预测的强随机源（不用 Math.random）
+    const rnd: Uint8Array = new Uint8Array(cryptoFramework.createRandom().generateRandomSync(4).data);
+    out.set(rnd, p);
     p += 4;
     for (let i = 0; i < len; i++) {
-      out[p + i] = (payload[i] ^ maskBytes[i & 3]) & 0xff;
+      out[p + i] = (payload[i] ^ rnd[i & 3]) & 0xff;
     }
   } else {
     out.set(payload, p);

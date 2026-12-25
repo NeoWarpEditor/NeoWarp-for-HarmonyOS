@@ -69,6 +69,7 @@ interface ClientState {
   ip: string;
   ipReady: boolean;
   username: string;
+  nickname: string;
   avatar: string;
   authenticated: boolean;
   closed: boolean;
@@ -201,7 +202,7 @@ export class CollabServer {
     const queue: ByteQueue = new ByteQueue();
     const client: ClientState = {
       id: ++this.clientCounter, conn: conn, ip: '', ipReady: false,
-      username: '', avatar: '', authenticated: false, closed: false, wsUpgraded: false,
+      username: '', nickname: '', avatar: '', authenticated: false, closed: false, wsUpgraded: false,
       queue: queue, created: Date.now(), lastSeen: Date.now(),
       authInits: 0, authFailures: 0, authPending: false,
       challengeNonceHex: '', challengeSaltHex: '', challengeExpires: 0, challengeUsed: false,
@@ -437,7 +438,7 @@ export class CollabServer {
 
   private buildAuthFailText(error: string): string {
     return '{"type":"auth-result","success":false,"error":' + JSON.stringify(error) +
-      ',"permissions":{},"username":null}';
+      ',"permissions":' + JSON.stringify(permissionsToObject(this.perms)) + ',"username":null}';
   }
 
   private failAuthResult(client: ClientState, error: string, closeAfter: boolean): void {
@@ -477,6 +478,13 @@ export class CollabServer {
       this.failAuthResult(client, '认证协议不兼容，请升级 NeoWarp', true);
       return;
     }
+    // 昵称与头像在 auth-init 中携带（协议 v3 3.3 第 1 步）；空昵称回落「用户-四位随机数」、空头像回落 👤
+    const initNickVal = msg['nickname'];
+    const initAvatarVal = msg['avatar'];
+    const initNick: string = typeof initNickVal === 'string' ? (initNickVal as string).trim() : '';
+    const initAvatar: string = typeof initAvatarVal === 'string' ? (initAvatarVal as string).trim() : '';
+    client.nickname = initNick.length > 0 ? initNick : ('用户-' + Math.floor(1000 + Math.random() * 9000));
+    client.avatar = initAvatar.length > 0 ? initAvatar : '👤';
     const nonceHex: string = toHex(randomBytes(AUTH_NONCE_BYTES));
     const saltHex: string = toHex(randomBytes(AUTH_SALT_BYTES));
     client.challengeNonceHex = nonceHex;
@@ -549,8 +557,9 @@ export class CollabServer {
     client.sessionKey = sessionKey;
     client.authenticated = true;
     client.authPending = false;
-    const rawNick: string = typeof msg['nickname'] === 'string' ? (msg['nickname'] as string).trim() : '';
-    const rawAvatar: string = typeof msg['avatar'] === 'string' ? (msg['avatar'] as string).trim() : '';
+    // 使用 auth-init 阶段保存的昵称与头像（协议 v3 3.3：auth 消息只含 proof）
+    const rawNick: string = client.nickname;
+    const rawAvatar: string = client.avatar;
     client.username = this.uniqueUsername(rawNick.length > 0 ? rawNick : ('用户-' + Math.floor(1000 + Math.random() * 9000)));
     client.avatar = rawAvatar.length > 0 ? rawAvatar : '👤';
 

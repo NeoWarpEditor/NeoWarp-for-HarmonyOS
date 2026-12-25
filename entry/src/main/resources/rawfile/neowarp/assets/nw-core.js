@@ -850,13 +850,14 @@
   function takePendingFile () {
     /* 【修复大文件打开成新项目】编辑器 GUI 启动时可能早于 harmony-bridge.js
        的 autoOpenHandoffFile 完成（98.6MB sb3 的 fetch + IndexedDB 写入很慢）。
-       先等接续文件就绪信号再读取；加 15s 超时兜底，避免异常时 GUI 永远等待。 */
+       先等接续文件就绪信号再读取；加 60s 超时兜底（近百 MB 大项目 fetch + IndexedDB 写入较慢，
+       原 15s 超时会在真机上提前放行导致加载成空项目），同时异常时绝不无限等待。 */
     var ready = (typeof global !== 'undefined' && global.__NW_HANDOFF_READY) || Promise.resolve();
     var withTimeout = new Promise(function (resolve) {
       var done = false;
       var finish = function () { if (!done) { done = true; resolve(true); } };
       Promise.resolve(ready).then(finish, finish);
-      setTimeout(finish, 15000);
+      setTimeout(finish, 60000);
     });
     return withTimeout.then(function () {
       return openDB(PENDING_DB, 1, PENDING_STORE);

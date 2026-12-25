@@ -427,17 +427,7 @@ export class HarmonyBridge {
     try {
       const stat = fs.statSync(path);
       if (stat.size <= 0) return this.emptyResponse();
-      const buffer: ArrayBuffer = new ArrayBuffer(stat.size);
-      const file = fs.openSync(path, fs.OpenMode.READ_ONLY);
-      let position: number = 0;
-      const chunk: number = 4 * 1024 * 1024;
-      while (position < stat.size) {
-        const take: number = Math.min(chunk, stat.size - position);
-        const readLen: number = fs.readSync(file.fd, buffer, { offset: position, length: take });
-        if (readLen <= 0) break;
-        position += readLen;
-      }
-      fs.closeSync(file);
+      const buffer: ArrayBuffer = this.readWholeFileBytes(path, stat.size);
       const response = new WebResourceResponse();
       response.setResponseMimeType('application/json; charset=utf-8');
       response.setResponseHeader([
@@ -452,6 +442,42 @@ export class HarmonyBridge {
       return response;
     } catch (_e) {
       return this.emptyResponse();
+    }
+  }
+
+  /**
+   * 顺序分块读取整个文件到指定大小的 ArrayBuffer。
+   * 华为官方文档 fs.ReadOptions：offset 是「文件内读取偏移」，读出的数据总是写到传入
+   * ArrayBuffer 的索引 0。因此每次用独立的中转 buffer 承接 readSync，再按 position
+   * 拷贝到目标 out 的对应区段，保证字节位置严格正确；读不满预期大小则抛错。
+   */
+  private readWholeFileBytes(path: string, size: number): ArrayBuffer {
+    const out: ArrayBuffer = new ArrayBuffer(size);
+    const dst: Uint8Array = new Uint8Array(out);
+    const chunk: number = 4 * 1024 * 1024;
+    const file = fs.openSync(path, fs.OpenMode.READ_ONLY);
+    try {
+      let position: number = 0;
+      while (position < size) {
+        const take: number = Math.min(chunk, size - position);
+        const stage: ArrayBuffer = new ArrayBuffer(take);
+        let chunkGot: number = 0;
+        while (chunkGot < take) {
+          const want: number = take - chunkGot;
+          const target: ArrayBuffer = chunkGot === 0 ? stage : new ArrayBuffer(want);
+          const n: number = fs.readSync(file.fd, target, { length: want });
+          if (n <= 0) break;
+          dst.set(new Uint8Array(target, 0, n), position + chunkGot);
+          chunkGot += n;
+        }
+        if (chunkGot <= 0) {
+          throw new Error('file read failed at offset ' + position.toString());
+        }
+        position += chunkGot;
+      }
+      return out;
+    } finally {
+      try { fs.closeSync(file); } catch (_e) { /* 忽略 */ }
     }
   }
 
@@ -473,31 +499,13 @@ export class HarmonyBridge {
       if (stat.size <= 0 || stat.size > HANDOFF_FILE_MAX_BYTES) {
         return this.emptyResponse();
       }
-      // 【0.0.11 修复分块读取写错 buffer】fs.readSync 单次不保证读满整个文件，
-      // 必须按 offset 分块循环读满。旧实现有两处致命 bug：
-      //   1) 整块时用 buffer.slice(position, position+take) 造了一个「拷贝」，
-      //      readSync 写入的是这个临时 buffer，循环结束后被丢弃，目标 buffer
-      //      对应区段仍是全 0 → 除最后一块外所有数据丢失，zip 必然损坏；
-      //   2) readSync 的 options.offset 是「文件内读取偏移」而非「buffer 内写入偏移」，
-      //      旧实现把 position 同时当两者用，语义错误。
-      // 正确做法：只用一个目标 buffer，用 Uint8Array 子视图指向其对应区段，
-      // readSync 的 options.offset 传文件内偏移 position，数据直接落入目标 buffer。
-      const buffer: ArrayBuffer = new ArrayBuffer(stat.size);
-      const file = fs.openSync(path, fs.OpenMode.READ_ONLY);
-      // readSync 的 options.offset 是「写入 buffer 的偏移」，文件从当前偏移顺序读，
-      // 读取后文件指针自动前进 readLen。因此 position 同时作为写入偏移与已读计数，
-      // 数据是顺序拼进同一个 buffer 的，全程无拷贝、无 slice。
-      let position: number = 0;
-      const chunk: number = 4 * 1024 * 1024;
-      while (position < stat.size) {
-        const take: number = Math.min(chunk, stat.size - position);
-        const readLen: number = fs.readSync(file.fd, buffer, {
-          offset: position, length: take
-        });
-        if (readLen <= 0) break; // 提前 EOF，避免死循环
-        position += readLen;
-      }
-      fs.closeSync(file);
+      // 【0.0.48 根因修复】此前循环把每块 readSync 读进同一个大 buffer、传 offset: position，
+      // 误以为 offset 是 buffer 内写入偏移。华为官方文档（fs.ReadOptions.offset）：
+      // offset 是「文件内读取位置」（Start position of the file to read），数据始终从
+      // 传入 ArrayBuffer 的索引 0 开始写入！导致第 2 块起不断覆盖 buffer 头部，文件末尾
+      // 最后一块覆盖到最开头——长度仍是原大小（如 98521182），但前 2 字节不再是 PK，
+      // 被编辑器 badZip 误判「项目文件为空或损坏」。
+      const buffer: ArrayBuffer = this.readWholeFileBytes(path, stat.size);
       const response = new WebResourceResponse();
       response.setResponseMimeType('application/octet-stream');
       response.setResponseHeader([

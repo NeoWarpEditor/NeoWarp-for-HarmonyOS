@@ -14,26 +14,35 @@
       --bg: #0d0d0f;
       --panel: rgba(255, 255, 255, 0.055);
       --panel-2: rgba(255, 255, 255, 0.085);
-      --border: rgba(255, 255, 255, 0.12);
+      --panel-hover: rgba(255, 255, 255, 0.12);
+      --border: rgba(255, 255, 255, 0.11);
       --text: #f5f5f7;
       --dim: rgba(245, 245, 247, 0.60);
       --accent: #0a84ff;
       --accent-soft: rgba(10, 132, 255, 0.16);
       --green: #30d158;
       --red: #ff453a;
+      --red-soft: rgba(255, 69, 58, 0.12);
+      --track: rgba(118, 118, 128, 0.22);
       --radius: 20px;
     }
     html[data-theme="light"] {
       --bg: #f2f2f7;
-      --panel: rgba(255, 255, 255, 0.78);
+      --panel: rgba(255, 255, 255, 0.86);
       --panel-2: rgba(255, 255, 255, 0.96);
-      --border: rgba(0, 0, 0, 0.09);
+      --panel-hover: rgba(255, 255, 255, 1);
+      --border: rgba(0, 0, 0, 0.08);
       --text: #1d1d1f;
-      --dim: rgba(29, 29, 31, 0.54);
-      --accent-soft: rgba(10, 132, 255, 0.12);
+      --dim: rgba(29, 29, 31, 0.55);
+      --accent: #007aff;
+      --accent-soft: rgba(0, 122, 255, 0.11);
+      --green: #248a3d;
+      --red: #d70015;
+      --red-soft: rgba(255, 59, 48, 0.09);
+      --track: rgba(118, 118, 128, 0.14);
     }
     * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-    html, body { height: 100%; }
+    html, body { height: 100%; height: 100dvh; }
     body {
       background: var(--bg); color: var(--text);
       font-family: -apple-system, 'SF Pro Text', 'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei', sans-serif;
@@ -42,189 +51,322 @@
     }
 
     /* ---------- 顶部标题 ---------- */
-    header { padding: 20px 30px 2px; flex-shrink: 0; }
-    header .row { display: flex; align-items: center; gap: 12px; }
-    header h1 { font-size: 27px; font-weight: 750; letter-spacing: -0.6px; }
+    header { padding: calc(14px + env(safe-area-inset-top, 0px)) 20px 4px; flex-shrink: 0; }
+    .head-inner, .tabs-inner, .main-inner { width: 100%; max-width: 1180px; margin: 0 auto; }
+    header .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    header h1 { font-size: 24px; font-weight: 700; letter-spacing: -0.4px; }
     header .badge {
-      display: inline-flex; align-items: center; gap: 7px;
-      font-size: 12px; font-weight: 600; padding: 4px 12px; border-radius: 999px;
-      background: var(--panel); border: 1px solid var(--border); color: var(--dim);
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px;
+      background: var(--panel-2); border: 1px solid var(--border); color: var(--dim);
     }
-    header .badge.on { color: var(--green); border-color: rgba(48,209,88,0.36); background: rgba(48,209,88,0.12); }
-    header .badge.on::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px rgba(48,209,88,0.18); }
+    header .badge.on { color: var(--green); border-color: rgba(48,209,88,0.34); background: rgba(48,209,88,0.12); }
+    header .badge.on::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #30d158; box-shadow: 0 0 0 3px rgba(48,209,88,0.18); }
     header .sub { color: var(--dim); font-size: 13px; margin-top: 3px; }
 
-    /* ---------- 标签切换 ---------- */
-    .tabs { display: flex; gap: 8px; padding: 12px 30px 8px; flex-shrink: 0; }
-    .tab {
-      padding: 8px 20px; border-radius: 999px; border: 1px solid var(--border);
-      background: var(--panel); color: var(--dim); font-size: 14px; font-weight: 600;
-      cursor: pointer; transition: all 0.18s ease;
+    /* ---------- 分段标签 ---------- */
+    .tabs { padding: 10px 20px 8px; flex-shrink: 0; }
+    .tabs-inner {
+      max-width: 420px; margin: 0;
+      display: flex; padding: 3px; border-radius: 12px;
+      background: var(--track); gap: 3px;
     }
-    .tab.active { background: var(--accent); border-color: transparent; color: #fff; }
+    .tab {
+      flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      padding: 7px 14px; border-radius: 9px; border: 1px solid transparent;
+      background: transparent; color: var(--dim); font-size: 13.5px; font-weight: 600;
+      cursor: pointer; transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+      font-family: inherit; white-space: nowrap;
+    }
+    .tab svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .tab.active {
+      background: var(--panel-2); color: var(--text);
+      box-shadow: 0 1px 4px rgba(0,0,0,0.14), 0 0 0 0.5px rgba(0,0,0,0.04);
+    }
+    html[data-theme="light"] .tab.active { background: #ffffff; }
 
     /* ---------- 主区域 ---------- */
-    main { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 30px 26px; }
+    main { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 20px calc(20px + env(safe-area-inset-bottom, 0px)); }
     .view { display: none; }
-    .view.active { display: block; }
+    .view.active { display: flex; flex-direction: column; gap: 12px; }
     .card {
       background: var(--panel); border: 1px solid var(--border);
-      border-radius: var(--radius); padding: 20px; margin-bottom: 14px;
-      backdrop-filter: blur(24px);
+      border-radius: var(--radius); padding: 18px;
+      backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
+      min-width: 0;
     }
-    .card h2 { font-size: 16px; font-weight: 700; }
-    .card .desc { color: var(--dim); font-size: 13px; margin-top: 5px; }
+    .card h2 { font-size: 16px; font-weight: 700; letter-spacing: -0.2px; }
+    .card .desc { color: var(--dim); font-size: 13px; margin-top: 4px; }
+    .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .count-pill { font-size: 11.5px; font-weight: 600; color: var(--dim); background: var(--panel-2); padding: 2px 9px; border-radius: 999px; }
 
     /* ---------- 按钮 ---------- */
     .big-btn {
       display: flex; align-items: center; gap: 12px; width: 100%;
-      padding: 13px 16px; border-radius: 14px; border: 1px solid var(--border);
+      padding: 12px 14px; border-radius: 14px; border: 1px solid var(--border);
       background: var(--panel-2); color: var(--text);
       font-size: 15px; font-weight: 600; cursor: pointer; text-align: left;
-      transition: transform 0.12s ease, opacity 0.12s ease;
+      font-family: inherit; transition: transform 0.12s ease, opacity 0.12s ease, background 0.15s ease;
     }
+    .big-btn + .big-btn { margin-top: 10px; }
+    .big-btn:hover { background: var(--panel-hover); }
     .big-btn:active { transform: scale(0.985); opacity: 0.85; }
     .big-btn.primary { background: var(--accent); border-color: transparent; color: #fff; }
-    .big-btn.primary .btn-icon { background: rgba(255,255,255,0.22); color: #fff; }
-    /* 停止会话做成克制的描边按钮，替代刺眼红块 */
+    .big-btn.primary:hover { background: var(--accent); opacity: 0.92; }
+    .big-btn.primary .btn-icon, .big-btn.primary .btn-sub { background: transparent; color: rgba(255,255,255,0.82); }
+    .big-btn.primary .btn-icon { background: rgba(255,255,255,0.2); color: #fff; }
     .big-btn.subtle { background: transparent; border-color: rgba(255,69,58,0.28); color: var(--red); }
+    .big-btn.subtle .btn-icon { background: var(--red-soft); color: var(--red); }
+    .big-btn.danger { background: var(--red-soft); border-color: rgba(255,69,58,0.28); color: var(--red); }
+    .big-btn.danger .btn-icon { background: rgba(255,69,58,0.16); color: var(--red); }
     .btn-icon {
       width: 38px; height: 38px; border-radius: 11px; flex-shrink: 0;
       display: flex; align-items: center; justify-content: center;
       background: var(--accent-soft); color: var(--accent);
     }
     .btn-icon svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .btn-text { flex: 1; min-width: 0; }
     .btn-title { display: block; }
-    .btn-sub { display: block; font-size: 12px; color: var(--dim); font-weight: 400; margin-top: 1px; }
+    .btn-sub { display: block; font-size: 12px; color: var(--dim); font-weight: 400; margin-top: 2px; line-height: 1.35; }
+    .btn-chevron { color: var(--dim); font-size: 20px; font-weight: 400; flex-shrink: 0; }
 
     /* ---------- 二维码 ---------- */
-    .qr-wrap { display: flex; flex-direction: column; align-items: center; }
+    .qr-wrap { display: flex; flex-direction: column; align-items: center; margin-top: 12px; }
     .qr-box {
-      width: 224px; height: 224px; padding: 14px; border-radius: 18px;
+      width: clamp(168px, 50vw, 232px); height: auto; aspect-ratio: 1 / 1; padding: 14px; border-radius: 18px;
       background: #fff; display: flex; align-items: center; justify-content: center;
-      box-shadow: 0 10px 34px rgba(0,0,0,0.20);
+      box-shadow: 0 8px 28px rgba(0,0,0,0.16);
     }
-    .qr-box svg { width: 100%; height: 100%; }
-    .qr-hint { color: var(--dim); font-size: 12px; margin-top: 16px; text-align: center; max-width: 360px; }
-    .session-meta { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 12px; }
-    .session-meta span { font-size: 12px; padding: 4px 11px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); color: var(--dim); }
+    .qr-box svg { width: 100%; height: 100%; display: block; }
+    .qr-hint { color: var(--dim); font-size: 12px; margin-top: 12px; text-align: center; max-width: 360px; }
+    .session-meta { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-top: 10px; }
+    .session-meta span { font-size: 11.5px; padding: 3px 10px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); color: var(--dim); }
 
     /* ---------- 进度 ---------- */
-    .progress-wrap { margin: 14px 0 2px; }
-    .progress-track { height: 8px; border-radius: 999px; background: var(--panel-2); overflow: hidden; }
+    .progress-wrap { margin-top: 12px; }
+    .progress-track { height: 6px; border-radius: 999px; background: var(--panel-2); overflow: hidden; }
     .progress-fill { height: 100%; width: 0%; border-radius: 999px; background: linear-gradient(90deg, var(--accent), var(--green)); transition: width 0.2s ease; }
-    .progress-labels { display: flex; justify-content: space-between; font-size: 12px; color: var(--dim); margin-top: 7px; }
+    .progress-labels { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--dim); margin-top: 6px; }
+    .progress-labels span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
     /* ---------- 文件列表 ---------- */
+    .files-scroll { margin-top: 12px; }
     .file-row {
-      display: flex; align-items: center; gap: 12px;
-      padding: 12px 14px; border-radius: 14px; border: 1px solid var(--border);
+      display: flex; align-items: center; gap: 11px;
+      padding: 11px 12px; border-radius: 13px; border: 1px solid var(--border);
       background: var(--panel-2); margin-bottom: 8px;
     }
+    .file-row:last-child { margin-bottom: 0; }
     .file-icon { width: 34px; height: 34px; border-radius: 9px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; background: var(--accent-soft); color: var(--accent); }
     .file-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
-    .file-name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .file-size { font-size: 12px; color: var(--dim); flex-shrink: 0; }
-    .file-tag { font-size: 11px; padding: 2px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); flex-shrink: 0; }
+    .file-name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+    .file-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; flex-shrink: 0; }
+    .file-size { font-size: 11px; color: var(--dim); }
+    .file-tag { font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
     .file-row-clickable { cursor: pointer; transition: background 0.15s ease, transform 0.12s ease; }
-    .file-row-clickable:hover { background: var(--panel); }
+    .file-row-clickable:hover { background: var(--panel-hover); }
     .file-row-clickable:active { transform: scale(0.99); }
-    .file-row-clickable .file-name::after { content: '›'; margin-left: 8px; color: var(--accent); font-size: 18px; font-weight: 700; }
 
-    .empty { color: var(--dim); font-size: 13px; text-align: center; padding: 28px 0; }
+    .empty { color: var(--dim); font-size: 13px; text-align: center; padding: 30px 12px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+    .empty svg { width: 28px; height: 28px; opacity: 0.5; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
     .hidden { display: none !important; }
-    .state-line { font-size: 13px; color: var(--dim); margin-top: 12px; min-height: 18px; }
+    .state-line { font-size: 13px; color: var(--dim); margin-top: 12px; min-height: 18px; word-break: break-word; }
     .state-line.ok { color: var(--green); }
     .state-line.err { color: var(--red); }
-    .log {
-      font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: 12px; color: var(--dim);
-      background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
-      padding: 12px; max-height: 150px; overflow-y: auto; white-space: pre-wrap; word-break: break-all;
+
+    /* ---------- 扫码页 ---------- */
+    .scan-options { display: grid; grid-template-columns: 1fr; gap: 10px; margin-top: 14px; }
+    .scan-options .big-btn { margin-top: 0; }
+    .scan-tips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+    .scan-tips span { font-size: 11.5px; color: var(--dim); background: var(--panel-2); border: 1px solid var(--border); padding: 4px 10px; border-radius: 999px; }
+    #view-scan .card { max-width: 680px; width: 100%; margin: 0 auto; }
+    .scan-head { display: flex; align-items: center; gap: 14px; margin-bottom: 4px; }
+    .scan-head-icon { width: 46px; height: 46px; border-radius: 14px; background: var(--accent-soft); color: var(--accent); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    .scan-head-icon svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    @media (min-height: 560px) and (min-width: 700px) {
+      main { display: flex; flex-direction: column; }
+      #view-scan.active { margin: auto 0; }
+      #view-scan .card { padding: 26px 28px; }
+      #view-scan .scan-options .big-btn { padding: 16px 18px; }
     }
 
-    /* ============ 横屏 / 平板：左二维码 · 右历史，满高利用 ============ */
+    /* ---------- 事件日志（折叠面板，任何比例都不挤占布局） ---------- */
+    #event-card { flex-shrink: 0; padding: 0; overflow: hidden; max-width: 1180px; width: 100%; margin: 10px auto 0; }
+    .event-head {
+      width: 100%; display: flex; align-items: center; justify-content: space-between;
+      padding: 11px 16px; background: transparent; border: none; color: var(--dim);
+      font-size: 12.5px; font-weight: 600; cursor: pointer; font-family: inherit;
+    }
+    .event-head span.chev { transition: transform 0.18s ease; font-size: 15px; }
+    #event-card.open .event-head span.chev { transform: rotate(90deg); }
+    #event-card .log-wrap { display: none; padding: 0 14px 12px; }
+    #event-card.open .log-wrap { display: block; }
+    .log {
+      font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: 11.5px; color: var(--dim);
+      background: var(--panel-2); border: 1px solid var(--border); border-radius: 11px;
+      padding: 10px 12px; max-height: 140px; overflow-y: auto; white-space: pre-wrap; word-break: break-word;
+      margin: 0;
+    }
+
+    /* ==================== 多比例适配 ==================== */
+
+    /* 宽屏（平板竖屏 / 方屏折叠屏 / 宽窗口 ≥700px 且高度充足）：
+       未开启：左操作卡 + 右历史满高；已开启：左上停止卡、左下二维码、右侧历史满高 */
+    @media (min-width: 600px) and (min-height: 520px) {
+      header { padding: 18px 28px 4px; }
+      header h1 { font-size: 26px; }
+      .tabs { padding: 10px 28px 10px; }
+      main { padding: 4px 28px 18px; }
+      #view-receive.active.session-on {
+        display: grid;
+        grid-template-columns: minmax(240px, 36%) minmax(0, 1fr);
+        grid-template-rows: auto minmax(0, 1fr);
+        grid-template-areas: "start files" "qr files";
+        gap: 14px;
+      }
+      #view-receive.active:not(.session-on) {
+        display: grid;
+        grid-template-columns: minmax(240px, 36%) minmax(0, 1fr);
+        grid-template-areas: "start files";
+        gap: 14px;
+        align-items: start;
+      }
+      #view-receive.active .qr-box { width: min(100%, 212px); }
+      #receive-start-card { grid-area: start; margin: 0; }
+      #receive-qr-card { grid-area: qr; margin: 0; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+      #receive-qr-card h2 { text-align: center; font-size: 15px; }
+      #receive-qr-card .qr-wrap { margin-top: 10px; }
+      #receive-files-card { grid-area: files; min-height: 0; margin: 0; display: flex; flex-direction: column; }
+      #received-list { flex: 1; min-height: 0; overflow-y: auto; }
+      .scan-options { grid-template-columns: 1fr 1fr; }
+    }
+
+    /* 横屏基础规则：压缩纵向留白，二维码随高度缩放，所有区域可滚动不裁切 */
     @media (orientation: landscape) {
-      header { padding: 12px 24px 0; }
-      header h1 { font-size: 21px; }
+      header { padding: 8px 20px 0; }
+      header h1 { font-size: 20px; }
       header .sub { display: none; }
-      .tabs { padding: 8px 24px 6px; }
-      .tab { padding: 7px 18px; font-size: 13px; }
+      .tabs { padding: 6px 20px; }
+      .tabs-inner { max-width: 360px; }
+      .tab { padding: 5px 12px; font-size: 12.5px; }
+      main { overflow-y: auto; padding: 2px 20px 10px; }
+      .card { padding: 14px 16px; border-radius: 16px; }
+      .card .desc { font-size: 12px; }
+      .big-btn { padding: 9px 12px; font-size: 14px; }
+      .btn-icon { width: 32px; height: 32px; border-radius: 9px; }
+      .btn-sub { font-size: 11.5px; }
+      .qr-wrap { margin-top: 8px; }
+      .qr-box { width: clamp(124px, 32vh, 196px); padding: 9px; border-radius: 14px; }
+      .qr-hint { font-size: 11px; margin-top: 8px; }
+      .file-row { padding: 8px 10px; }
+      #event-card { margin-top: 6px; }
+      #event-card.open .log { max-height: 88px; }
+      #view-scan .card { max-width: 760px; }
+      .scan-options { grid-template-columns: 1fr 1fr; }
+    }
 
-      main { overflow: hidden; padding: 8px 24px 18px; display: flex; flex-direction: column; }
-      .view { flex: 1; min-height: 0; }
-
-      #view-receive.active {
+    /* 宽横屏（平板横屏 / 桌面宽窗口 ≥760px） */
+    @media (orientation: landscape) and (min-width: 760px) {
+      main { overflow: hidden; display: flex; flex-direction: column; }
+      #view-receive.active { flex: 1; min-height: 0; }
+      #view-receive.active.session-on {
         display: grid;
         grid-template-columns: minmax(300px, 38%) minmax(0, 1fr);
         grid-template-rows: auto minmax(0, 1fr);
         grid-template-areas: "start files" "qr files";
-        gap: 14px;
-        height: 100%;
-        max-width: 1320px;
-        margin: 0 auto;
+        gap: 12px;
         width: 100%;
+        margin: 0 auto;
       }
-      #receive-start-card { grid-area: start; margin: 0; padding: 14px 18px; }
+      #view-receive.active:not(.session-on) {
+        display: grid;
+        grid-template-columns: minmax(280px, 34%) minmax(0, 1fr);
+        grid-template-areas: "start files";
+        gap: 12px;
+      }
+      #receive-start-card { grid-area: start; margin: 0; }
       #receive-start-card .desc { display: none; }
-      #receive-qr-card { grid-area: qr; min-height: 0; margin: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 18px; }
-      #receive-files-card { grid-area: files; min-height: 0; margin: 0; display: flex; flex-direction: column; padding: 16px 18px; }
-      #received-list { flex: 1; min-height: 0; overflow-y: auto; margin-top: 12px; padding-right: 2px; }
-      #event-card { display: none; }
-
-      .qr-box { width: 176px; height: 176px; padding: 11px; border-radius: 16px; }
-      .qr-hint { margin-top: 12px; }
-      .session-meta { margin-top: 10px; }
-      .big-btn { padding: 11px 14px; }
-      .card h2 { font-size: 15px; }
+      #receive-qr-card { grid-area: qr; min-height: 0; margin: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; overflow-y: auto; }
+      #receive-files-card { grid-area: files; min-height: 0; margin: 0; display: flex; flex-direction: column; overflow: hidden; }
+      #received-list { flex: 1; min-height: 0; overflow-y: auto; margin-top: 10px; padding-right: 2px; }
+      .files-scroll { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+      #view-scan { max-width: 860px; margin: 0 auto; width: 100%; }
+      #view-scan .card { max-width: 860px; }
     }
 
-    /* 矮屏横屏（手机横放）进一步压缩 */
-    @media (orientation: landscape) and (max-height: 460px) {
-      header { padding: 8px 16px 0; }
-      header h1 { font-size: 18px; }
-      .tabs { padding: 4px 16px 2px; }
-      main { padding: 4px 16px 8px; }
-      #receive-start-card { padding: 10px 14px; }
-      #receive-qr-card { padding: 10px 14px; }
-      .qr-box { width: 132px; height: 132px; padding: 8px; }
+    /* 中等横屏（640–759px）：左右比例两栏，避免固定 300px 挤压右栏 */
+    @media (orientation: landscape) and (min-width: 640px) and (max-width: 759px) {
+      #view-receive.active {
+        display: grid;
+        grid-template-columns: minmax(0, 42%) minmax(0, 1fr);
+        gap: 10px;
+        align-items: start;
+      }
+      #receive-qr-card { display: flex; flex-direction: column; align-items: center; grid-column: 1; }
+      #receive-files-card { grid-column: 2; grid-row: 1 / span 2; margin: 0; }
       .qr-hint { display: none; }
-      .file-row { padding: 9px 12px; }
     }
 
-    /* 扫码视图横屏也用紧凑卡片 */
-    @media (orientation: landscape) {
-      #view-scan.active { max-width: 720px; margin: 0 auto; width: 100%; }
+    /* 超矮横屏（手机横放高度 ≤420px）：进一步收紧，二维码不溢出 */
+    @media (orientation: landscape) and (max-height: 420px) {
+      header { padding-top: 6px; }
+      header h1 { font-size: 17px; }
+      header .badge { font-size: 11px; padding: 2px 8px; }
+      .tabs { padding: 4px 20px; }
+      .tab { padding: 4px 10px; }
+      .card { padding: 10px 12px; }
+      .card h2 { font-size: 13.5px; }
+      .qr-box { width: clamp(96px, 27vh, 124px); padding: 7px; }
+      .qr-hint { display: none; }
+      .session-meta { margin-top: 6px; gap: 4px; }
+      .session-meta span { font-size: 10.5px; padding: 2px 7px; }
+      .big-btn { padding: 7px 10px; }
+      .btn-icon { width: 28px; height: 28px; }
+      .btn-sub { display: none; }
+      #receive-qr-card h2 { display: none; }
     }
   </style>
 </head>
 <body>
   <header>
-    <div class="row">
-      <h1>接续</h1>
-      <span class="badge" id="session-badge">未开启</span>
+    <div class="head-inner">
+      <div class="row">
+        <h1>接续</h1>
+        <span class="badge" id="session-badge">未开启</span>
+      </div>
+      <div class="sub">同一 Wi-Fi 下，手机、平板、电脑互传项目——无需登录、不经云端</div>
     </div>
-    <div class="sub">同一 Wi-Fi 下，手机、平板、电脑互传项目——无需登录、不经云端</div>
   </header>
 
   <nav class="tabs" id="tabs">
-    <button class="tab active" data-view="receive" id="tab-receive">本机接收</button>
-    <button class="tab" data-view="scan" id="tab-scan">扫码接续</button>
+    <div class="tabs-inner">
+      <button class="tab active" data-view="receive" id="tab-receive">
+        <svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg>
+        本机接收
+      </button>
+      <button class="tab" data-view="scan" id="tab-scan">
+        <svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 12h10"/></svg>
+        扫码接续
+      </button>
+    </div>
   </nav>
 
   <main>
     <!-- 本机接收（服务器 receive） -->
     <section class="view active" id="view-receive">
       <div class="card" id="receive-start-card">
-        <h2>接收其他设备的文件</h2>
-        <div class="desc start-desc">开启后展示二维码，其他设备扫码即可把 .sb3 项目或 .js 扩展发到本机，接收后自动打开。</div>
-        <button class="big-btn primary" id="btn-start-receive">
-          <span class="btn-icon"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg></span>
-          <span><span class="btn-title">开启接收会话</span><span class="btn-sub">局域网 HTTP 服务器 · 10 分钟有效</span></span>
-        </button>
-        <button class="big-btn subtle hidden" id="btn-stop-receive">
-          <span class="btn-icon"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></span>
-          <span><span class="btn-title">停止会话</span></span>
-        </button>
+        <h2 id="receive-title">接收其他设备的文件</h2>
+        <div class="desc start-desc" id="receive-desc">开启后展示二维码，其他设备扫码即可把 .sb3 项目或 .js 扩展发到本机，接收后自动打开。</div>
+        <div id="receive-actions" style="margin-top:14px">
+          <button class="big-btn primary" id="btn-start-receive">
+            <span class="btn-icon"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg></span>
+            <span class="btn-text"><span class="btn-title">开启接收会话</span><span class="btn-sub">局域网 HTTP 服务器 · 10 分钟有效</span></span>
+          </button>
+          <button class="big-btn subtle hidden" id="btn-stop-receive">
+            <span class="btn-icon"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></span>
+            <span class="btn-text"><span class="btn-title">停止会话</span><span class="btn-sub">关闭二维码并断开当前接收服务</span></span>
+          </button>
+        </div>
       </div>
       <div class="card hidden" id="receive-qr-card">
         <h2>请使用 NeoWarp 扫码连接</h2>
@@ -233,46 +375,73 @@
           <div class="qr-hint">二维码包含一次性会话令牌，10 分钟后过期或关闭会话即失效；不要截图外传。</div>
           <div class="session-meta" id="receive-meta"></div>
         </div>
-        <div class="progress-wrap hidden" id="receive-progress">
+        <div class="progress-wrap hidden" id="receive-progress" style="width:100%">
           <div class="progress-track"><div class="progress-fill" id="receive-progress-fill"></div></div>
           <div class="progress-labels"><span id="receive-progress-name">—</span><span id="receive-progress-bytes">—</span></div>
         </div>
       </div>
       <div class="card" id="receive-files-card">
-        <h2>接收历史</h2>
-        <div class="desc">保存于应用沙箱 handoff 目录。点击任意文件可在对应编辑器中重新打开。</div>
-        <div id="received-list"><div class="empty">暂无文件</div></div>
+        <div class="card-head">
+          <h2>接收历史</h2>
+          <span class="count-pill hidden" id="file-count">0</span>
+        </div>
+        <div class="desc">保存在本机沙箱 handoff 目录，点击文件可直接在对应编辑器中打开。</div>
+        <div class="files-scroll">
+          <div id="received-list">
+            <div class="empty">
+              <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5M12 15V3"/></svg>
+              <span>暂无接收文件</span>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
 
     <!-- 扫码接续（客户端，对标 Android 版） -->
     <section class="view" id="view-scan">
       <div class="card">
-        <h2>扫描其他设备的二维码</h2>
-        <div class="desc">扫描电脑版 / 其他设备 NeoWarp 的接续二维码后，按对方会话模式自动选择发送或接收。</div>
-        <button class="big-btn" id="btn-scan-send">
-          <span class="btn-icon"><svg viewBox="0 0 24 24"><path d="M12 21V9M7 14l5-5 5 5M4 3h16"/></svg></span>
-          <span><span class="btn-title">扫码发送文件</span><span class="btn-sub">选本机文件 → 上传到对方（需对方确认）</span></span>
-        </button>
-        <button class="big-btn" id="btn-scan-receive">
-          <span class="btn-icon"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg></span>
-          <span><span class="btn-title">扫码接收项目</span><span class="btn-sub">下载对方当前项目（需对方允许）</span></span>
-        </button>
+        <div class="scan-head">
+          <div class="scan-head-icon"><svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 12h10"/></svg></div>
+          <div>
+            <h2>扫描其他设备的二维码</h2>
+            <div class="desc">扫描电脑版或其他设备 NeoWarp 的二维码自动收发</div>
+          </div>
+        </div>
+        <div class="scan-options">
+          <button class="big-btn" id="btn-scan-send">
+            <span class="btn-icon"><svg viewBox="0 0 24 24"><path d="M12 21V9M7 14l5-5 5 5M4 3h16"/></svg></span>
+            <span class="btn-text"><span class="btn-title">扫码发送文件</span><span class="btn-sub">选本机文件上传到对方（需对方确认）</span></span>
+            <span class="btn-chevron">›</span>
+          </button>
+          <button class="big-btn" id="btn-scan-receive">
+            <span class="btn-icon"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg></span>
+            <span class="btn-text"><span class="btn-title">扫码接收项目</span><span class="btn-sub">下载对方当前项目（需对方允许）</span></span>
+            <span class="btn-chevron">›</span>
+          </button>
+        </div>
         <button class="big-btn danger hidden" id="btn-cancel-scan">
           <span class="btn-icon"><svg viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg></span>
-          <span><span class="btn-title">取消传输</span></span>
+          <span class="btn-text"><span class="btn-title">取消传输</span></span>
         </button>
         <div class="state-line hidden" id="scan-state"></div>
         <div class="progress-wrap hidden" id="scan-progress">
           <div class="progress-track"><div class="progress-fill" id="scan-progress-fill"></div></div>
           <div class="progress-labels"><span id="scan-progress-name">—</span><span id="scan-progress-bytes">—</span></div>
         </div>
+        <div class="scan-tips">
+          <span>1. 对方先开启接收或发送</span>
+          <span>2. 选择上方方向并扫码</span>
+          <span>3. 双方确认后自动传输</span>
+        </div>
       </div>
     </section>
 
     <div class="card" id="event-card">
-      <h2>事件</h2>
-      <div class="log" id="event-log"></div>
+      <button type="button" class="event-head" id="event-toggle" aria-expanded="false">
+        <span>运行日志</span>
+        <span class="chev">›</span>
+      </button>
+      <div class="log-wrap"><div class="log" id="event-log"></div></div>
     </div>
   </main>
 
@@ -297,7 +466,6 @@
       document.documentElement.setAttribute('data-theme', theme);
     }
     applyTheme();
-    // 主题切换事件（设置页改主题后 emit desktop/theme）
     if (window.NW && window.NW.rpc && window.NW.rpc.on) {
       window.NW.rpc.on('desktop', 'theme', function (d) {
         document.documentElement.setAttribute('data-theme', (d && d.theme) === 'light' ? 'light' : 'dark');
@@ -305,6 +473,8 @@
     }
 
     var NWHandoff = window.NWHandoff;
+    var EMPTY_HTML = el('received-list').innerHTML;
+
     function formatBytes(bytes) {
       var v = Number(bytes) || 0;
       if (v < 1024) return v + ' B';
@@ -325,6 +495,40 @@
       badge.textContent = mode === 'send' ? '可下载' : '接收中';
       badge.classList.add('on');
     }
+
+    /* 统一同步接收会话 UI：按钮、二维码卡、session-on 类、元信息 */
+    function syncReceiveUi (running, info) {
+      var active = !!(running && (!info || !info.mode || info.mode === 'receive'));
+      setBadge(active, active ? 'receive' : (info && info.mode));
+      el('view-receive').classList.toggle('session-on', active);
+      el('receive-qr-card').classList.toggle('hidden', !active);
+      el('btn-start-receive').classList.toggle('hidden', active);
+      el('btn-stop-receive').classList.toggle('hidden', !active);
+      el('receive-title').textContent = active ? '接收会话已开启' : '接收其他设备的文件';
+      el('receive-desc').textContent = active
+        ? '其他设备扫描下方二维码即可连接本机，传入的项目会自动在编辑器中打开。'
+        : '开启后展示二维码，其他设备扫码即可把 .sb3 项目或 .js 扩展发到本机，接收后自动打开。';
+      if (active && info) {
+        var urls = info.urls || [];
+        if (urls.length > 0) renderQr('qr-box', urls[0]);
+        var meta = el('receive-meta');
+        meta.innerHTML = '';
+        if (info.port) {
+          var portSpan = document.createElement('span');
+          portSpan.textContent = '端口 ' + info.port;
+          meta.appendChild(portSpan);
+        }
+        if (info.expiresAt > 0) {
+          var expires = new Date(info.expiresAt);
+          var pad = function (x) { return x < 10 ? '0' + x : '' + x; };
+          var expSpan = document.createElement('span');
+          expSpan.textContent = '有效期至 ' + pad(expires.getHours()) + ':' + pad(expires.getMinutes());
+          meta.appendChild(expSpan);
+        }
+      }
+      if (!active) hideProgress('receive');
+    }
+
     function setProgress(prefix, name, cur, total) {
       el(prefix + '-progress').classList.remove('hidden');
       el(prefix + '-progress-name').textContent = name || '—';
@@ -348,6 +552,13 @@
       }
     }
 
+    /* 事件日志折叠开关 */
+    el('event-toggle').addEventListener('click', function () {
+      var card = el('event-card');
+      var open = card.classList.toggle('open');
+      el('event-toggle').setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+
     /* ------------------------------ 标签页 ------------------------------ */
     var tabs = document.querySelectorAll('.tab');
     Array.prototype.forEach.call(tabs, function (tab) {
@@ -368,7 +579,10 @@
         var list = el('received-list');
         list.innerHTML = '';
         var files = (data && data.files) || [];
-        if (files.length === 0) { list.innerHTML = '<div class="empty">暂无文件</div>'; return; }
+        var countEl = el('file-count');
+        countEl.textContent = String(files.length);
+        countEl.classList.toggle('hidden', files.length === 0);
+        if (files.length === 0) { list.innerHTML = EMPTY_HTML; return; }
         files.forEach(function (f) {
           var row = document.createElement('div');
           row.className = 'file-row file-row-clickable';
@@ -382,12 +596,17 @@
           var name = document.createElement('span');
           name.className = 'file-name';
           name.textContent = f.name;
+          name.title = f.name;
+          var metaWrap = document.createElement('span');
+          metaWrap.className = 'file-meta';
           var tag = document.createElement('span');
           tag.className = 'file-tag';
           tag.textContent = f.kind === 'extension' ? '扩展' : '项目';
           var size = document.createElement('span');
           size.className = 'file-size';
           size.textContent = formatBytes(f.size);
+          metaWrap.appendChild(tag);
+          metaWrap.appendChild(size);
           var open = function () {
             appendLog('正在打开「' + f.name + '」…');
             NWHandoff.openReceived(f.name, f.kind).then(function (r) {
@@ -403,54 +622,32 @@
           });
           row.appendChild(icon);
           row.appendChild(name);
-          row.appendChild(tag);
-          row.appendChild(size);
+          row.appendChild(metaWrap);
           list.appendChild(row);
         });
       }).catch(function () { /* 桥不可用时静默 */ });
     }
 
     /* --------------------------- 本机接收会话 --------------------------- */
-    function applyStartResult(result) {
-      if (!result || !result.success) {
-        appendLog('会话启动失败：' + (result && result.error ? result.error : '未知错误'));
-        return;
-      }
-      setBadge(true, 'receive');
-      var urls = result.urls || [];
-      if (urls.length > 0) renderQr('qr-box', urls[0]);
-      var meta = el('receive-meta');
-      meta.innerHTML = '';
-      var portSpan = document.createElement('span');
-      portSpan.textContent = '端口 ' + result.port;
-      meta.appendChild(portSpan);
-      if (result.expiresAt > 0) {
-        var expires = new Date(result.expiresAt);
-        var pad = function (x) { return x < 10 ? '0' + x : '' + x; };
-        var expSpan = document.createElement('span');
-        expSpan.textContent = '有效期至 ' + pad(expires.getHours()) + ':' + pad(expires.getMinutes());
-        meta.appendChild(expSpan);
-      }
-      el('receive-qr-card').classList.remove('hidden');
-      el('btn-start-receive').classList.add('hidden');
-      el('btn-stop-receive').classList.remove('hidden');
-      appendLog('会话已开启（接收，端口 ' + result.port + '）');
-    }
     el('btn-start-receive').addEventListener('click', function () {
       appendLog('正在开启会话…');
+      el('btn-start-receive').style.opacity = '0.7';
       NWHandoff.startServer('receive', '').then(function (r) {
-        applyStartResult(r);
+        el('btn-start-receive').style.opacity = '';
+        if (!r || !r.success) {
+          appendLog('会话启动失败：' + (r && r.error ? r.error : '未知错误'));
+          return;
+        }
+        syncReceiveUi(true, r);
+        appendLog('会话已开启（接收，端口 ' + r.port + '）');
       }).catch(function (e) {
+        el('btn-start-receive').style.opacity = '';
         appendLog('会话启动失败：' + (e && e.message ? e.message : e));
       });
     });
     el('btn-stop-receive').addEventListener('click', function () {
       NWHandoff.stopServer().then(function () {
-        setBadge(false);
-        el('receive-qr-card').classList.add('hidden');
-        el('btn-stop-receive').classList.add('hidden');
-        el('btn-start-receive').classList.remove('hidden');
-        hideProgress('receive');
+        syncReceiveUi(false, null);
         appendLog('会话已停止');
       });
     });
@@ -473,15 +670,13 @@
       scanBusy = true;
       el('btn-cancel-scan').classList.remove('hidden');
       NWHandoff.cancelClient(false);
-      // 先取候选文件（仅用于展示提示），但无论有没有都先调用 scanSend —— 
-      // 原生侧会先弹扫码界面，扫描后再校验文件，避免「点击扫码发送没反应」。
       setScanState('正在扫码…', '');
       NWHandoff.scanSend('', '', '').then(function (r) {
         if (r && r.error) setScanState(r.error, 'err');
         else setScanState('已发送到对方设备', 'ok');
       }).catch(function (e) {
         setScanState('发送失败：' + (e && e.message ? e.message : e), 'err');
-      }).finally(finishScan);
+      }).then(finishScan, finishScan);
     });
     el('btn-scan-receive').addEventListener('click', function () {
       if (scanBusy) return;
@@ -494,7 +689,7 @@
         else setScanState('已接收并在编辑器打开', 'ok');
       }).catch(function (e) {
         setScanState('接收失败：' + (e && e.message ? e.message : e), 'err');
-      }).finally(finishScan);
+      }).then(finishScan, finishScan);
     });
     el('btn-cancel-scan').addEventListener('click', function () {
       NWHandoff.cancelClient(true).then(function () {
@@ -540,7 +735,8 @@
           appendLog('错误：' + (e.message || ''));
           break;
         case 'session-stopped':
-          setBadge(false);
+          syncReceiveUi(false, null);
+          appendLog('会话已停止');
           break;
         case 'client-connecting':
           appendLog('正在连接 ' + (e.baseUrl || '') + '…');
@@ -567,13 +763,10 @@
 
     /* ------------------------------ 初始化 ------------------------------ */
     NWHandoff.info().then(function (info) {
-      setBadge(info && info.running, info && info.mode);
-      if (info && info.running && info.mode === 'receive') {
-        el('receive-qr-card').classList.remove('hidden');
-        el('btn-start-receive').classList.add('hidden');
-        el('btn-stop-receive').classList.remove('hidden');
-        var urls = info.urls || [];
-        if (urls.length > 0) renderQr('qr-box', urls[0]);
+      if (info && info.running) {
+        syncReceiveUi(info.mode === 'receive', info);
+      } else {
+        syncReceiveUi(false, null);
       }
     }).catch(function () { /* 桥不可用时保持默认 */ });
     refreshReceived();

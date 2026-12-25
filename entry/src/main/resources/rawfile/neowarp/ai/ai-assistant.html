@@ -7598,6 +7598,10 @@
     var modelDropdownOpen = false;
     var toastTimer = null;
     var abortController = null;
+    // 鸿蒙端 SOLO 退出确认读取：AI 正在生成/执行任务时提示「任务仍在进行中」
+    window.__NW_AI_TASK_RUNNING = function () {
+        return !!(isLoading || abortController);
+    };
     // 本回合生成所属的会话 id：停止按钮的暂停态只挂在该会话上，
     // 用户中途切去别的会话时发送键保持原样，消息也不会写串台
     var generatingConvId = null;
@@ -8787,6 +8791,8 @@
         if (body) body.classList.remove('loaded');
         var live = document.getElementById('soloStagePreviewLive');
         if (live) live.style.display = 'none';
+        var modalImg = document.querySelector('.nw-solo-stage-view img');
+        if (modalImg) modalImg.removeAttribute('src');
     }
 
     // 侧边栏底部的舞台缩略图：只在选中了 sb3 工程时出现
@@ -8809,11 +8815,98 @@
         var img = document.getElementById('soloStagePreviewImg');
         if (!box || !window.SoloPreload) return;
 
+        /* 鸿蒙版：舞台在 SOLO 页面内展开（不跳编辑器窗口）。
+           实时帧来自编辑器经跨窗口总线广播的 solo.stageFrame 事件。 */
+        var modal = null;
+        var modalImg = null;
+        function ensureStageModal() {
+            if (modal) return modal;
+            var style = document.createElement('style');
+            style.id = 'nw-solo-stage-modal-style';
+            style.textContent = [
+                '.nw-solo-stage-modal{position:fixed !important;inset:0 !important;z-index:99999 !important;',
+                'display:flex !important;align-items:center !important;justify-content:center !important;',
+                'padding:16px !important;background:rgba(0,0,0,0.56) !important;',
+                '-webkit-backdrop-filter:blur(10px) !important;backdrop-filter:blur(10px) !important;}',
+                '.nw-solo-stage-modal[hidden]{display:none !important;}',
+                '.nw-solo-stage-card{display:flex !important;flex-direction:column !important;overflow:hidden !important;',
+                'width:min(720px, calc(100vw - 32px)) !important;max-height:calc(100vh - 32px) !important;',
+                'border-radius:20px !important;background:#1c1c1e !important;color:#f5f5f7 !important;',
+                'box-shadow:0 24px 64px rgba(0,0,0,0.42) !important;font-family:-apple-system,BlinkMacSystemFont,"HarmonyOS Sans SC",sans-serif !important;}',
+                '.nw-solo-stage-head{display:flex !important;align-items:center !important;justify-content:space-between !important;',
+                'height:48px !important;flex:0 0 48px !important;padding:0 10px 0 18px !important;font-size:15px !important;font-weight:600 !important;}',
+                '.nw-solo-stage-close{appearance:none !important;border:0 !important;background:transparent !important;',
+                'color:#0a84ff !important;font-size:15px !important;font-weight:500 !important;padding:8px 12px !important;cursor:pointer !important;}',
+                '.nw-solo-stage-view{flex:1 1 auto !important;min-height:0 !important;display:flex !important;align-items:center !important;',
+                'justify-content:center !important;background:#0d0d0f !important;}',
+                '.nw-solo-stage-view img{max-width:100% !important;max-height:min(68vh, 560px) !important;object-fit:contain !important;}',
+                '.nw-solo-stage-ctrl{display:flex !important;align-items:center !important;justify-content:center !important;gap:14px !important;',
+                'padding:12px 16px !important;flex:0 0 auto !important;background:#1c1c1e !important;}',
+                '.nw-solo-stage-btn{appearance:none !important;border:0 !important;border-radius:12px !important;',
+                'padding:9px 20px !important;font-size:14px !important;font-weight:500 !important;cursor:pointer !important;}',
+                '.nw-solo-stage-btn.run{background:#30d158 !important;color:#0d0d0f !important;}',
+                '.nw-solo-stage-btn.stop{background:#3a3a3c !important;color:#f5f5f7 !important;}'
+            ].join('');
+            (document.head || document.documentElement).appendChild(style);
+
+            modal = document.createElement('div');
+            modal.className = 'nw-solo-stage-modal';
+            modal.hidden = true;
+            var card = document.createElement('div');
+            card.className = 'nw-solo-stage-card';
+            var head = document.createElement('div');
+            head.className = 'nw-solo-stage-head';
+            var title = document.createElement('span');
+            title.textContent = t('soloStageLabel');
+            var closeBtn = document.createElement('button');
+            closeBtn.type = 'button';
+            closeBtn.className = 'nw-solo-stage-close';
+            closeBtn.textContent = t('close') || '关闭';
+            closeBtn.addEventListener('click', function () { modal.hidden = true; });
+            head.appendChild(title);
+            head.appendChild(closeBtn);
+            var view = document.createElement('div');
+            view.className = 'nw-solo-stage-view';
+            modalImg = document.createElement('img');
+            modalImg.alt = 'stage';
+            view.appendChild(modalImg);
+            var ctrl = document.createElement('div');
+            ctrl.className = 'nw-solo-stage-ctrl';
+            var runBtn = document.createElement('button');
+            runBtn.type = 'button';
+            runBtn.className = 'nw-solo-stage-btn run';
+            runBtn.textContent = '▶ 绿旗';
+            runBtn.addEventListener('click', function () {
+                if (window.SoloPreload && window.SoloPreload.stageControl) window.SoloPreload.stageControl('greenFlag');
+            });
+            var stopBtn = document.createElement('button');
+            stopBtn.type = 'button';
+            stopBtn.className = 'nw-solo-stage-btn stop';
+            stopBtn.textContent = '■ 停止';
+            stopBtn.addEventListener('click', function () {
+                if (window.SoloPreload && window.SoloPreload.stageControl) window.SoloPreload.stageControl('stop');
+            });
+            ctrl.appendChild(runBtn);
+            ctrl.appendChild(stopBtn);
+            card.appendChild(head);
+            card.appendChild(view);
+            card.appendChild(ctrl);
+            modal.appendChild(card);
+            modal.addEventListener('click', function (e) { if (e.target === modal) modal.hidden = true; });
+            (document.body || document.documentElement).appendChild(modal);
+            return modal;
+        }
+
         var openStage = function() {
             window.SoloPreload.openStageWindow().then(function(res) {
                 if (!res || !res.success) {
                     showToast((res && res.error) || t('soloStageOpenFail'), 'error');
+                    return;
                 }
+                var m = ensureStageModal();
+                if (modalImg && img && img.src) modalImg.src = img.src;
+                m.hidden = false;
+                if (window.SoloPreload.stageControl) window.SoloPreload.stageControl('getState');
             }).catch(function(err) {
                 showToast(String((err && err.message) || err), 'error');
             });
@@ -8826,12 +8919,15 @@
             }
         });
 
-        // 后台编辑器推来的舞台帧 → 缩略图，首帧到达后点亮 LIVE 徽标
+        // 编辑器经跨窗口总线推来的舞台帧 → 缩略图 + 页内舞台浮层，首帧到达后隐藏「加载中」
         if (window.SoloPreload.onStageFrame) {
             window.SoloPreload.onStageFrame(function(dataURL) {
-                if (img && dataURL) {
-                    img.src = dataURL;
-                    img.classList.remove('waiting');
+                if (dataURL) {
+                    if (img) {
+                        img.src = dataURL;
+                        img.classList.remove('waiting');
+                    }
+                    if (modalImg) modalImg.src = dataURL;
                 }
                 if (body) body.classList.add('loaded');
                 var live = document.getElementById('soloStagePreviewLive');
@@ -9107,11 +9203,13 @@
         return max + 1;
     }
 
-    // ── NeoWarp AI 按工程编号分项目保存聊天记录 ──
-    // 工程编号写在工程压缩包的 NeoWarpAI 文件里（编辑器在首次使用 AI 时生成，
-    // 保存 sb3 / np1 时写进文件）。这里按编号读写 localStorage，并负责把升级前
-    // 遗留的全局记录迁移到第一个真正使用 AI 的工程上。SOLO 保持原来的全局记录。
-    var CONVERSATIONS_STORAGE_KEY = 'neowarp_ai_conversations';
+    // ── NeoWarp SOLO 与 NeoWarp AI 聊天记录严格隔离 ──
+    // 鸿蒙版多个 ArkWeb 共用同一域名的 localStorage：CONVERSATIONS_STORAGE_KEY
+    // 在鸿蒙版是 NeoWarp SOLO 专用键，NeoWarp AI 绝不读写它（上游桌面版的「升级前
+    // 遗留全局记录」回退在鸿蒙读到的是 SOLO 记录，会直接把 SOLO 聊天显示在 AI 里）。
+    // NeoWarp AI 只用按工程编号键与独立的未归属编号键。
+    var CONVERSATIONS_STORAGE_KEY = 'neowarp_ai_conversations'; // 仅 SOLO 使用
+    var AI_UNASSIGNED_STORAGE_KEY = 'neowarp_ai_conversations_unassigned'; // 仅 NeoWarp AI 未归属编号时使用
     var CONVERSATIONS_PROJECT_KEY_PREFIX = 'neowarp_ai_conversations_project_';
 
     function perProjectConversationsEnabled() {
@@ -9122,11 +9220,11 @@
         return CONVERSATIONS_PROJECT_KEY_PREFIX + projectId;
     }
 
-    // 撤销日志的会话标识：NeoWarp AI 下带上工程编号，避免不同项目里同名的 conv_1 互相串账
+    // 撤销日志的会话标识：NeoWarp AI 与 SOLO 使用不同的 sessionId 空间，避免 conv_1 互相串账
     function undoSessionKey(convId) {
         var id = convId || 'default';
-        if (perProjectConversationsEnabled() && activeProjectId) return activeProjectId + ':' + id;
-        return id;
+        if (!perProjectConversationsEnabled()) return id;
+        return (activeProjectId || 'ai-unassigned') + ':' + id;
     }
 
     function readConversationsPayload(key) {
@@ -9157,11 +9255,10 @@
             if (activeProjectId) {
                 loaded = readConversationsPayload(projectConversationsKey(activeProjectId));
             } else {
-                // 还没有工程编号：如果存在升级前遗留的全局记录，先载入内存展示；
-                // 等这个工程第一次使用 AI 拿到编号后再归入它（不直接删除旧数据）
+                // 还没有工程编号：只读 NeoWarp AI 自己的未归属键，绝不读 SOLO 的全局键
                 try {
-                    if (localStorage.getItem(CONVERSATIONS_STORAGE_KEY) !== null) {
-                        loaded = readConversationsPayload(CONVERSATIONS_STORAGE_KEY);
+                    if (localStorage.getItem(AI_UNASSIGNED_STORAGE_KEY) !== null) {
+                        loaded = readConversationsPayload(AI_UNASSIGNED_STORAGE_KEY);
                         legacyConversationsPending = loaded;
                     }
                 } catch(e) { loaded = false; }
@@ -9336,11 +9433,10 @@
             key = CONVERSATIONS_STORAGE_KEY;
         } else if (activeProjectId) {
             key = projectConversationsKey(activeProjectId);
-        } else if (legacyConversationsPending) {
-            // 尚未归属到工程的旧版全局记录：继续写回原键，等工程拿到编号后整体迁走
-            key = CONVERSATIONS_STORAGE_KEY;
+        } else if (perProjectConversationsEnabled()) {
+            // 尚未拿到工程编号：写入 AI 专属未归属键，绝不触碰 SOLO 的全局键
+            key = AI_UNASSIGNED_STORAGE_KEY;
         }
-        // 新工程还没拿到编号：只保留内存态，避免不同无编号工程共用一份记录
         if (!key) return false;
         var saved = false;
         try {
@@ -9365,9 +9461,9 @@
                 } catch(e3) { /* 放弃本次保存，保留内存态 */ }
             }
         }
-        // 旧版全局记录已经完整迁入当前工程，删除旧键，避免被下一个无编号工程再次读到
-        if (saved && perProjectConversationsEnabled() && activeProjectId && legacyConversationsPending) {
-            try { localStorage.removeItem(CONVERSATIONS_STORAGE_KEY); } catch(e4) { /* ignore */ }
+        // 未归属会话已归入当前工程，清除 AI 自己的未归属键（不触碰 SOLO 键）
+        if (saved && perProjectConversationsEnabled() && activeProjectId) {
+            try { localStorage.removeItem(AI_UNASSIGNED_STORAGE_KEY); } catch(e4) { /* ignore */ }
             legacyConversationsPending = false;
         }
         return saved;

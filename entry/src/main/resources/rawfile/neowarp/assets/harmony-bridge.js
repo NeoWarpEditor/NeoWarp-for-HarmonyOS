@@ -418,7 +418,7 @@
   function asBytes (data) {
     if (typeof data === 'string') return Promise.resolve(new TextEncoder().encode(data));
     if (data instanceof ArrayBuffer) return Promise.resolve(new Uint8Array(data));
-    if (data && data.buffer instanceof ArrayBuffer) return Promise.resolve(new Uint8Array(data.buffer));
+    if (data && data.buffer instanceof ArrayBuffer) return Promise.resolve(new Uint8Array(data.buffer, data.byteOffset || 0, data.byteLength !== undefined ? data.byteLength : data.buffer.byteLength));
     if (typeof Blob !== 'undefined' && data instanceof Blob) {
       return data.arrayBuffer().then(function (buf) { return new Uint8Array(buf); });
     }
@@ -434,46 +434,81 @@
         return [{
           name: result.name,
           getFile: function () { return Promise.resolve(file); },
-          createWritable: function () { return makeWritable(result.name, bytes); }
+          createWritable: function () { return makeNativeWritableFromHandle(result.name, ''); }
         }];
       });
     };
   }
 
-  if (!global.showSaveFilePicker) {
-    global.showSaveFilePicker = function (options) {
-      var suggested = options && options.suggestedName ? options.suggestedName : 'project.sb3';
-      return Promise.resolve({
-        name: suggested,
-        createWritable: function () { return makeWritable(suggested, null); }
-      });
-    };
+  /* 【0.0.49 保存链路重写】原先 makeWritable.close() 把整份 sb3 拼成一个 base64
+     字符串调 fs.saveAs：① 原生 argsJson >2MB 直接拒（payload exceeds 2MB chunk limit）；
+     ② 原生拿到 file://docs 授权 URI 后往 URI 后拼 .tmp 再 renameSync，SAF 越权必失败。
+     现改为：另存为先用 fs.pickSaveUri 弹原生保存框拿到授权 URI（取消抛 AbortError），
+     写入时按 1MB 二进制分片经桥写入原生暂存文件，close() 流式拷贝到授权 URI 并同步
+     一份沙箱副本供「接续」发送。普通保存（uri=''）直接落沙箱 projects 目录。 */
+  global.__nwCreateNativeWritable = function (name, uri) {
+    var session = 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+    var offset = 0;
+    var CHUNK_BYTES = 1024 * 1024; // 1MB 二进制 -> base64 ~1.4MB，安全低于 2MB 桥上限
+    var ready = invoke('fs', 'saveChunkBegin', { session: session });
+
+    function writeOneSlice(bytes, start) {
+      var sub = bytes.subarray(start, Math.min(start + CHUNK_BYTES, bytes.length));
+      var b64 = bytesToBase64(sub);
+      var curOffset = offset;
+      offset += sub.length;
+      return invoke('fs', 'saveChunkWrite', { session: session, offset: curOffset, data: b64 });
+    }
+
+    return ready.then(function () {
+      return {
+        write: function (data) {
+          return asBytes(data).then(function (bytes) {
+            var p = Promise.resolve();
+            for (var i = 0; i < bytes.length; i += CHUNK_BYTES) {
+              p = (function (pos) {
+                return p.then(function () { return writeOneSlice(bytes, pos); });
+              })(i);
+            }
+            return p;
+          });
+        },
+        close: function () {
+          return invoke('fs', 'saveCommit', { session: session, name: name, uri: uri || '' }).then(function (r) {
+            global.__NW_DIRTY = false;
+            return r || { saved: true };
+          });
+        },
+        abort: function () {
+          return invoke('fs', 'saveChunkAbort', { session: session }).catch(function () {});
+        }
+      };
+    });
+  };
+
+  function makeNativeWritableFromHandle(name, uri) {
+    return global.__nwCreateNativeWritable(name, uri);
   }
 
-  function makeWritable (name, initialBytes) {
-    var chunks = [];
-    if (initialBytes) chunks.push(initialBytes);
-    return Promise.resolve({
-      write: function (data) { return asBytes(data).then(function (b) { chunks.push(b); }); },
-      close: function () {
-        var total = 0;
-        chunks.forEach(function (c) { total += c.length; });
-        var merged = new Uint8Array(total);
-        var offset = 0;
-        chunks.forEach(function (c) { merged.set(c, offset); offset += c.length; });
-        chunks.length = 0;
-        return invoke('fs', 'saveAs', { name: name, data: bytesToBase64(merged) }).then(function (r) {
-          // 用户在系统保存框点了取消：按 File System Access 语义抛 AbortError，
-          // 让上层（保存按钮 / 保存并返回）知道没有落盘，而不是误判为已保存。
-          if (r && r.cancelled) throw abortError();
-          // 保存成功 = 内容已持久化，清除本窗口的未保存标记（返回确认框用）
-          global.__NW_DIRTY = false;
-          return r;
-        });
-      },
-      abort: function () { chunks.length = 0; return Promise.resolve(); }
-    });
+  function makeWritable(name, initialBytes) {
+    // 保留给兼容入口：initialBytes 不预置（可写流语义应为覆盖而非追加）
+    return makeNativeWritableFromHandle(name, '');
   }
+
+  /* 覆盖全局 showSaveFilePicker：GUI（desktop-hoc）defaultProps 直接绑定的是
+     window.showSaveFilePicker 而非 EditorPreload.showSaveFilePicker，必须统一走这里。 */
+  global.showSaveFilePicker = function (options) {
+    var suggested = options && options.suggestedName ? String(options.suggestedName) : 'project.sb3';
+    return invoke('fs', 'pickSaveUri', { name: suggested }).then(function (picked) {
+      if (!picked || picked.cancelled || !picked.uri) throw abortError();
+      var realName = picked.name || suggested;
+      return {
+        name: realName,
+        uri: picked.uri,
+        createWritable: function () { return makeNativeWritableFromHandle(realName, picked.uri); }
+      };
+    });
+  };
 
   /* ------------------- 平板端返回条：颜色跟随当页顶部 ------------------- */
   /* 页面加载与主题切换后，把视口顶部实际渲染的背景色上报给原生，
@@ -598,6 +633,11 @@
       return global.__NW_DIRTY === true;
     };
 
+    /* SOLO 任务运行状态（由 ai-assistant.html 覆盖为真实 isLoading/abortController） */
+    if (typeof global.__NW_AI_TASK_RUNNING !== 'function') {
+      global.__NW_AI_TASK_RUNNING = function () { return false; };
+    }
+
     /* 退出确认的「保存并返回」：
        - 图片编辑器 / 扩展编辑器提供 __NW_PAGE_SAVE_AND_RETURN()，返回 Promise：
          真正保存落盘后 resolve(true) 才关闭窗口；取消/失败 resolve(false) 保留页面。
@@ -639,8 +679,12 @@
         })
         .then(function (buf) {
           var bytes = new Uint8Array(buf);
-          // 原生 fs.saveAs 内建 DocumentViewPicker：让用户选择保存位置后写盘
-          return invoke('fs', 'saveAs', { name: projectName, data: bytesToBase64(bytes) });
+          return invoke('fs', 'pickSaveUri', { name: projectName }).then(function (picked) {
+            if (!picked || picked.cancelled || !picked.uri) return { cancelled: true };
+            return global.__nwCreateNativeWritable(picked.name || projectName, picked.uri).then(function (w) {
+              return w.write(bytes).then(function () { return w.close(); });
+            });
+          });
         })
         .then(function (r) {
           if (r && r.cancelled) return; // 用户取消：保留页面
@@ -1294,6 +1338,32 @@
       listeners.project.forEach(function (fn) {
         try { fn(payload); } catch (_e) { /* 页面监听器异常不影响状态 */ }
       });
+      // 选中 sb3 工程后立刻唤醒编辑器 GUI 的舞台帧循环（SOLO 页内舞台需要帧）
+      ensureStageStream();
+    }
+
+    /* 启动编辑器舞台帧流：EditorPreload.onSoloStageStream({active:true}) 会让
+       GUI 以约 8fps 抓取舞台；编辑器 shim 把帧经跨窗口总线广播为 solo.stageFrame。
+       编辑器页面刚重载时会短暂不可用，这里配合延迟重试兜底。 */
+    var stageStreamRequested = 0;
+    function ensureStageStream () {
+      if (!state.project || state.project.type !== 'sb3') return;
+      var now = Date.now();
+      if (now - stageStreamRequested < 1200) return;
+      stageStreamRequested = now;
+      editorRpc('startSoloStageStream', [], 15000).catch(function () {
+        stageStreamRequested = 0;
+      });
+    }
+
+    // 编辑器 shim 经 NW.host.emit('solo','stageFrame',dataURL) 广播的舞台帧
+    if (rpc && typeof rpc.on === 'function') {
+      rpc.on('solo', 'stageFrame', function (dataURL) {
+        if (!dataURL) return;
+        listeners.frame.forEach(function (fn) {
+          try { fn(dataURL); } catch (_e) { /* 页面回调异常不影响帧流 */ }
+        });
+      });
     }
 
     function editorRpc (method, args, timeout) {
@@ -1479,15 +1549,16 @@
       },
 
       openStageWindow: function () {
-        // 舞台位于编辑器窗口：聚焦/打开编辑器即可
-        try {
-          if (global.NW && typeof global.NW.openRoute === 'function') {
-            global.NW.openRoute('editor');
-          }
-          return Promise.resolve({ success: true });
-        } catch (e) {
-          return Promise.resolve({ success: false, error: (e && e.message) || String(e) });
-        }
+        /* 鸿蒙版：舞台在 SOLO 页面内展开，不跳转到编辑器窗口。
+           页面侧收到成功响应后直接打开页内舞台浮层，并展示实时帧。 */
+        ensureStageStream();
+        return Promise.resolve({ success: true, inPage: true });
+      },
+
+      stageControl: function (action) {
+        return editorRpc('soloStageControl', [action], 10000).catch(function (error) {
+          return { success: false, error: (error && error.message) || String(error) };
+        });
       },
 
       onProjectChanged: function (callback) {
@@ -1496,12 +1567,17 @@
 
       onStageFrame: function (callback) {
         if (typeof callback === 'function') listeners.frame.push(callback);
+        ensureStageStream();
       },
 
       removeStageFrameListener: function () {
         listeners.frame.length = 0;
       }
     };
+
+    // 兜底：SOLO 页面加载/编辑器重载后，延迟再唤醒一次帧流
+    setTimeout(ensureStageStream, 1500);
+    setTimeout(ensureStageStream, 6000);
   })();
 
 })(window);

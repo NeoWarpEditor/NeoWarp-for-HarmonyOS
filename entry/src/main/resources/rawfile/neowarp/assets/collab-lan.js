@@ -465,7 +465,9 @@
     });
 
     NW.rpc.on('collab', 'left', function (d) {
-      toast('协作连接已断开：' + ((d && d.reason) || '未知'));
+      var reason = (d && d.reason) || '';
+      if (reason === 'left') toast('已退出协作');
+      else toast('协作连接已断开：' + (reason || '未知'));
       dispatchCallbacks('collaborationEnded', {});
       resetState();
     });

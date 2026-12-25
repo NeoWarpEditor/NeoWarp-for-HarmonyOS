@@ -96,6 +96,64 @@
     return /\.npnp$/i.test(String(name || '')) || npnpHasMagic(bytes);
   }
 
+  /* -------- .viewsb3 只读分享容器解密（对齐上游 src-main/viewsb3-format.js） -------- */
+  var VSB3_PWD = 'neowarp-viewsb3-viewonly-v1';
+  function hasViewSb3Magic (bytes) {
+    if (!bytes || bytes.length < 5) return false;
+    if (bytes[0] !== 0x56 || bytes[1] !== 0x53 || bytes[2] !== 0x42 || bytes[3] !== 0x33) return false;
+    return bytes[4] === 1 || bytes[4] === 2;
+  }
+
+  function concatBytes (a, b) {
+    var out = new Uint8Array(a.length + b.length);
+    out.set(a, 0);
+    out.set(b, a.length);
+    return out;
+  }
+
+  async function decryptViewSb3Bytes (data) {
+    var bytes = npnpToBytes(data);
+    if (!hasViewSb3Magic(bytes)) throw new Error('不是有效的 .viewsb3 文件');
+    var subtle = npnpGetSubtle();
+    if (!subtle) throw new Error('当前环境不支持 .viewsb3 解密');
+    var version = bytes[4];
+    var salt, iv, tag, cipherText, iterations;
+    if (version === 1) {
+      if (bytes.length < 33) throw new Error('.viewsb3 文件不完整');
+      salt = npnpUtf8('NeoWarpViewSb3FixedSalt2024');
+      iv = bytes.slice(5, 17);
+      tag = bytes.slice(17, 33);
+      cipherText = bytes.slice(33);
+      iterations = 10000;
+    } else {
+      if (bytes.length < 49) throw new Error('.viewsb3 文件不完整');
+      salt = bytes.slice(5, 21);
+      iv = bytes.slice(21, 33);
+      tag = bytes.slice(33, 49);
+      cipherText = bytes.slice(49);
+      iterations = 310000;
+    }
+    var baseKey = await subtle.importKey('raw', npnpUtf8(VSB3_PWD), 'PBKDF2', false, ['deriveKey']);
+    var key = await subtle.deriveKey(
+      { name: 'PBKDF2', salt: salt, iterations: iterations, hash: 'SHA-256' },
+      baseKey, { name: 'AES-GCM', length: 256 }, false, ['decrypt']
+    );
+    // WebCrypto AES-GCM 要求密文末尾拼接 16B 认证标签
+    var sealed = concatBytes(cipherText, tag);
+    var plain = await subtle.decrypt({ name: 'AES-GCM', iv: iv }, key, sealed);
+    return new Uint8Array(plain);
+  }
+
+  async function buildViewOnlyResult (id, pname, rawBytes) {
+    try {
+      var plain = await decryptViewSb3Bytes(rawBytes);
+      return { data: plain, name: pname, type: 'file', isViewOnly: true };
+    } catch (e) {
+      return { data: null, name: pname, type: 'file', isViewOnly: true,
+               error: 'Failed to open .viewsb3 file' };
+    }
+  }
+
   function npnpUtf8 (text) {
     if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(String(text));
     var s = String(text);
@@ -741,6 +799,42 @@
     { description: '所有文件', accept: { '*/*': ['*'] } }
   ];
 
+  /* 【0.0.49 根因修复】GUI 的 WrappedFileHandle.createWritable() 返回 WrappedFileWritable，
+     它只发 window.postMessage({ipcStartWriteStream: id}) + MessageChannel port2，
+     并不会调 EditorPreload.startWriteStream——旧实现只查 writableMap 永远 miss，
+     回 {error:'No writable stream'} 导致「保存」必弹「作品未能保存」。
+     现在收到消息时按需同步创建可写流，并用内部 Promise 链串行化写入顺序。 */
+  function getOrCreateWritable (id) {
+    if (writableMap.has(id)) return writableMap.get(id);
+    var info = handleMap.get(id) || {};
+    var initPromise;
+    if (typeof global.__nwCreateNativeWritable === 'function') {
+      var targetName = info.name || ('project-' + id + '.sb3');
+      var targetUri = typeof info.uri === 'string' ? info.uri : '';
+      initPromise = global.__nwCreateNativeWritable(targetName, targetUri);
+    } else if (typeof info.createWritable === 'function') {
+      initPromise = Promise.resolve(info.createWritable());
+    } else {
+      initPromise = Promise.reject(new Error('保存通道未就绪'));
+    }
+
+    // 所有操作串到同一条 Promise 链，链值始终指向底层 writer 对象
+    var chain = initPromise.then(function (w) { return w; });
+    function enqueue (fn) {
+      chain = chain.then(function (w) {
+        return fn(w).then(function () { return w; });
+      });
+      return chain;
+    }
+    var adapter = {
+      write: function (data) { return enqueue(function (w) { return w.write(data); }); },
+      close: function () { return enqueue(function (w) { return w.close(); }); },
+      abort: function () { return enqueue(function (w) { return w.abort(); }); }
+    };
+    writableMap.set(id, adapter);
+    return adapter;
+  }
+
   global.addEventListener('message', function (event) {
     if (event.source !== global) return;
     var data = event.data;
@@ -748,9 +842,12 @@
 
     var id = data.ipcStartWriteStream;
     var port = event.ports[0];
-    var stream = writableMap.get(id);
-    if (!stream) {
-      port.postMessage({ error: 'No writable stream' });
+    var stream;
+    try {
+      stream = getOrCreateWritable(id);
+    } catch (err0) {
+      var e0 = new Error(String(err0 && err0.message || err0));
+      port.postMessage({ error: e0 });
       port.close();
       return;
     }
@@ -773,9 +870,16 @@
           port.close();
         }
       } catch (error) {
-        port.postMessage({ response: { id: payload.id, result: { error: String(error) } } });
+        // GUI WrappedFileWritable 契约：顶层 data.error 为 Error 对象才 reject 回调
+        var err = new Error((error && error.message) || String(error));
+        if (error && error.name) err.name = error.name;
+        try { port.postMessage({ error: err }); } catch (_ignore) { /* 忽略 */ }
+        port.close();
       }
     };
+    if (typeof port.start === 'function') {
+      try { port.start(); } catch (_e) { /* 已启动 */ }
+    }
   });
 
   function downloadBlob (blob, fileName) {
@@ -830,44 +934,37 @@
 
   var showSaveFilePicker = async function (suggestedName) {
     var name = suggestedName || 'project.sb3';
-    if (global.showSaveFilePicker) {
-      try {
-        var handle = await global.showSaveFilePicker({
-          suggestedName: name,
-          types: [{ description: '项目文件', accept: { 'application/json': ['.sb3'] } }]
-        });
-        var id = 'save-' + (++fileSeq);
-        handleMap.set(id, handle);
-        return { id: id, name: handle.name || name };
-      } catch (error) {
-        if (error && error.name === 'AbortError') return null;
-      }
+    // harmony-bridge 覆盖的 window.showSaveFilePicker 直连原生 pickSaveUri + 分块可写流
+    if (typeof global.showSaveFilePicker === 'function') {
+      var handle = await global.showSaveFilePicker({
+        suggestedName: name,
+        types: [{ description: '项目文件', accept: { 'application/octet-stream': ['.sb3', '.np1'] } }]
+      });
+      if (!handle) return null;
+      var id = 'save-' + (++fileSeq);
+      handleMap.set(id, handle);
+      return { id: id, name: handle.name || name };
     }
-    // 兜底：下载模式
     var downloadId = 'save-' + (++fileSeq);
-    handleMap.set(downloadId, { __downloadMode: true, name: name });
+    handleMap.set(downloadId, { name: name });
     return { id: downloadId, name: name };
   };
 
   var showEncryptedSaveFilePicker = async function (suggestedName) {
     var base = String(suggestedName || 'project');
     var name = /\.npnp$/i.test(base) ? base : base + '.npnp';
-    if (global.showSaveFilePicker) {
-      try {
-        var handle = await global.showSaveFilePicker({
-          suggestedName: name,
-          types: [{ description: 'NeoWarp 加密项目', accept: { 'application/octet-stream': ['.npnp'] } }]
-        });
-        var id = 'save-' + (++fileSeq);
-        handleMap.set(id, handle);
-        return { id: id, name: handle.name || name };
-      } catch (error) {
-        if (error && error.name === 'AbortError') return null;
-      }
+    if (typeof global.showSaveFilePicker === 'function') {
+      var handle = await global.showSaveFilePicker({
+        suggestedName: name,
+        types: [{ description: 'NeoWarp 加密项目', accept: { 'application/octet-stream': ['.npnp'] } }]
+      });
+      if (!handle) return null;
+      var id = 'save-' + (++fileSeq);
+      handleMap.set(id, handle);
+      return { id: id, name: handle.name || name };
     }
-    // 兜底：下载模式
     var downloadId = 'save-' + (++fileSeq);
-    handleMap.set(downloadId, { __downloadMode: true, name: name });
+    handleMap.set(downloadId, { name: name });
     return { id: downloadId, name: name };
   };
 
@@ -900,6 +997,8 @@
       pendingFileMap.delete(id);
       var pname = String(pending.name || '');
       var pbytes = npnpToBytes(pending.buffer);
+      var pView = !!(pending.viewOnly || /\.viewsb3$/i.test(pname) || hasViewSb3Magic(pbytes));
+      if (pView) return await buildViewOnlyResult(id, pname, pbytes);
       var pEncrypted = isNpnpFile(pname, pbytes);
       if (pEncrypted) encryptedDataMap.set(id, pbytes);
       return {
@@ -907,14 +1006,17 @@
         name: pname,
         type: 'file',
         isEncrypted: pEncrypted,
-        isViewOnly: !!(pending.viewOnly || /\.viewsb3$/i.test(pname))
+        isViewOnly: false
       };
     }
     var file = fileMap.get(id);
     if (!file) throw new Error('文件未找到');
     var buffer = await file.arrayBuffer();
     var bytes = new Uint8Array(buffer);
-    var encrypted = isNpnpFile(file.name, bytes);
+    var fname = file.name || '';
+    var isView = /\.viewsb3$/i.test(fname) || hasViewSb3Magic(bytes);
+    if (isView) return await buildViewOnlyResult(id, fname, bytes);
+    var encrypted = isNpnpFile(fname, bytes);
     if (encrypted) encryptedDataMap.set(id, bytes);
     return {
       data: encrypted ? null : bytes,
@@ -926,28 +1028,11 @@
   }
 
   function startWriteStream (id) {
-    var handle = handleMap.get(id);
-    if (!handle) return;
-
-    if (handle.__downloadMode) {
-      var chunks = [];
-      writableMap.set(id, {
-        write: function (data) { chunks.push(new Uint8Array(data)); },
-        close: function () {
-          downloadBlob(new Blob(chunks, { type: 'application/octet-stream' }), handle.name);
-        },
-        abort: function () { chunks = []; }
-      });
-      return;
-    }
-
-    handle.createWritable().then(function (stream) {
-      writableMap.set(id, stream);
-    }).catch(function (error) {
-      console.error('[NeoWarp] 创建可写流失败', error);
-      util.toast('无法写入原文件，请改用「保存到新文件」');
-    });
+    getOrCreateWritable(id);
   }
+
+  /* 当前工程已分配的 NeoWarp AI 编号（由 GUI reportNeoWarpAIProjectId 同步） */
+  var lastAiProjectId = null;
 
   /* ---------------------------- 回调集中管理 ---------------------------- */
   var callbacks = {
@@ -1037,56 +1122,101 @@
     return new Promise(function (resolve) {
       if (!global.document || !global.document.body) return resolve(-1);
       if (global.document.getElementById('__nw_handoff_dialog')) return resolve(-1);
-      var dark = !!(global.matchMedia && global.matchMedia('(prefers-color-scheme: dark)').matches);
+      var dark = true;
+      try {
+        var rawTheme = global.localStorage ? global.localStorage.getItem('tw:theme') : null;
+        if (rawTheme === 'light' || rawTheme === 'dark') dark = rawTheme === 'dark';
+        else if (rawTheme && rawTheme.indexOf('light') >= 0) dark = false;
+        else dark = !!(global.matchMedia && global.matchMedia('(prefers-color-scheme: dark)').matches);
+      } catch (_e) { /* 默认深色 */ }
       var mask = global.document.createElement('div');
       mask.id = '__nw_handoff_dialog';
       var ms = mask.style;
       ms.position = 'fixed'; ms.left = '0'; ms.top = '0'; ms.right = '0'; ms.bottom = '0';
-      ms.background = 'rgba(0,0,0,0.45)'; ms.zIndex = '2147483647';
+      ms.background = 'rgba(0,0,0,0.42)'; ms.zIndex = '2147483647';
+      ms.backdropFilter = 'blur(8px)'; ms.webkitBackdropFilter = 'blur(8px)';
       ms.display = 'flex'; ms.alignItems = 'center'; ms.justifyContent = 'center'; ms.padding = '20px';
+      ms.boxSizing = 'border-box';
       var card = global.document.createElement('div');
       var cs = card.style;
-      cs.width = '320px'; cs.maxWidth = '100%'; cs.boxSizing = 'border-box';
-      cs.background = dark ? '#1c1c1e' : '#ffffff';
+      cs.width = '380px'; cs.maxWidth = '100%'; cs.boxSizing = 'border-box';
+      cs.maxHeight = 'calc(100dvh - 40px)'; cs.overflowY = 'auto';
+      cs.background = dark ? '#1c1c1e' : '#f9f9fb';
       cs.color = dark ? '#f5f5f7' : '#1d1d1f';
-      cs.borderRadius = '18px'; cs.padding = '20px';
-      cs.boxShadow = '0 12px 40px rgba(0,0,0,0.3)';
-      cs.fontFamily = '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      cs.border = dark ? '1px solid rgba(255,255,255,0.10)' : '1px solid rgba(0,0,0,0.06)';
+      cs.borderRadius = '22px'; cs.padding = '22px';
+      cs.boxShadow = '0 18px 50px rgba(0,0,0,0.30)';
+      cs.fontFamily = '-apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Segoe UI", sans-serif';
       var title = global.document.createElement('div');
       title.textContent = '接续发送';
-      title.style.fontSize = '17px'; title.style.fontWeight = '700'; title.style.marginBottom = '8px';
+      title.style.fontSize = '19px'; title.style.fontWeight = '700'; title.style.letterSpacing = '-0.3px'; title.style.marginBottom = '6px';
       var desc = global.document.createElement('div');
-      desc.textContent = '发送到电脑：鸿蒙端扫码上传项目\n发送到手机：本机出二维码，手机扫码下载';
-      desc.style.fontSize = '13px'; desc.style.lineHeight = '1.6';
-      desc.style.color = dark ? '#98989d' : '#6e6e73';
-      desc.style.whiteSpace = 'pre-line'; desc.style.marginBottom = '16px';
+      desc.textContent = '选择发送方向，两台设备需连接同一 Wi-Fi';
+      desc.style.fontSize = '13px'; desc.style.lineHeight = '1.5';
+      desc.style.color = dark ? 'rgba(245,245,247,0.58)' : 'rgba(29,29,31,0.56)';
+      desc.style.marginBottom = '16px';
       card.appendChild(title); card.appendChild(desc);
-      var buttons = [
-        { text: '发送到电脑', color: '#0a84ff', value: 0 },
-        { text: '发送到手机', color: '#0a84ff', value: 1 },
-        { text: '取消', color: dark ? '#98989d' : '#8e8e93', value: 2 }
+
+      var options = [
+        {
+          value: 0, title: '发送到电脑', sub: '扫描对方电脑二维码，上传当前项目',
+          icon: '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>'
+        },
+        {
+          value: 1, title: '发送到手机', sub: '本机生成二维码，手机扫码下载当前项目',
+          icon: '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg>'
+        }
       ];
-      buttons.forEach(function (item) {
+      var finish = function (val) {
+        if (mask.parentNode) mask.parentNode.removeChild(mask);
+        global.removeEventListener('keydown', onKey);
+        resolve(val);
+      };
+      var onKey = function (e) {
+        if (e.key === 'Escape') finish(2);
+      };
+      options.forEach(function (item, idx) {
         var btn = global.document.createElement('button');
-        btn.textContent = item.text;
-        var bs = btn.style;
-        bs.display = 'block'; bs.width = '100%'; bs.border = 'none';
-        bs.borderRadius = '12px'; bs.padding = '12px 16px'; bs.marginTop = '9px';
-        bs.fontSize = '15px'; bs.fontWeight = '600'; bs.cursor = 'pointer';
-        bs.background = item.value === 2 ? (dark ? 'rgba(120,120,128,0.2)' : 'rgba(120,120,128,0.12)') : item.color;
-        bs.color = item.value === 2 ? (dark ? '#f5f5f7' : '#1d1d1f') : '#ffffff';
+        btn.setAttribute('type', 'button');
+        btn.style.display = 'flex'; btn.style.alignItems = 'center'; btn.style.gap = '12px';
+        btn.style.width = '100%'; btn.style.boxSizing = 'border-box'; btn.style.textAlign = 'left';
+        btn.style.border = dark ? '1px solid rgba(255,255,255,0.09)' : '1px solid rgba(0,0,0,0.07)';
+        btn.style.borderRadius = '15px'; btn.style.padding = '13px 14px';
+        btn.style.marginTop = idx === 0 ? '0' : '10px';
+        btn.style.fontFamily = 'inherit'; btn.style.cursor = 'pointer';
+        btn.style.background = dark ? 'rgba(255,255,255,0.06)' : '#ffffff';
+        btn.style.color = dark ? '#f5f5f7' : '#1d1d1f';
+        btn.innerHTML =
+          '<span style="width:38px;height:38px;border-radius:11px;flex-shrink:0;display:flex;align-items:center;justify-content:center;' +
+          'background:rgba(10,132,255,0.15);color:#0a84ff">' + item.icon + '</span>' +
+          '<span style="flex:1;min-width:0"><span style="display:block;font-size:15px;font-weight:600">' + item.title + '</span>' +
+          '<span style="display:block;font-size:12px;font-weight:400;margin-top:3px;line-height:1.4;color:' +
+          (dark ? 'rgba(245,245,247,0.56)' : 'rgba(29,29,31,0.54)') + '">' + item.sub + '</span></span>' +
+          '<span style="color:#0a84ff;font-size:19px;font-weight:500">›</span>';
         btn.addEventListener('click', function (e) {
           e.stopPropagation();
-          if (mask.parentNode) mask.parentNode.removeChild(mask);
-          resolve(item.value);
+          finish(item.value);
         });
         card.appendChild(btn);
       });
+      var cancelBtn = global.document.createElement('button');
+      cancelBtn.setAttribute('type', 'button');
+      cancelBtn.textContent = '取消';
+      cancelBtn.style.display = 'block'; cancelBtn.style.width = '100%'; cancelBtn.style.border = 'none';
+      cancelBtn.style.borderRadius = '12px'; cancelBtn.style.padding = '11px 16px'; cancelBtn.style.marginTop = '14px';
+      cancelBtn.style.fontSize = '14.5px'; cancelBtn.style.fontWeight = '600'; cancelBtn.style.cursor = 'pointer';
+      cancelBtn.style.fontFamily = 'inherit';
+      cancelBtn.style.background = dark ? 'rgba(120,120,128,0.22)' : 'rgba(120,120,128,0.12)';
+      cancelBtn.style.color = dark ? '#f5f5f7' : '#1d1d1f';
+      cancelBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        finish(2);
+      });
+      card.appendChild(cancelBtn);
+      global.addEventListener('keydown', onKey);
       mask.addEventListener('click', function (e) {
-        if (e.target !== card && card.contains && card.contains(e.target)) return;
         if (e.target !== mask) return;
-        if (mask.parentNode) mask.parentNode.removeChild(mask);
-        resolve(2);
+        finish(2);
       });
       mask.appendChild(card);
       global.document.body.appendChild(mask);
@@ -1211,6 +1341,20 @@
       }
     },
     pushFrame: function (dataURL) {
+      /* 鸿蒙版 SOLO 页内舞台：编辑器 GUI 的帧循环产出 dataURL 后，经跨窗口
+         总线广播给 SOLO 页面（不经 WebRTC 房间，也不跳另一个窗口）。
+         节流到约 5fps，避免大 base64 串占满 ArkWeb 原生桥。 */
+      if (dataURL) {
+        var nowTs = Date.now();
+        if (nowTs - (stageShare._lastSoloBroadcast || 0) >= 200) {
+          stageShare._lastSoloBroadcast = nowTs;
+          try {
+            if (NW.host && typeof NW.host.emit === 'function') {
+              NW.host.emit('solo', 'stageFrame', dataURL);
+            }
+          } catch (_e) { /* 无 SOLO 监听时忽略 */ }
+        }
+      }
       if (this.clients && this.host) this.host.broadcast({t: 'frame', data: dataURL});
     },
     pushOverlays: function (data) {
@@ -1728,7 +1872,7 @@
           bytes = new Uint8Array(buf);
         }
       }
-      var isSb3 = /\.(sb3|np1|viewsb3)$/i.test(String(pending.name || ''));
+      var isSb3 = /\.(sb3|np1)$/i.test(String(pending.name || ''));
       var badZip = !bytes || bytes.length < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4B;
       if (isSb3 && badZip) {
         if (NW.util && NW.util.toast) {
@@ -1738,6 +1882,9 @@
       }
       var id = 'pending-' + (++fileSeq);
       pendingFileMap.set(id, pending);
+      // GUI getInitialFile 会把该 id 包装成 WrappedFileHandle 设为当前 fileHandle，
+      // 后续「保存」经 WrappedFileHandle → ipcStartWriteStream(id) 写入这里。
+      handleMap.set(id, { name: pending.name || 'project.sb3', uri: '' });
       return id;
     }).catch(function () { return null; }),
 
@@ -1764,6 +1911,16 @@
        平板端返回条据此弹出「未保存更改」确认框 */
     setChanged: (changed) => {
       global.__NW_DIRTY = changed !== false;
+    },
+    /* 上游 GUI 工程编号回调（分配/载入项目编号、新建项目置 null 时触发）：
+       记录编号并通过跨窗口总线广播，供 NeoWarp AI 窗口实时切换会话存储分区 */
+    reportNeoWarpAIProjectId: (id) => {
+      lastAiProjectId = id || null;
+      try {
+        if (NW.host && typeof NW.host.emit === 'function') {
+          NW.host.emit('editor', 'aiProjectId', { projectId: lastAiProjectId });
+        }
+      } catch (_e) { /* 广播失败不影响编辑器 */ }
     },
     setIsFullScreen: (isFullScreen) => {
       if (isFullScreen && global.document.documentElement.requestFullscreen) {
@@ -2266,12 +2423,27 @@
       // 不带参数时（项目分析页面）照旧只返回工程 JSON 的字符串
       getProjectCode: function (options) {
         var snapshotOnly = !!(options && options.snapshotOnly);
+        // 与桌面主进程一致：AI 上下文请求带 ensureProjectId，首次使用 AI 时由 GUI
+        // 分配工程编号并写入 NeoWarpAI 文件，回包附带 projectId（编辑器 projectJSON 传回）。
+        var ensureProjectId = options && options.ensureProjectId !== undefined
+          ? !!options.ensureProjectId : snapshotOnly;
         return awaitCallback('requestProjectJSON', function (requestId) {
-          return { requestId: requestId, needJson: !snapshotOnly };
+          return { requestId: requestId, needJson: !snapshotOnly, ensureProjectId: ensureProjectId };
         }, 90000).then(function (result) {
           if (snapshotOnly) return result || null;
           return (result && result.projectJSON) || null;
         });
+      },
+
+      /* 只读当前工程的 AI 编号（AI 页初始化查询）：不生成新编号，避免无谓标脏项目 */
+      getProjectId: function () {
+        return awaitCallback('requestProjectJSON', function (requestId) {
+          return { requestId: requestId, needJson: false, ensureProjectId: false };
+        }, 20000).then(function (result) {
+          var id = (result && result.projectId) || null;
+          lastAiProjectId = id;
+          return id;
+        }).catch(function () { return lastAiProjectId; });
       },
 
       applyProject: function (projectJSON) {
@@ -2302,6 +2474,31 @@
         }, 600000).then(function (result) {
           return result || { success: false, error: '编辑器未返回结果' };
         }, function (error) {
+          return { success: false, error: (error && error.message) || String(error) };
+        });
+      },
+
+      /* -------------------- SOLO 页内舞台桥 --------------------
+         SOLO 页面通过 editor 服务唤醒 GUI 的 8fps 舞台帧循环，并转发
+         绿旗/停止等控制指令；帧本身由 EditorPreload.sendSoloStageFrame
+         经跨窗口总线广播（见 stageShare.pushFrame）。 */
+      startSoloStageStream: function () {
+        if (callbacks.soloStageStream) callbacks.soloStageStream({ active: true });
+        return { success: true };
+      },
+
+      stopSoloStageStream: function () {
+        if (callbacks.soloStageStream) callbacks.soloStageStream({ active: false });
+        return { success: true };
+      },
+
+      soloStageControl: function (action) {
+        if (!callbacks.soloStageControl) {
+          return Promise.resolve({ success: false, error: '编辑器尚未就绪' });
+        }
+        return awaitCallback('soloStageControl', function (requestId) {
+          return { requestId: requestId, action: action };
+        }, 10000).catch(function (error) {
           return { success: false, error: (error && error.message) || String(error) };
         });
       },
