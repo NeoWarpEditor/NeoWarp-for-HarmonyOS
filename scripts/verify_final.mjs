@@ -1865,8 +1865,8 @@ add('0.0.52②：接通上游工程编号链路（GUI ensureProjectId + reportNe
 
 const appVerMatch = app52.match(/"versionName":\s*"([^"]+)"/);
 const curVer = appVerMatch ? appVerMatch[1] : '';
-add('版本三处同步（0.0.5 / versionCode 5）+ 资源清单哈希一致',
-  curVer === '0.0.5' && app52.includes('"versionCode": 5') &&
+add('版本三处同步（0.0.6 / versionCode 6）+ 资源清单哈希一致',
+  curVer === '0.0.6' && app52.includes('"versionCode": 6') &&
   fs.readFileSync(`${PROJ}/entry/src/main/ets/entryability/EntryAbility.ets`, 'utf8').includes("'" + curVer + "'") &&
   fs.readFileSync(`${RW}/assets/nw-core.js`, 'utf8').includes('window.NW_VERSION = "' + curVer + '"') &&
   ['assets/nw-core.js', 'assets/shims/editor.js', 'assets/shims/ai-assistant.js', 'ai/ai-assistant.html'].every(f =>
