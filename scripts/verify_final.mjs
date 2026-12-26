@@ -510,10 +510,12 @@ add('修复④：扩展编辑器与 AI 面板中文化',
   fs.readFileSync(`${RW}/assets/shims/extension-editor.js`, 'utf8').includes('withLocale.locale = resolveLocale()') &&
   fs.readFileSync(`${RW}/assets/shims/ai-panel.js`, 'utf8').includes('popoutApplyEdit'),
   'buildInitial/popoutAi 注入 locale，AI 弹窗默认中文');
-// 5) 协作：端口候选 fallback + 恢复上游 UI + CollaborationPreload shim
-add('修复⑤：协作端口候选 fallback',
-  collabArkts.includes('candidates') && collabArkts.includes('opts.port = candidates[i]'),
-  '8080 被占用时顺延');
+// 5) 协作：通配监听所有网卡 + 端口不静默顺延（对齐安卓 Host / 单端口发现）+ 恢复上游 UI + CollaborationPreload shim
+add('修复⑤：协作服务端绑定 0.0.0.0 且端口不静默顺延',
+  collabArkts.includes("const bindIp: string = '0.0.0.0'") &&
+  collabArkts.includes('srv.listen(addr)') &&
+  !collabArkts.includes('opts.port = candidates[i]'),
+  '绑定全部 IPv4 网卡；端口被占用时明确报错由用户更换，避免顺延端口搜不到');
 add('修复⑤：恢复上游协作 UI（含深色）',
   fs.existsSync(`${RW}/collaboration/collaboration.css`) &&
   fs.readFileSync(`${RW}/collaboration/collaboration.css`, 'utf8').includes('[data-theme="dark"]') &&
@@ -1881,13 +1883,15 @@ const edCollab = fs.readFileSync(`${RW}/assets/shims/editor.js`, 'utf8');
 const lanCollab = fs.readFileSync(`${RW}/assets/collab-lan.js`, 'utf8');
 const shimCollab = fs.readFileSync(`${RW}/assets/shims/collaboration.js`, 'utf8');
 
-add('协作修复①：原生 TCP GET /discover 真实扫描局域网 + 网卡遍历绑定正确局域网 IP',
+add('协作修复①：原生 TCP GET /discover 真实扫描局域网 + 通配监听全网卡并展示可达局域网 IP',
   cdSrc.includes("sock.send({ data: bytes })") && cdSrc.includes('GET /discover HTTP/1.1') &&
   cdSrc.includes('connection.getAllNets()') && cdSrc.includes('scanLanRooms(port: number, ownRoomId: string)') &&
   cdSrc.includes('room.id === ownRoomId') &&
   csSrc2.includes('await getLanIPv4List()') &&
+  csSrc2.includes("const bindIp: string = '0.0.0.0'") &&
+  csSrc2.includes('this.advertisedIp = await getLanIPv4()') &&
   nsCollab.includes('const rooms: DiscoveredRoom[] = await scanLanRooms(port, ownId);'),
-  '原生扫描替代只返回本机房间的伪发现；排除自己的房间避免加入自己关掉服务端；优先绑定 Wi-Fi 私网 IP');
+  '原生扫描替代只返回本机房间的伪发现；排除自己的房间避免加入自己关掉服务端；0.0.0.0 监听所有网卡、getInfo 返回首选局域网 IP');
 
 add('协作修复②：编辑器 GUI 回调接通 + 工程载荷三种形态与 from 透传 + 主机聊天回显 + 去重',
   edCollab.includes('NW.editorCallbacks = callbacks;') &&

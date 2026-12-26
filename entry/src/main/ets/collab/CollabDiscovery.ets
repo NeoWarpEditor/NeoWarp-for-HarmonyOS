@@ -140,7 +140,7 @@ function probeOne(ip: string, port: number, timeoutMs: number): Promise<Discover
       if (settled) return;
       settled = true;
       if (timer >= 0) clearTimeout(timer);
-      try { sock.close(); } catch (_e) { /* 已关闭 */ }
+      try { sock.close().catch((_e: BusinessError) => { /* 已关闭 */ }); } catch (_e) { /* 已关闭 */ }
       resolve(room);
     };
 
@@ -200,9 +200,9 @@ function probeOne(ip: string, port: number, timeoutMs: number): Promise<Discover
 
 /**
  * 扫描局域网内开启的协作房间。
- * - 扫描本机每个局域网 IPv4 所在 /24 网段（1..254，跳过本机自身地址）；
- * - 扫描端口为指定端口及顺延 3 个端口（覆盖主机端口占用自动顺延）；
- * - 高并发池（96）+ 单探测 600ms 超时 + 整轮 6.5s 上限，按 id 去重并排除本机自己的房间。
+ * - 扫描本机每个私有局域网 IPv4 所在 /24 网段（1..254）；
+ * - 主端口优先，附带扫描 basePort..basePort+9（兼容桌面版或旧版可能使用的相邻端口；本机开房端口不顺延）；
+ * - 高并发池（96）+ 单探测 550ms 超时 + 整轮 6.5s 上限，按 id 去重并排除本机自己的房间。
  */
 export async function scanLanRooms(port: number, ownRoomId: string): Promise<DiscoveredRoom[]> {
   const localIps: string[] = await getLanIPv4List();
@@ -215,8 +215,7 @@ export async function scanLanRooms(port: number, ownRoomId: string): Promise<Dis
     if (prefixes.indexOf(p) < 0) prefixes.push(p);
   }
   const basePort: number = port > 0 && port <= 65535 ? port : 8080;
-  // 端口候选与 CollabServer 启动时的顺延规则（requested..requested+9）保持一致。
-  // 外层遍历端口保证主端口优先整网段扫完、最先出结果，顺延端口作为补充在后扫描。
+  // 外层遍历端口保证主端口优先整网段扫完、最先出结果，相邻端口作为兼容补充在后扫描。
   const ports: number[] = [basePort];
   for (let i = 1; i <= 9; i++) {
     if (basePort + i <= 65535) ports.push(basePort + i);

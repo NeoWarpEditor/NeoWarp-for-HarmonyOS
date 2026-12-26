@@ -105,7 +105,7 @@ export class CollabServer {
   private heartbeatTimer: number = -1;
   private roomId: string = '';
   private listening: boolean = false;
-  private boundIp: string = '';
+  private advertisedIp: string = '';
   private authority: Object | null = null;
   private hasAuthority: boolean = false;
   private ipFailCounts: Map<string, number> = new Map();
@@ -129,31 +129,29 @@ export class CollabServer {
     this.ipBans.clear();
     this.discoverLog.clear();
 
-    const bindIp: string = await getLanIPv4();
-    this.boundIp = bindIp;
+    // 绑定 IPv4 通配地址 0.0.0.0：覆盖 Wi-Fi、热点(ap0)、USB、有线等多网卡网段（与安卓 Host 一致）；
+    // getInfo 仍返回首选局域网 IP 供界面展示与分享。
+    // 端口不静默顺延：顺延会导致只扫单个端口的对端（安卓 discoverSessions）搜不到房间，
+    // 因此端口被占用时直接报错，让用户更换端口。
+    const bindIp: string = '0.0.0.0';
+    this.advertisedIp = await getLanIPv4();
     const requested: number = opts.port > 0 ? opts.port : 8080;
-    const candidates: number[] = [requested];
-    for (let i = 1; i <= 9; i++) {
-      const next: number = requested + i;
-      if (next <= 65535) candidates.push(next);
-    }
-    for (let i = 0; i < candidates.length; i++) {
-      const srv: socket.TCPSocketServer = socket.constructTCPSocketServerInstance();
-      this.bindServerEvents(srv);
-      const addr: socket.NetAddress = { address: bindIp, port: candidates[i] };
-      try {
-        await srv.listen(addr);
-        this.server = srv;
-        opts.port = candidates[i];
-        this.listening = true;
-        this.startHeartbeat();
-        return '';
-      } catch (_e) {
-        try { await srv.close(); } catch (_ignored) { /* no-op */ }
-      }
+    const srv: socket.TCPSocketServer = socket.constructTCPSocketServerInstance();
+    this.bindServerEvents(srv);
+    const addr: socket.NetAddress = { address: bindIp, port: requested };
+    try {
+      await srv.listen(addr);
+      this.server = srv;
+      opts.port = requested;
+      this.listening = true;
+      this.startHeartbeat();
+      return '';
+    } catch (_e) {
+      try { await srv.close(); } catch (_ignored) { /* no-op */ }
     }
     this.server = null;
-    return '端口被占用或无法监听，请更换端口后重试';
+    this.listening = false;
+    return '端口 ' + requested + ' 被占用或无法监听，请更换端口后重试';
   }
 
   private bindServerEvents(srv: socket.TCPSocketServer): void {
@@ -869,7 +867,7 @@ export class CollabServer {
       'hostAvatar': o !== null ? o.hostAvatar : '',
       'onlineCount': this.getTotalOnlineCount(),
       'port': o !== null ? o.port : 0,
-      'ip': this.boundIp,
+      'ip': this.advertisedIp,
       'permissions': permissionsToObject(this.perms)
     };
     return info;
