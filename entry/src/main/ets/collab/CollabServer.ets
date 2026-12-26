@@ -27,6 +27,7 @@ import {
   Permissions, defaultPermissions, parsePermissions, permissionsToObject,
   isPlainObject, decodeProjectPayload, evaluateProjectUpdate, DecodedProject, PolicyResult
 } from './CollabPolicy';
+import { getLanIPv4List } from './CollabDiscovery';
 
 const MAX_CONNECTIONS: number = 64;
 const MAX_CONNECTIONS_PER_IP: number = 16;
@@ -88,46 +89,10 @@ interface ClientState {
   lastRejectReissue: number;
 }
 
-/** 选取本机局域网 IPv4（优先 192.168 / 10 / 172.16-31），否则回环 */
+/** 选取本机局域网 IPv4（遍历全部网卡，优先 192.168 / 10 / 172.16-31），否则回环 */
 export async function getLanIPv4(): Promise<string> {
-  try {
-    const net: connection.NetHandle = await connection.getDefaultNet();
-    const props: connection.ConnectionProperties = await connection.getConnectionProperties(net);
-    const candidates: string[] = [];
-    for (const link of props.linkAddresses) {
-      const raw: string = link.address.address;
-      if (raw.length === 0) continue;
-      if (raw.indexOf(':') >= 0) continue;
-      if (raw === '127.0.0.1') continue;
-      if (raw.indexOf('169.254.') === 0) continue;
-      candidates.push(raw);
-    }
-    let best: string = '';
-    let bestScore: number = -1;
-    for (const ip of candidates) {
-      const score: number = lanScore(ip);
-      if (score > bestScore) {
-        bestScore = score;
-        best = ip;
-      }
-    }
-    return best.length > 0 ? best : '127.0.0.1';
-  } catch (_e) {
-    return '127.0.0.1';
-  }
-}
-
-function lanScore(ip: string): number {
-  if (ip.indexOf('192.168.') === 0) return 3;
-  if (ip.indexOf('10.') === 0) return 2;
-  if (ip.indexOf('172.') === 0) {
-    const parts: string[] = ip.split('.');
-    if (parts.length === 4) {
-      const second: number = parseInt(parts[1], 10);
-      if (!isNaN(second) && second >= 16 && second <= 31) return 2;
-    }
-  }
-  return 1;
+  const list: string[] = await getLanIPv4List();
+  return list.length > 0 ? list[0] : '127.0.0.1';
 }
 
 export class CollabServer {

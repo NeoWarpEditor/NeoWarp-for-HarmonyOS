@@ -24,6 +24,7 @@ import {
 import { PerformanceManager } from '../common/PerformanceManager';
 import { WindowBus } from '../common/WindowBus';
 import { CollabServer, CollabStartOptions, CollabCallbacks, getLanIPv4 } from '../collab/CollabServer';
+import { scanLanRooms, DiscoveredRoom } from '../collab/CollabDiscovery';
 import { CollabClient, CollabJoinOptions, CollabClientCallbacks } from '../collab/CollabClient';
 import {
   HandoffManager, HandoffSessionInfo
@@ -956,6 +957,15 @@ export class NativeServices {
   private collabSendChat(args: CollabChatArgs): BridgeEnvelope {
     if (this.collabServer !== null) {
       this.collabServer.broadcastChatFromHost(args.text);
+      // 主机本机聊天回显（协议 5.1：发送者收到 isSelf:true；远程客户端已由广播收到 isSelf:false）
+      const o = this.collabServer.getInfo();
+      const hostName: string = typeof o['hostName'] === 'string' ? o['hostName'] as string : '主机';
+      const hostAvatar: string = typeof o['hostAvatar'] === 'string' ? o['hostAvatar'] as string : '🏠';
+      const echo: Record<string, Object> = {
+        'type': 'chat', 'from': hostName, 'avatar': hostAvatar,
+        'text': args.text, 'timestamp': Date.now(), 'isSelf': true
+      };
+      this.emitCollab('chat', echo);
       return okEnvelope('{"sent":true}');
     }
     if (this.collabClient !== null && this.collabClient.isConnected()) {
@@ -1057,14 +1067,25 @@ export class NativeServices {
     return okEnvelope(JSON.stringify(result));
   }
 
-  /** 局域网发现：返回本机房间信息（跨设备以手动输入主机 IP 为主） */
+  /** 局域网发现：原生 TCP HTTP GET /discover 扫描局域网网段，按 id 去重并排除本机房间 */
   private async collabDiscover(args: CollabDiscoverArgs): Promise<BridgeEnvelope> {
-    const info = this.collabServer !== null ? this.collabServer.getInfo() : null;
-    if (info !== null) {
-      const ip: string = await getLanIPv4();
-      info['ip'] = ip.length > 0 ? ip : '127.0.0.1';
+    const port: number = args.port > 0 ? args.port : 8080;
+    let ownId: string = '';
+    if (this.collabServer !== null) {
+      const info = this.collabServer.getInfo();
+      if (typeof info['id'] === 'string') ownId = info['id'] as string;
     }
-    return okEnvelope(JSON.stringify({ rooms: info ? [info] : [] }));
+    const rooms: DiscoveredRoom[] = await scanLanRooms(port, ownId);
+    const arr: Record<string, Object>[] = [];
+    for (const r of rooms) {
+      const item: Record<string, Object> = {
+        'ok': true, 'id': r.id, 'ip': r.ip, 'port': r.port,
+        'roomName': r.roomName, 'hostName': r.hostName,
+        'hostAvatar': r.hostAvatar, 'onlineCount': r.onlineCount
+      };
+      arr.push(item);
+    }
+    return okEnvelope(JSON.stringify({ success: true, rooms: arr }));
   }
 
   /* ===================== 多设备协同「接续」 ===================== */

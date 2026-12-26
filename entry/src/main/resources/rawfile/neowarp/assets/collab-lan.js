@@ -451,12 +451,8 @@
       dispatchCallbacks('collaborationChatMessage', d);
     });
 
-    NW.rpc.on('collab', 'project-request', function (d) {
-      // 房主收到请求 → 触发 GUI 导出当前项目（deliverProjectJSON 推送）
-      dispatchCallbacks('collabRequestProjectJSON', {
-        targetUsername: d && (d.username || d.targetUsername)
-      });
-    });
+    // project-request 由 editor.js installCollabLanBridge 统一处理（走 requestProjectFromGui →
+    // callbacks.collabRequestProjectJSON），这里不再重复订阅，避免一次请求导出/推送两份工程。
 
     NW.rpc.on('collab', 'collaboration-ended', function () {
       toast('房主已结束协作');

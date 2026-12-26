@@ -1210,12 +1210,13 @@ add('0.0.34①：SOLO 由编辑器承载 + 协作从主页带参数打开编辑�
   collabHome.includes("openSolo: function () {\n      ensureEditorWindow();"),
   'SOLO 先开 editor；协作带 nwcollab=host|join 打开 editor，由页内弹窗承载项目同步');
 
-add('0.0.34②：协作发现会话补充本机 IP（点击附近房间可填 IP）',
-  collabNativeEts.includes("info['ip'] = ip.length > 0 ? ip : '127.0.0.1';") &&
-  collabNativeEts.includes('getLanIPv4') &&
+add('0.0.34②：协作发现返回局域网房间列表（含 ip/port/hostAvatar/roomName，点击可填 IP 加入）',
+  collabNativeEts.includes('scanLanRooms(port, ownId)') &&
+  collabNativeEts.includes("'roomName': r.roomName") &&
+  collabNativeEts.includes("'ip': r.ip") &&
   collabShim.includes('hostAvatar: room.hostAvatar || room.avatar') &&
   collabShim.includes('roomName: room.roomName'),
-  'discover 返回的房间带 ip/hostAvatar/roomName，点击后能填充 IP 并加入');
+  '原生扫描局域网各主机的 /discover，返回带 ip/port/hostAvatar/roomName 的房间列表（不再只返回本机）');
 
 /* ================= 0.0.35：协作协议 v3 + SOLO 修复 ================= */
 const wireSrc35 = fs.readFileSync(`${PROJ}/entry/src/main/ets/collab/CollabWire.ets`, 'utf8');
@@ -1872,6 +1873,30 @@ add('版本三处同步（0.0.5 / versionCode 5）+ 资源清单哈希一致',
     mf52.files[f] === crypto.createHash('sha256').update(fs.readFileSync(`${RW}/${f}`)).digest('hex')),
   'app.json5 / EntryAbility.ets / nw-core.js 与 asset-manifest SHA-256 一致');
 
+/* ================= 协作修复：内网搜索 / 加入协作 / 项目同步 ================= */
+const cdSrc = fs.readFileSync(`${PROJ}/entry/src/main/ets/collab/CollabDiscovery.ets`, 'utf8');
+const csSrc2 = fs.readFileSync(`${PROJ}/entry/src/main/ets/collab/CollabServer.ets`, 'utf8');
+const nsCollab = fs.readFileSync(`${PROJ}/entry/src/main/ets/bridge/NativeServices.ets`, 'utf8');
+const edCollab = fs.readFileSync(`${RW}/assets/shims/editor.js`, 'utf8');
+const lanCollab = fs.readFileSync(`${RW}/assets/collab-lan.js`, 'utf8');
+const shimCollab = fs.readFileSync(`${RW}/assets/shims/collaboration.js`, 'utf8');
+
+add('协作修复①：原生 TCP GET /discover 真实扫描局域网 + 网卡遍历绑定正确局域网 IP',
+  cdSrc.includes("sock.send({ data: bytes })") && cdSrc.includes('GET /discover HTTP/1.1') &&
+  cdSrc.includes('connection.getAllNets()') && cdSrc.includes('scanLanRooms(port: number, ownRoomId: string)') &&
+  cdSrc.includes('room.id === ownRoomId') &&
+  csSrc2.includes('await getLanIPv4List()') &&
+  nsCollab.includes('const rooms: DiscoveredRoom[] = await scanLanRooms(port, ownId);'),
+  '原生扫描替代只返回本机房间的伪发现；排除自己的房间避免加入自己关掉服务端；优先绑定 Wi-Fi 私网 IP');
+
+add('协作修复②：编辑器 GUI 回调接通 + 工程载荷三种形态与 from 透传 + 主机聊天回显 + 去重',
+  edCollab.includes('NW.editorCallbacks = callbacks;') &&
+  edCollab.includes("cb({ project: d.project, from: d.from || '' });") &&
+  !lanCollab.includes("NW.rpc.on('collab', 'project-request'") &&
+  nsCollab.includes("this.emitCollab('chat', echo)") &&
+  shimCollab.includes("fire('clientJoin', d);") &&
+  !shimCollab.includes("fire('memberJoined', d);"),
+  'GUI 能收到 isCollaborating/onlineCount；工程载荷不丢失 from 不重复导出；加入提示不重复');
 // 工具链版本
 const env = { ...process.env, PATH: `${CLI}/bin:${process.env.JAVA_HOME || ''}/bin:${process.env.PATH}` };
 const hvigorV = sh('hvigorw', ['-v']).trim().split('\n').slice(-1)[0];

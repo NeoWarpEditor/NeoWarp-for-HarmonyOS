@@ -52,13 +52,12 @@
 
   // 订阅原生 collab 事件并转译为上游回调语义
   if (rpc && typeof rpc.on === 'function') {
-    // 成员加入/离开（主机侧与客户端侧统一）
+    // 成员加入/离开：上游页面同时订阅了 onClientJoin 与 onMemberJoined，
+    // 这里只触发其中一组，避免一次加入弹出两条相同的系统提示。
     rpc.on('collab', 'member-joined', function (d) {
-      fire('memberJoined', d);
       fire('clientJoin', d);
     });
     rpc.on('collab', 'member-left', function (d) {
-      fire('memberLeft', d);
       fire('clientLeave', d);
     });
     rpc.on('collab', 'chat', function (d) {
@@ -136,7 +135,7 @@
     },
 
     discoverSessions: function (port) {
-      // 鸿蒙端局域网发现能力有限：返回本机房间（如已开房），否则空列表
+      // 原生经 TCP GET /discover 扫描局域网各主机（协议 2.1，原生通道无 CORS 限制）
       return invoke('discover', { port: port || 8080 }).then(function (r) {
         var rooms = (r && r.rooms) || [];
         var sessions = rooms.map(function (room) {
@@ -164,6 +163,15 @@
         hostAvatar: avatar || '🏠'
       };
       return invoke('startHost', info).then(function (r) {
+        // 若原生端口被占用后顺延到其它端口，同步界面上的展示地址，保证伙伴按地址能连上
+        try {
+          if (r && r.port) {
+            var portInput = global.document && global.document.getElementById('host-port');
+            if (portInput && parseInt(portInput.value, 10) !== r.port) portInput.value = String(r.port);
+            var addrEl = global.document && global.document.getElementById('host-address');
+            if (addrEl && r.ip) addrEl.textContent = r.ip + ':' + r.port;
+          }
+        } catch (_e) { /* 界面更新失败不影响开房 */ }
         // 原生直接返回房间信息 → 主动触发 onHostStarted
         var okFlag = !!(r && (r.id || r.port || r.success !== false));
         fire('hostStarted', {
@@ -172,27 +180,37 @@
           nickname: nickname || '主机',
           avatar: avatar || '🏠',
           onlineCount: 1,
-          members: [{ username: nickname || '主机', avatar: avatar || '🏠', isSelf: true }],
-          address: (r && r.ip) || ''
+          members: [{ name: nickname || '主机', avatar: avatar || '🏠', role: 'host' }],
+          address: (r && r.ip) || '',
+          permissions: (r && r.permissions) || permissions || {}
         });
         return r;
       }).catch(function (e) {
-        fire('hostStarted', { success: false, error: cleanError(e) || '启动失败' });
-        throw e;
+        var msg = cleanError(e) || '启动失败';
+        fire('hostStarted', { success: false, error: msg });
+        return { success: false, error: msg }; // 不 rethrow，避免上游裸调用产生未处理 rejection
       });
     },
 
     joinConnect: function (ip, port, password, nickname, avatar) {
+      // 兼容用户直接把「192.168.x.x:端口」粘贴进 IP 输入框的情况
+      var cleanIp = String(ip || '').trim();
+      var m = /^([0-9a-fA-F.:]+):(\d{1,5})$/.exec(cleanIp);
+      if (m && cleanIp.split(':').length === 2) {
+        cleanIp = m[1];
+        port = parseInt(m[2], 10) || port;
+      }
       return invoke('join', {
-        ip: ip, port: port || 8080, password: password || '',
+        ip: cleanIp, port: port || 8080, password: password || '',
         nickname: nickname || '协作者', avatar: avatar || '🙂'
       }).then(function (r) {
         // 成功事件统一由原生 'joined' 推送（认证完成且 serverProof 校验通过后），
         // 这里不再重复触发 joinConnected，避免进入会话界面两次。
         return r;
       }).catch(function (e) {
-        fire('joinConnected', { success: false, error: cleanError(e) || '连接失败' });
-        throw e;
+        var msg = cleanError(e) || '连接失败';
+        fire('joinConnected', { success: false, error: msg });
+        return { success: false, error: msg };
       });
     },
 

@@ -1060,6 +1060,9 @@
     collabRequestProjectJSON: [],
     collabProjectUpdate: []
   };
+  // 暴露给 assets/collab-lan.js 直接触发 GUI 注册的 EditorPreload 回调
+  // （此前 collab-lan.js 读 NW.editorCallbacks 恒为 undefined，导致状态/工程回调全部断链）
+  NW.editorCallbacks = callbacks;
 
   var rpcPending = new Map();
 
@@ -1810,8 +1813,11 @@
           return;
         }
       }
-      // 复用既有的项目载入逻辑（含素材注册 + GUI 回调）
-      applyIncomingProject(strToBuf(JSON.stringify({ project: d.project, assets: [] })));
+      // 直接把原始载荷（sb3/json/裸 JSON）连同 from 交给 GUI（GUI parseCollabProject 支持三种形态），
+      // 不再二次 JSON.stringify 或丢弃 from（from 用于 GUI 侧二次权限校验 6.3）
+      callbacks.collabProjectUpdate.slice().forEach(function (cb) {
+        try { cb({ project: d.project, from: d.from || '' }); } catch (e) { void e; }
+      });
     });
   })();
 
