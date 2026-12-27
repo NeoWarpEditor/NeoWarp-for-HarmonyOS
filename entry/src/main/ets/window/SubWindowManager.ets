@@ -8,6 +8,7 @@
  */
 
 import { window, router, Router } from '@kit.ArkUI';
+import { webview } from '@kit.ArkWeb';
 import { deviceInfo, BusinessError } from '@kit.BasicServicesKit';
 import { common, abilityAccessCtrl, Permissions, PermissionRequestResult, Want } from '@kit.AbilityKit';
 import { WindowHost } from '../bridge/NativeServices';
@@ -203,7 +204,7 @@ export class SubWindowManager implements WindowHost {
   }
 
   /** 窗口/页面销毁时由页面回调，保持状态与 Web 侧窗口清单同步 */
-  onWindowDestroyed(key: string): void {
+  onWindowDestroyed(key: string, controller: webview.WebviewController | null = null): void {
     if (key.length === 0) return;
     this.windows.delete(key);
     // 页面模式：系统返回手势/返回条退出时同样要清栈（closePage 已退栈则此处幂等）
@@ -212,7 +213,7 @@ export class SubWindowManager implements WindowHost {
     this.pageLive.delete(key);
     this.pageReloaders.delete(key);
     this.pageRetries.delete(key);
-    WindowBus.get().unregister(key);
+    WindowBus.get().unregister(key, controller);
     this.announceState(key, false);
     // 编辑器销毁时其内嵌的常驻 AI 覆盖层一并销毁，清掉存活标记避免按钮残留
     if (key === 'editor') {

@@ -50,6 +50,10 @@
     });
   }
 
+  // 本地聊天视图是否已进入：避免 startHost 本地 Promise 与原生广播重复进入聊天页
+  var shimChatActive = false;
+  var selfEnding = false;
+
   // 订阅原生 collab 事件并转译为上游回调语义
   if (rpc && typeof rpc.on === 'function') {
     // 成员加入/离开：上游页面同时订阅了 onClientJoin 与 onMemberJoined，
@@ -63,8 +67,28 @@
     rpc.on('collab', 'chat', function (d) {
       fire('chatMessage', d);
     });
+    rpc.on('collab', 'host-started', function (info) {
+      if (!info || info.ok === false || shimChatActive) return;
+      shimChatActive = true;
+      var members = (info.members && info.members.length) ? info.members : [{ name: info.hostName || '主机', avatar: info.hostAvatar || '🏠', role: 'host' }];
+      try {
+        var addrEl = global.document && global.document.getElementById('host-address');
+        if (addrEl && info.ip) addrEl.textContent = info.ip + ':' + (info.port || 8080);
+      } catch (_e) { /* 忽略 */ }
+      fire('hostStarted', {
+        success: true,
+        nickname: info.hostName || '主机',
+        avatar: info.hostAvatar || '🏠',
+        onlineCount: info.onlineCount || members.length || 1,
+        members: members,
+        address: info.ip || '',
+        permissions: info.permissions || {}
+      });
+    });
     // 客户端加入成功（认证 v3 完成且 serverProof 校验通过后才触发）
     rpc.on('collab', 'joined', function (d) {
+      if (shimChatActive) return;
+      shimChatActive = true;
       fire('joinConnected', {
         success: true,
         username: (d && (d.username || d.nickname)) || '',
@@ -76,11 +100,21 @@
         permissions: (d && d.permissions) || {}
       });
     });
-    // 协作结束
+    // 协作结束/退出：主动 leave/endHost 不弹「连接已断开/协作已结束」模态框
     rpc.on('collab', 'left', function (d) {
+      shimChatActive = false;
+      if (selfEnding || (d && d.reason === 'left')) {
+        selfEnding = false;
+        return;
+      }
       fire('collaborationEnded', { reason: 'connection-lost', detail: (d && d.reason) || '' });
     });
     rpc.on('collab', 'collaboration-ended', function (d) {
+      shimChatActive = false;
+      if (selfEnding) {
+        selfEnding = false;
+        return;
+      }
       fire('collaborationEnded', d || { reason: 'host-ended' });
     });
     rpc.on('collab', 'permission-denied', function (d) {
@@ -111,7 +145,8 @@
     getMode: function () {
       // 初始视图：优先显式 #collab-mode=host|join；
       // 其次从原生子窗口注入的 #nwwin=collaboration-host|join 判定（编辑器入口打开）。
-      // 缺省 join。
+      // 缺省 join。若原生会话仍在后台运行（收起浮层后重开 / 页面重载），恢复对应角色并在
+      // getMode().then(showView) 之后进入聊天页。
       var mode = 'join';
       try {
         var hash = String(global.location.hash || '');
@@ -123,7 +158,47 @@
           if (w) mode = w[1];
         }
       } catch (e) { /* 忽略 */ }
-      return Promise.resolve(mode);
+      return invoke('getSession', {}).then(function (s) {
+        if (s && s.running === true && (s.role === 'host' || s.role === 'participant')) {
+          var role = s.role;
+          mode = role === 'host' ? 'host' : 'join';
+          setTimeout(function () {
+            if (shimChatActive) return;
+            shimChatActive = true;
+            if (role === 'host') {
+              var info = s.info || {};
+              var members = (s.members && s.members.length) ? s.members
+                : (info.members && info.members.length ? info.members : [{ name: info.hostName || '主机', avatar: info.hostAvatar || '🏠', role: 'host' }]);
+              try {
+                var addrEl = global.document && global.document.getElementById('host-address');
+                if (addrEl && info.ip) addrEl.textContent = info.ip + ':' + (info.port || 8080);
+              } catch (_e) { /* 忽略 */ }
+              fire('hostStarted', {
+                success: true,
+                nickname: info.hostName || '主机',
+                avatar: info.hostAvatar || '🏠',
+                onlineCount: info.onlineCount || members.length || 1,
+                members: members,
+                address: info.ip || '',
+                permissions: info.permissions || {}
+              });
+            } else {
+              var j = s.joined || {};
+              fire('joinConnected', {
+                success: true,
+                username: j.username || '',
+                avatar: j.avatar || '🙂',
+                hostName: j.hostName || '主机',
+                hostAvatar: j.hostAvatar || '🏠',
+                onlineCount: j.onlineCount || 2,
+                members: (j.members && j.members.length) ? j.members : (s.members || []),
+                permissions: j.permissions || {}
+              });
+            }
+          }, 60);
+        }
+        return mode;
+      }, function () { return mode; });
     },
 
     getTheme: function () { return Promise.resolve(resolveTheme()); },
@@ -173,17 +248,24 @@
           }
         } catch (_e) { /* 界面更新失败不影响开房 */ }
         // 原生直接返回房间信息 → 主动触发 onHostStarted
-        var okFlag = !!(r && (r.id || r.port || r.success !== false));
-        fire('hostStarted', {
-          success: okFlag,
-          error: okFlag ? '' : ((r && r.error) || '启动失败'),
-          nickname: nickname || '主机',
-          avatar: avatar || '🏠',
-          onlineCount: 1,
-          members: [{ name: nickname || '主机', avatar: avatar || '🏠', role: 'host' }],
-          address: (r && r.ip) || '',
-          permissions: (r && r.permissions) || permissions || {}
-        });
+        var okFlag = !!(r && (r.id || r.port || r.success !== false) && r.ok !== false);
+        if (okFlag && !shimChatActive) {
+          shimChatActive = true;
+          fire('hostStarted', {
+            success: true,
+            nickname: nickname || '主机',
+            avatar: avatar || '🏠',
+            onlineCount: (r && r.onlineCount) || 1,
+            members: (r && r.members && r.members.length) ? r.members : [{ name: nickname || '主机', avatar: avatar || '🏠', role: 'host' }],
+            address: (r && r.ip) || '',
+            permissions: (r && r.permissions) || permissions || {}
+          });
+        } else if (!okFlag) {
+          fire('hostStarted', {
+            success: false,
+            error: (r && r.error) || '启动失败，请检查端口是否被占用'
+          });
+        }
         return r;
       }).catch(function (e) {
         var msg = cleanError(e) || '启动失败';
@@ -214,9 +296,31 @@
       });
     },
 
-    endHost: function () { return invoke('endHost', {}); },
-    leave: function () { return invoke('leave', {}); },
-    sendMessage: function (text) { return invoke('sendChat', { text: text }); },
+    endHost: function () {
+      selfEnding = true;
+      shimChatActive = false;
+      return invoke('endHost', {}).then(function (r) {
+        setTimeout(function () { selfEnding = false; }, 2500);
+        return r;
+      }, function (e) {
+        selfEnding = false;
+        return { ended: false, error: cleanError(e) };
+      });
+    },
+    leave: function () {
+      selfEnding = true;
+      shimChatActive = false;
+      return invoke('leave', {}).then(function (r) {
+        setTimeout(function () { selfEnding = false; }, 2500);
+        return r;
+      }, function (e) {
+        selfEnding = false;
+        return { left: false, error: cleanError(e) };
+      });
+    },
+    sendMessage: function (text) {
+      return invoke('sendChat', { text: text }).catch(function () { return null; });
+    },
 
     closeWindow: function () {
       // 嵌入弹窗模式（编辑器页内 iframe）：关闭弹窗而非关闭整个编辑器窗口

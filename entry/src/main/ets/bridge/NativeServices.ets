@@ -123,6 +123,14 @@ export class NativeServices {
   private collabServer: CollabServer | null = null;
   private collabClient: CollabClient | null = null;
   private collabIsHost: boolean = false;
+  // 会话代次与事件序号：代次隔离异步回调/延迟补投（防旧会话污染新会话），序号供 Web 去重防重复应用
+  private collabEpoch: number = 0;
+  private collabEventSeq: number = 0;
+  private collabBaselineEvent: string = '';
+  private collabBaselineData: Record<string, Object> | null = null;
+  private collabPendingUpdate: Record<string, Object> | null = null;
+  private collabPendingRequests: Record<string, Object>[] = [];
+  private collabLastJoined: Record<string, Object> | null = null;
 
   constructor(context: common.UIAbilityContext, perf: PerformanceManager) {
     this.context = context;
@@ -197,12 +205,14 @@ export class NativeServices {
       case 'collab.getInfo': return this.collabGetInfo();
       case 'collab.getMembers': return this.collabGetMembers();
       case 'collab.getOnlineCount': return this.collabGetOnlineCount();
-      case 'collab.pushProject': return this.collabPushProject(this.parse<CollabPushArgs>(argsJson));
+      case 'collab.pushProject': return await this.collabPushProject(this.parse<CollabPushArgs>(argsJson));
       case 'collab.sendChat': return this.collabSendChat(this.parse<CollabChatArgs>(argsJson));
       case 'collab.isRunning': return this.collabIsRunning();
       case 'collab.join': return await this.collabJoin(this.parse<CollabJoinArgs>(argsJson));
       case 'collab.leave': return this.collabLeave();
-      case 'collab.sendProject': return this.collabSendProject(this.parse<CollabPushArgs>(argsJson));
+      case 'collab.sendProject': return await this.collabSendProject(this.parse<CollabPushArgs>(argsJson));
+      case 'collab.editorSubscribed': return this.collabEditorSubscribed();
+      case 'collab.getSession': return this.collabGetSession();
       case 'collab.getLocalIP': return await this.collabGetLocalIP();
       case 'collab.discover': return await this.collabDiscover(this.parse<CollabDiscoverArgs>(argsJson));
       case 'handoff.startSession': return await this.handoffStartSession(this.parse<HandoffSessionArgs>(argsJson));
@@ -843,41 +853,79 @@ export class NativeServices {
     WindowBus.get().broadcast(script);
   }
 
-  private collabCallbacks(): CollabCallbacks {
+  private resetCollabSyncCache(): void {
+    this.collabBaselineEvent = '';
+    this.collabBaselineData = null;
+    this.collabPendingUpdate = null;
+    this.collabPendingRequests = [];
+    this.collabLastJoined = null;
+  }
+
+  private updateCollabBaselineRoster(d: Record<string, Object>): void {
+    if (this.collabBaselineData === null) return;
+    if (d['onlineCount'] !== undefined) this.collabBaselineData['onlineCount'] = d['onlineCount'];
+    if (d['members'] !== undefined) this.collabBaselineData['members'] = d['members'];
+  }
+
+  private cacheCollabRequest(username: string): Record<string, Object> {
+    const seq: number = ++this.collabEventSeq;
+    const d: Record<string, Object> = { 'username': username, 'seq': seq };
+    this.collabPendingRequests.push(d);
+    while (this.collabPendingRequests.length > 32) {
+      this.collabPendingRequests.shift();
+    }
+    return d;
+  }
+
+  private collabCallbacks(srv: CollabServer): CollabCallbacks {
     const self = this;
     const cb: CollabCallbacks = {
       onClientJoin: (username: string, avatar: string): void => {
-        const srv: CollabServer | null = self.collabServer;
-        const members: Record<string, Object>[] = srv !== null ? srv.getMembers() : [];
+        if (self.collabServer !== srv) return;
+        const members: Record<string, Object>[] = srv.getMembers();
         const d: Record<string, Object> = {
           'username': username,
           'avatar': avatar,
-          'onlineCount': srv !== null ? srv.getOnlineCountTotal() : members.length,
+          'onlineCount': srv.getOnlineCountTotal(),
           'members': members
         };
+        self.updateCollabBaselineRoster(d);
         self.emitCollab('member-joined', d);
       },
       onClientLeave: (username: string): void => {
-        const srv: CollabServer | null = self.collabServer;
-        const members: Record<string, Object>[] = srv !== null ? srv.getMembers() : [];
+        if (self.collabServer !== srv) return;
+        const members: Record<string, Object>[] = srv.getMembers();
         const d: Record<string, Object> = {
           'username': username,
-          'onlineCount': srv !== null ? srv.getOnlineCountTotal() : Math.max(1, members.length),
+          'onlineCount': srv.getOnlineCountTotal(),
           'members': members
         };
+        self.updateCollabBaselineRoster(d);
         self.emitCollab('member-left', d);
       },
       onChatMessage: (msg: string): void => {
+        if (self.collabServer !== srv) return;
         self.emitCollab('chat', JSON.parse(msg) as Record<string, Object>);
       },
       onProjectRequest: (username: string): void => {
-        const d: Record<string, Object> = { 'username': username };
+        if (self.collabServer !== srv) return;
+        const d: Record<string, Object> = self.cacheCollabRequest(username);
         self.emitCollab('project-request', d);
       },
       onProjectUpdate: (msg: string): void => {
-        self.emitCollab('project-update', JSON.parse(msg) as Record<string, Object>);
+        if (self.collabServer !== srv) return;
+        const parsed: Record<string, Object> = JSON.parse(msg) as Record<string, Object>;
+        const seq: number = ++self.collabEventSeq;
+        const d: Record<string, Object> = {
+          'project': parsed['project'] !== undefined ? parsed['project'] : '',
+          'from': parsed['from'] !== undefined ? parsed['from'] : '',
+          'seq': seq
+        };
+        self.collabPendingUpdate = d;
+        self.emitCollab('project-update', d);
       },
       onProjectUpdateRejected: (username: string, reason: string, message: string, operations: string[]): void => {
+        if (self.collabServer !== srv) return;
         // 通知主机会话窗口展示拒绝提示（v3 6.2）
         const d: Record<string, Object> = {
           'username': username,
@@ -893,6 +941,7 @@ export class NativeServices {
 
   private async collabStartHost(args: CollabHostArgs): Promise<BridgeEnvelope> {
     this.collabEndInternal();
+    const epoch: number = this.collabEpoch;
     const opts: CollabStartOptions = {
       password: args.password || '',
       port: args.port > 0 ? args.port : 8080,
@@ -901,13 +950,23 @@ export class NativeServices {
       hostAvatar: args.hostAvatar || '🏠'
     };
     const srv = new CollabServer();
-    const err: string = await srv.start(opts, this.collabCallbacks());
+    const err: string = await srv.start(opts, this.collabCallbacks(srv));
+    if (epoch !== this.collabEpoch) {
+      srv.end();
+      return errEnvelope(BRIDGE_ERR_IO, '协作启动已取消');
+    }
     if (err.length > 0) return errEnvelope(BRIDGE_ERR_IO, err);
     this.collabServer = srv;
     this.collabIsHost = true;
     const info: Record<string, Object> = srv.getInfo();
+    info['members'] = srv.getMembers();
+    this.collabBaselineEvent = 'host-started';
+    this.collabBaselineData = info;
     // 让编辑器窗口同步进入 host 协作状态（否则 PROJECT_CHANGED 不会触发协作同步）
     this.emitCollab('host-started', info);
+    // 对齐安卓 startCollabHost：开房后立即让主机导出当前工程作为房间权威状态（不等成员加入，避免 hasAuthority=false 拒绝）
+    const req: Record<string, Object> = this.cacheCollabRequest('');
+    this.emitCollab('project-request', req);
     return okEnvelope(JSON.stringify(info));
   }
 
@@ -920,6 +979,8 @@ export class NativeServices {
   }
 
   private collabEndInternal(): void {
+    this.collabEpoch++;
+    this.resetCollabSyncCache();
     if (this.collabServer !== null) {
       this.collabServer.end();
       this.collabServer = null;
@@ -948,10 +1009,17 @@ export class NativeServices {
   }
 
   private async collabPushProject(args: CollabPushArgs): Promise<BridgeEnvelope> {
-    if (this.collabServer === null) return errEnvelope(BRIDGE_ERR_IO, 'not hosting');
-    const err: string = await this.collabServer.broadcastProject(args.project, args.target || '');
-    if (err.length > 0) return errEnvelope(BRIDGE_ERR_BAD_ARGS, err);
-    return okEnvelope('{"pushed":true}');
+    // 路由以原生真实会话为准（Web this.mode 尚未同步时也不静默丢弃）
+    if (this.collabServer !== null) {
+      const err: string = await this.collabServer.broadcastProject(args.project, args.target || '');
+      if (err.length > 0) return errEnvelope(BRIDGE_ERR_BAD_ARGS, err);
+      return okEnvelope('{"pushed":true}');
+    }
+    if (this.collabClient !== null && this.collabClient.isConnected()) {
+      this.collabClient.sendProject(args.project);
+      return okEnvelope('{"sent":true}');
+    }
+    return errEnvelope(BRIDGE_ERR_IO, 'not hosting');
   }
 
   private collabSendChat(args: CollabChatArgs): BridgeEnvelope {
@@ -976,15 +1044,19 @@ export class NativeServices {
   }
 
   private collabIsRunning(): BridgeEnvelope {
-    const running: boolean = (this.collabServer !== null && this.collabServer.isRunning()) ||
-      (this.collabClient !== null && this.collabClient.isConnected());
-    return okEnvelope(running ? '{"running":true}' : '{"running":false}');
+    const hostRunning: boolean = this.collabServer !== null && this.collabServer.isRunning();
+    const clientRunning: boolean = this.collabClient !== null && this.collabClient.isConnected();
+    if (!hostRunning && !clientRunning) return okEnvelope('{"running":false}');
+    const role: string = hostRunning ? 'host' : 'participant';
+    const d: Record<string, Object> = { 'running': true, 'role': role };
+    return okEnvelope(JSON.stringify(d));
   }
 
-  private clientCallbacks(): CollabClientCallbacks {
+  private clientCallbacks(client: CollabClient, epoch: number): CollabClientCallbacks {
     const self = this;
     const cb: CollabClientCallbacks = {
       onConnected: (msg: string): void => {
+        if (epoch !== self.collabEpoch || self.collabClient !== client) return;
         const d: Record<string, Object> = JSON.parse(msg) as Record<string, Object>;
         const emptyMembers: Record<string, Object>[] = [];
         const emptyPermissions: Record<string, Object> = {};
@@ -997,9 +1069,13 @@ export class NativeServices {
           'members': d['members'] !== undefined ? d['members'] : emptyMembers,
           'permissions': d['permissions'] !== undefined ? d['permissions'] : emptyPermissions
         };
+        self.collabLastJoined = joined;
+        self.collabBaselineEvent = 'joined';
+        self.collabBaselineData = joined;
         self.emitCollab('joined', joined);
       },
       onMessage: (msg: string): void => {
+        if (epoch !== self.collabEpoch || self.collabClient !== client) return;
         const parsed: Record<string, Object> = JSON.parse(msg) as Record<string, Object>;
         const typeVal = parsed['type'];
         const type: string = typeof typeVal === 'string' ? typeVal as string : '';
@@ -1013,10 +1089,24 @@ export class NativeServices {
           self.emitCollab('permission-denied', d);
           return;
         }
+        if (type === 'member-joined' || type === 'member-left') {
+          self.updateCollabBaselineRoster(parsed);
+        } else if (type === 'project-update') {
+          parsed['seq'] = ++self.collabEventSeq;
+          self.collabPendingUpdate = parsed;
+        } else if (type === 'collaboration-ended') {
+          // 服务端主动结束：CollabClient 已 dispose，清理原生引用与缓存，避免后续误按已连接客户端路由
+          if (self.collabClient === client) self.collabClient = null;
+          self.resetCollabSyncCache();
+        }
         // 已验签的服务端消息按 type 广播各窗口（chat / member-joined / member-left / project-update / collaboration-ended）
         self.emitCollab(type.length > 0 ? type : 'server-message', parsed);
       },
       onDisconnected: (reason: string): void => {
+        // 旧客户端/已切换会话的迟到断开事件不得把新会话的编辑器状态复位
+        if (epoch !== self.collabEpoch || self.collabClient !== client) return;
+        self.collabClient = null;
+        self.resetCollabSyncCache();
         const d: Record<string, Object> = { 'reason': reason };
         self.emitCollab('left', d);
       }
@@ -1026,6 +1116,7 @@ export class NativeServices {
 
   private async collabJoin(args: CollabJoinArgs): Promise<BridgeEnvelope> {
     this.collabEndInternal();
+    const epoch: number = this.collabEpoch;
     const opts: CollabJoinOptions = {
       ip: args.ip,
       port: args.port > 0 ? args.port : 8080,
@@ -1034,30 +1125,83 @@ export class NativeServices {
       avatar: args.avatar || '🙂'
     };
     const client = new CollabClient();
-    const err: string = await client.join(opts, this.clientCallbacks());
-    if (err.length > 0) return errEnvelope(BRIDGE_ERR_IO, err);
+    // 在 await join 之前就挂载引用：handleAuthResult 先 settleJoin 再同步回调 onConnected/首帧消息，
+    // 若 await 后才赋值，回调期间 collabClient 仍为 null，紧随的聊天/发送会被判为未连接。
     this.collabClient = client;
     this.collabIsHost = false;
+    const err: string = await client.join(opts, this.clientCallbacks(client, epoch));
+    if (err.length > 0 || epoch !== this.collabEpoch || this.collabClient !== client || !client.isConnected()) {
+      if (this.collabClient === client) {
+        this.collabClient = null;
+      }
+      client.leave();
+      if (err.length > 0) return errEnvelope(BRIDGE_ERR_IO, err);
+      return errEnvelope(BRIDGE_ERR_IO, '连接已断开');
+    }
     return okEnvelope('{"joined":true}');
   }
 
   private collabLeave(): BridgeEnvelope {
-    if (this.collabClient !== null) {
-      this.collabClient.leave();
-      this.collabClient = null;
-    }
+    this.collabEndInternal();
     // 主动退出时广播 left，让编辑器窗口复位 isCollaborating（原生主动 leave 不触发 onDisconnected）
     const d: Record<string, Object> = { 'reason': 'left' };
     this.emitCollab('left', d);
     return okEnvelope('{"left":true}');
   }
 
-  private collabSendProject(args: CollabPushArgs): BridgeEnvelope {
-    if (this.collabClient === null || !this.collabClient.isConnected()) {
-      return errEnvelope(BRIDGE_ERR_IO, 'not joined');
+  private async collabSendProject(args: CollabPushArgs): Promise<BridgeEnvelope> {
+    // 以原生真实会话路由：优先客户端会话，主机态兜底广播，不依赖 Web 层 this.mode 是否已刷新
+    if (this.collabClient !== null && this.collabClient.isConnected()) {
+      this.collabClient.sendProject(args.project);
+      return okEnvelope('{"sent":true}');
     }
-    this.collabClient.sendProject(args.project);
-    return okEnvelope('{"sent":true}');
+    if (this.collabServer !== null) {
+      const err: string = await this.collabServer.broadcastProject(args.project, '');
+      if (err.length > 0) return errEnvelope(BRIDGE_ERR_BAD_ARGS, err);
+      return okEnvelope('{"pushed":true}');
+    }
+    return errEnvelope(BRIDGE_ERR_IO, 'not joined');
+  }
+
+  /**
+   * 编辑器 NW.rpc 监听就绪后通知原生（对齐安卓 BridgeHub inv('collabEditorSubscribed')）：
+   * 先立即补发会话基线状态（host-started / joined，含最新人数与成员列表），
+   * 延迟 150ms（等编辑器 React setState 提交 isCollaborating）再补发缓存的 project-update 与 project-request。
+   */
+  private collabEditorSubscribed(): BridgeEnvelope {
+    if (this.collabBaselineData === null || this.collabBaselineEvent.length === 0) {
+      return okEnvelope('{"subscribed":true}');
+    }
+    const epoch: number = this.collabEpoch;
+    this.emitCollab(this.collabBaselineEvent, this.collabBaselineData);
+    setTimeout(() => {
+      if (epoch !== this.collabEpoch) return;
+      if (this.collabPendingUpdate !== null) {
+        this.emitCollab('project-update', this.collabPendingUpdate);
+      }
+      const reqs: Record<string, Object>[] = this.collabPendingRequests.slice();
+      this.collabPendingRequests = [];
+      for (const r of reqs) {
+        this.emitCollab('project-request', r);
+      }
+    }, 150);
+    return okEnvelope('{"subscribed":true}');
+  }
+
+  /** 查询原生真实会话（供协作弹窗重开/恢复聊天视图） */
+  private collabGetSession(): BridgeEnvelope {
+    const d: Record<string, Object> = { 'running': false };
+    if (this.collabServer !== null && this.collabServer.isRunning()) {
+      d['running'] = true;
+      d['role'] = 'host';
+      d['info'] = this.collabServer.getInfo();
+      d['members'] = this.collabServer.getMembers();
+    } else if (this.collabClient !== null && this.collabClient.isConnected()) {
+      d['running'] = true;
+      d['role'] = 'participant';
+      d['joined'] = this.collabLastJoined !== null ? this.collabLastJoined : new Object();
+    }
+    return okEnvelope(JSON.stringify(d));
   }
 
   /** 获取本机局域网 IP（用于主机显示邀请地址） */

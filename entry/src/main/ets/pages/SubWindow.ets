@@ -344,12 +344,12 @@ struct SubWindow {
       this.aiTopColorSink = null;
     }
     if (this.aiSrc.length > 0) {
-      WindowBus.get().unregister('ai-assistant');
+      WindowBus.get().unregister('ai-assistant', this.aiController);
     }
     this.aiBridge = null;
     SubWindowManager.get().unregisterPageReloader(this.busId);
-    WindowBus.get().unregister(this.busId);
-    SubWindowManager.get().onWindowDestroyed(this.busId);
+    WindowBus.get().unregister(this.busId, this.controller);
+    SubWindowManager.get().onWindowDestroyed(this.busId, this.controller);
     HandoffManager.get().resetActiveUIContext();
   }
 

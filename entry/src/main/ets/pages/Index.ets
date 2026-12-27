@@ -43,7 +43,7 @@ struct Index {
   }
 
   aboutToDisappear(): void {
-    WindowBus.get().unregister('main');
+    WindowBus.get().unregister('main', this.controller);
     this.runtime.webReady = false;
   }
 

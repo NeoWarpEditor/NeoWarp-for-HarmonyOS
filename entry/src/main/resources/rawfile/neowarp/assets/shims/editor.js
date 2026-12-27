@@ -1794,19 +1794,134 @@
      collab-lan.js 已把 collab 的建连/发送方法换成 LAN RPC；这里补上"接收侧"：
      房主收到项目请求 → 让 GUI 导出当前项目（走被覆盖的 deliverProjectJSON 推送）；
      任一端收到已验签的 project-update → 仅在协作中应用；主机收到带 from 的参与者
-     更新时先做二次权限校验（v3 6.3），拒绝则丢弃并提示。 */
+     更新时先做二次权限校验（v3 6.3），拒绝则丢弃并提示。
+     对齐安卓 BridgeHub：原生事件可能早于 GUI React 回调注册/状态提交到达，
+     因此本地保留最新一帧 project-update 与未处理的 project-request，待 GUI 就绪后补投，
+     并用原生 seq 去重，保证首个工程不丢、不重复应用。 */
+  var collabLanGuiHooks = {
+    onStateCallbackRegistered: function () {},
+    onProjectCallbackRegistered: function () {},
+    onListenersCleared: function () {}
+  };
+
   (function installCollabLanBridge () {
     if (!NW.rpc || typeof NW.rpc.on !== 'function') return;
-    NW.rpc.on('collab', 'project-request', function (d) {
-      if (collab.mode === 'host') requestProjectFromGui(d && (d.username || d.targetUsername));
-    });
-    NW.rpc.on('collab', 'project-update', function (d) {
-      if (!d || !d.project) return;
-      if (!(collab.state && collab.state.isCollaborating)) return;
-      if (d.from && collab.mode === 'host' && global.NW.collabPolicy) {
+
+    var sessionActive = !!(collab.state && collab.state.isCollaborating);
+    var sessionRole = collab.mode || (collab.state && collab.state.role) || null;
+    var pendingUpdate = null;
+    var lastUpdateSeq = 0;
+    var pendingReqs = [];
+    var handledReqSeqs = Object.create(null);
+    var handledReqList = [];
+    var statePushedToGui = false;
+    var stateReadyForProject = false;
+    var stateCommitTimer = null;
+    var stateCommitSeq = 0;
+    var nativeSubPolling = false;
+    var flushing = false;
+
+    // React 官方 setState 完成回调（gui/index.js）在 this.state.collaborationState 真正提交后调用，
+    // 比固定延时更精确：提交一完成立即放行工程帧；未接入钩子的宿主由兜底定时器放行。
+    (function installStateCommitHook () {
+      var prevHook = global.__nwCollabStateCommitted;
+      global.__nwCollabStateCommitted = function (st) {
+        if (typeof prevHook === 'function') { try { prevHook(st); } catch (_e) { void _e; } }
+        if (!isSessionLive()) return;
+        if (st && st.isCollaborating === false) return;
+        stateCommitSeq++;
+        if (stateCommitTimer) { clearTimeout(stateCommitTimer); stateCommitTimer = null; }
+        statePushedToGui = true;
+        stateReadyForProject = true;
+        flushBacklog();
+      };
+    })();
+
+    function seqOf (d) {
+      return d && typeof d.seq === 'number' && isFinite(d.seq) ? d.seq : 0;
+    }
+
+    function isSessionLive () {
+      return sessionActive || !!(collab.state && collab.state.isCollaborating);
+    }
+
+    function isHostRole () {
+      return sessionRole === 'host' || collab.mode === 'host' ||
+        !!(collab.state && collab.state.role === 'host');
+    }
+
+    function clearBacklog () {
+      pendingUpdate = null;
+      pendingReqs = [];
+      statePushedToGui = false;
+      stateReadyForProject = false;
+      if (stateCommitTimer) { clearTimeout(stateCommitTimer); stateCommitTimer = null; }
+    }
+
+    function markReqHandled (seq) {
+      if (!seq || handledReqSeqs[seq]) return;
+      handledReqSeqs[seq] = true;
+      handledReqList.push(seq);
+      while (handledReqList.length > 128) {
+        var old = handledReqList.shift();
+        delete handledReqSeqs[old];
+      }
+    }
+
+    // 直接向原生通知编辑器已订阅（原生立即补发基线状态，150ms 后补发缓存的工程更新/请求）
+    function sendNativeSubscribed () {
+      if (!global.NWHarmony || typeof global.NWHarmony.invoke !== 'function') return false;
+      try {
+        global.NWHarmony.invoke('collab', 'editorSubscribed', {}).then(function () {
+          scheduleFlush([0, 120, 260]);
+        }, function () {});
+        return true;
+      } catch (_e) { return false; }
+    }
+
+    function notifyNativeCollabSubscribed (force) {
+      if (sendNativeSubscribed()) {
+        return;
+      }
+      if (nativeSubPolling) return;
+      nativeSubPolling = true;
+      var tries = 0;
+      var timer = setInterval(function () {
+        tries++;
+        if (sendNativeSubscribed() || tries >= 100) {
+          clearInterval(timer);
+          nativeSubPolling = false;
+        }
+      }, 100);
+    }
+
+    function ensureStateToGui () {
+      if (!isSessionLive() || !callbacks.collaborationStateChange.length) return;
+      var snapshot = Object.assign({}, collab.state || {}, { isCollaborating: true });
+      if (!snapshot.role && sessionRole) snapshot.role = sessionRole;
+      if (!snapshot.permissions && collab.defaultPermissions) snapshot.permissions = collab.defaultPermissions;
+      statePushedToGui = true;
+      stateReadyForProject = false;
+      var expectedCommitSeq = ++stateCommitSeq;
+      callbacks.collaborationStateChange.slice().forEach(function (cb) {
+        try { cb(Object.assign({}, snapshot)); } catch (e) { void e; }
+      });
+      // 优先等待 GUI setState 完成回调（__nwCollabStateCommitted）；未接入时 120ms 兜底放行
+      if (!stateReadyForProject && expectedCommitSeq === stateCommitSeq) {
+        if (stateCommitTimer) clearTimeout(stateCommitTimer);
+        stateCommitTimer = setTimeout(function () {
+          if (expectedCommitSeq !== stateCommitSeq) return;
+          stateReadyForProject = true;
+          flushBacklog();
+        }, 120);
+      }
+    }
+
+    function deliverProjectUpdateNow (d) {
+      if (d.from && isHostRole() && global.NW.collabPolicy) {
         var check = null;
         try {
-          check = global.NW.collabPolicy.evaluateIncoming(d.project, collab.state.permissions);
+          check = global.NW.collabPolicy.evaluateIncoming(d.project, collab.state && collab.state.permissions);
         } catch (e) { check = null; }
         if (check && check.allowed === false) {
           util.toast(check.message || '项目更新被主机权限拒绝');
@@ -1818,7 +1933,171 @@
       callbacks.collabProjectUpdate.slice().forEach(function (cb) {
         try { cb({ project: d.project, from: d.from || '' }); } catch (e) { void e; }
       });
+    }
+
+    function flushRequests () {
+      if (!pendingReqs.length || !callbacks.collabRequestProjectJSON.length) return;
+      if (!isSessionLive() || !isHostRole()) {
+        if (!isSessionLive()) pendingReqs = [];
+        return;
+      }
+      // 同一目标用户在等待期间多次请求只导出最新一次（按 username 合并，保留最大 seq）
+      var byUser = Object.create(null);
+      var order = [];
+      pendingReqs.forEach(function (item) {
+        var key = item.username;
+        if (!byUser[key]) { byUser[key] = item; order.push(key); }
+        else if (item.seq >= byUser[key].seq) byUser[key] = item;
+        markReqHandled(item.seq);
+      });
+      pendingReqs = [];
+      order.forEach(function (key) {
+        var item = byUser[key];
+        var requestId = 'nw-editor-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+        callbacks.collabRequestProjectJSON.slice().forEach(function (cb) {
+          try { cb({ requestId: requestId, targetUsername: item.username }); } catch (e) { void e; }
+        });
+      });
+    }
+
+    function flushBacklog () {
+      if (flushing) return;
+      flushing = true;
+      try {
+        if (!isSessionLive()) {
+          pendingUpdate = null;
+          pendingReqs = [];
+          return;
+        }
+        flushRequests();
+        if (pendingUpdate) {
+          var seq = seqOf(pendingUpdate);
+          if (seq && seq <= lastUpdateSeq) {
+            pendingUpdate = null;
+          } else if (callbacks.collabProjectUpdate.length) {
+            if (!statePushedToGui) {
+              ensureStateToGui();
+            }
+            if (pendingUpdate && stateReadyForProject) {
+              var item = pendingUpdate;
+              pendingUpdate = null;
+              if (seq) lastUpdateSeq = seq;
+              deliverProjectUpdateNow(item);
+            }
+          }
+        }
+      } finally {
+        flushing = false;
+      }
+    }
+
+    function scheduleFlush (delays) {
+      (delays || [0]).forEach(function (ms) {
+        setTimeout(function () { flushBacklog(); }, ms);
+      });
+    }
+
+    function enqueueProjectUpdate (d) {
+      var seq = seqOf(d);
+      if (seq && seq <= lastUpdateSeq) return;
+      if (pendingUpdate) {
+        var pseq = seqOf(pendingUpdate);
+        if (pseq && seq && pseq > seq) return; // latest-wins，不回退到旧工程
+      }
+      pendingUpdate = d;
+      // 多次重试覆盖 React 异步提交窗口；seq 去重保证最多应用一次
+      scheduleFlush([0, 80, 200, 450]);
+    }
+
+    function enqueueProjectRequest (username, seq) {
+      if (seq && (handledReqSeqs[seq] || pendingReqs.some(function (r) { return r.seq === seq; }))) return;
+      pendingReqs.push({ username: username, seq: seq });
+      while (pendingReqs.length > 32) pendingReqs.shift();
+      scheduleFlush([0, 80, 200]);
+    }
+
+    // 会话可能已开启但本地尚未收到 host-started/joined（如页面刚重载）：查原生会话兜底
+    function withLiveSession (fn) {
+      if (isSessionLive()) { fn(); return; }
+      var done = function (running, role) {
+        if (!running) return;
+        sessionActive = true;
+        if (role) sessionRole = role;
+        ensureStateToGui();
+        fn();
+      };
+      try {
+        if (global.NWHarmony && typeof global.NWHarmony.invoke === 'function') {
+          global.NWHarmony.invoke('collab', 'isRunning', {}).then(function (r) {
+            done(!!(r && r.running === true), r && r.role);
+          }, function () {});
+        }
+      } catch (_e) { void _e; }
+    }
+
+    NW.rpc.on('collab', 'host-started', function () {
+      sessionActive = true;
+      sessionRole = 'host';
+      setTimeout(function () {
+        ensureStateToGui();
+        scheduleFlush([0, 80, 200]);
+      }, 0);
     });
+
+    NW.rpc.on('collab', 'joined', function () {
+      sessionActive = true;
+      sessionRole = 'participant';
+      setTimeout(function () {
+        ensureStateToGui();
+        scheduleFlush([0, 80, 200]);
+      }, 0);
+    });
+
+    ['left', 'collaboration-ended'].forEach(function (ev) {
+      NW.rpc.on('collab', ev, function () {
+        sessionActive = false;
+        sessionRole = null;
+        clearBacklog();
+      });
+    });
+
+    NW.rpc.on('collab', 'project-request', function (d) {
+      var username = (d && d.username !== undefined && d.username !== null)
+        ? String(d.username)
+        : (d && d.targetUsername ? String(d.targetUsername) : '');
+      var seq = seqOf(d);
+      if (seq && handledReqSeqs[seq]) return;
+      if (isSessionLive() && !isHostRole() && (sessionRole || collab.mode)) return;
+      withLiveSession(function () {
+        if (!isHostRole()) return;
+        enqueueProjectRequest(username, seq);
+      });
+    });
+
+    NW.rpc.on('collab', 'project-update', function (d) {
+      if (!d || !d.project) return;
+      var seq = seqOf(d);
+      if (seq && seq <= lastUpdateSeq) return;
+      withLiveSession(function () { enqueueProjectUpdate(d); });
+    });
+
+    collabLanGuiHooks.onStateCallbackRegistered = function () {
+      notifyNativeCollabSubscribed(true);
+      setTimeout(function () {
+        ensureStateToGui();
+        scheduleFlush([0, 80, 200]);
+      }, 0);
+    };
+    collabLanGuiHooks.onProjectCallbackRegistered = function () {
+      if (isSessionLive() && !statePushedToGui) ensureStateToGui();
+      scheduleFlush([0, 80, 200]);
+    };
+    collabLanGuiHooks.onListenersCleared = function () {
+      statePushedToGui = false;
+      stateReadyForProject = false;
+    };
+
+    notifyNativeCollabSubscribed(false);
   })();
 
   /* GUI 的加密保存 / 打开密码框从 EditorPreload.setLocale(locale).strings 取文案，
@@ -2386,14 +2665,25 @@
     },
     endCollaboration: () => collab.end(),
     leaveCollaboration: () => collab.leave(),
-    openCollaborationChat: () => {},
+    openCollaborationChat: () => {
+      if (typeof global.__nwOpenCollabDialog === 'function') global.__nwOpenCollabDialog();
+    },
     checkCollaborationPermission: async () => !!(collab.state && collab.state.isCollaborating),
-    onCollaborationStateChange: (cb) => { callbacks.collaborationStateChange.push(cb); },
+    onCollaborationStateChange: (cb) => {
+      callbacks.collaborationStateChange.push(cb);
+      collabLanGuiHooks.onStateCallbackRegistered();
+    },
     onCollaborationChatMessage: (cb) => { callbacks.collaborationChatMessage.push(cb); },
     onCollaborationEnded: (cb) => { callbacks.collaborationEnded.push(cb); },
-    onCollabRequestProjectJSON: (cb) => { callbacks.collabRequestProjectJSON.push(cb); },
+    onCollabRequestProjectJSON: (cb) => {
+      callbacks.collabRequestProjectJSON.push(cb);
+      collabLanGuiHooks.onProjectCallbackRegistered();
+    },
     sendCollabProjectJSON: (json, target) => collab.deliverProjectJSON(json, target),
-    onCollabProjectUpdate: (cb) => { callbacks.collabProjectUpdate.push(cb); },
+    onCollabProjectUpdate: (cb) => {
+      callbacks.collabProjectUpdate.push(cb);
+      collabLanGuiHooks.onProjectCallbackRegistered();
+    },
     sendCollabProjectUpdate: (json) => collab.sendProjectUpdate(json),
     removeAllCollaborationListeners: () => {
       callbacks.collaborationStateChange.length = 0;
@@ -2401,6 +2691,7 @@
       callbacks.collaborationEnded.length = 0;
       callbacks.collabRequestProjectJSON.length = 0;
       callbacks.collabProjectUpdate.length = 0;
+      collabLanGuiHooks.onListenersCleared();
     }
   };
 

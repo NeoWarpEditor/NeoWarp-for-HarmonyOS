@@ -28,6 +28,7 @@ import {
   isPlainObject, decodeProjectPayload, evaluateProjectUpdate, DecodedProject, PolicyResult
 } from './CollabPolicy';
 import { getLanIPv4List } from './CollabDiscovery';
+import { toExactArrayBuffer, applyTcpServerOptions, TcpSendQueue } from './CollabTcpUtil';
 
 const MAX_CONNECTIONS: number = 64;
 const MAX_CONNECTIONS_PER_IP: number = 16;
@@ -87,6 +88,9 @@ interface ClientState {
   challengeUsed: boolean;
   sessionKey: Uint8Array | null;
   lastRejectReissue: number;
+  closing: boolean;
+  sendQueue: TcpSendQueue;
+  msgChain: Promise<void>;
 }
 
 /** 选取本机局域网 IPv4（遍历全部网卡，优先 192.168 / 10 / 172.16-31），否则回环 */
@@ -105,7 +109,7 @@ export class CollabServer {
   private heartbeatTimer: number = -1;
   private roomId: string = '';
   private listening: boolean = false;
-  private boundIp: string = '';
+  private advertisedIp: string = '';
   private authority: Object | null = null;
   private hasAuthority: boolean = false;
   private ipFailCounts: Map<string, number> = new Map();
@@ -129,31 +133,50 @@ export class CollabServer {
     this.ipBans.clear();
     this.discoverLog.clear();
 
-    const bindIp: string = await getLanIPv4();
-    this.boundIp = bindIp;
+    // 绑定 IPv4 通配地址 0.0.0.0：覆盖 Wi-Fi、热点(ap0)、USB、有线等多网卡网段（与安卓 Host 一致）；
+    // getInfo 仍返回首选局域网 IP 供界面展示与分享。
+    // 端口不静默顺延：顺延会导致只扫单个端口的对端（安卓 discoverSessions）搜不到房间，
+    // 因此端口被占用时直接报错，让用户更换端口。
+    const bindIp: string = '0.0.0.0';
+    this.advertisedIp = await getLanIPv4();
     const requested: number = opts.port > 0 ? opts.port : 8080;
-    const candidates: number[] = [requested];
-    for (let i = 1; i <= 9; i++) {
-      const next: number = requested + i;
-      if (next <= 65535) candidates.push(next);
-    }
-    for (let i = 0; i < candidates.length; i++) {
-      const srv: socket.TCPSocketServer = socket.constructTCPSocketServerInstance();
-      this.bindServerEvents(srv);
-      const addr: socket.NetAddress = { address: bindIp, port: candidates[i] };
+    const srv: socket.TCPSocketServer = socket.constructTCPSocketServerInstance();
+    this.bindServerEvents(srv);
+    const addr: socket.NetAddress = { address: bindIp, port: requested };
+    try {
+      await srv.listen(addr);
+      // listen 成功后设置 TCPNoDelay / keepAlive / 缓冲区（官方要求 listen 成功后才可调 setExtraOptions）
+      applyTcpServerOptions(srv);
+      // 官方文档 TCPSocketServer.listen / bind：端口被占用失败时会由系统随机分配端口并正常 resolve。
+      // 必须通过 getLocalAddress() 核对实际监听端口，否则 UI 显示请求端口而实际监听随机端口，其他端永远搜不到/连不上。
+      let actualPort: number = -1;
       try {
-        await srv.listen(addr);
-        this.server = srv;
-        opts.port = candidates[i];
-        this.listening = true;
-        this.startHeartbeat();
-        return '';
+        const localAddr: socket.NetAddress = await srv.getLocalAddress();
+        actualPort = localAddr.port !== undefined ? localAddr.port : -1;
       } catch (_e) {
-        try { await srv.close(); } catch (_ignored) { /* no-op */ }
+        actualPort = -1;
       }
+      if (actualPort !== requested) {
+        try { await srv.close(); } catch (_ignored) { /* no-op */ }
+        this.server = null;
+        this.listening = false;
+        this.opts = null;
+        this.callbacks = null;
+        return '端口 ' + requested + ' 被占用或无法监听，请更换端口后重试';
+      }
+      this.server = srv;
+      opts.port = requested;
+      this.listening = true;
+      this.startHeartbeat();
+      return '';
+    } catch (_e) {
+      try { await srv.close(); } catch (_ignored) { /* no-op */ }
     }
     this.server = null;
-    return '端口被占用或无法监听，请更换端口后重试';
+    this.listening = false;
+    this.opts = null;
+    this.callbacks = null;
+    return '端口 ' + requested + ' 被占用或无法监听，请更换端口后重试';
   }
 
   private bindServerEvents(srv: socket.TCPSocketServer): void {
@@ -171,7 +194,8 @@ export class CollabServer {
       queue: queue, created: Date.now(), lastSeen: Date.now(),
       authInits: 0, authFailures: 0, authPending: false,
       challengeNonceHex: '', challengeSaltHex: '', challengeExpires: 0, challengeUsed: false,
-      sessionKey: null, lastRejectReissue: 0
+      sessionKey: null, lastRejectReissue: 0, closing: false,
+      sendQueue: new TcpSendQueue(), msgChain: Promise.resolve()
     };
     this.clients.set(conn, client);
     conn.on('message', (info: socket.SocketMessageInfo) => {
@@ -239,7 +263,10 @@ export class CollabServer {
     if (opcode === OPCODE_PONG) return;
     if (opcode === OPCODE_TEXT) {
       const text: string = textDecode(payload);
-      this.handleText(client, text).catch((_e: Object) => { /* 输入异常隔离 */ });
+      // 按帧到达顺序串行处理：避免 handleProjectUpdate 内 await 解码时后续帧并发进入导致权威基准/diff 竞态
+      client.msgChain = client.msgChain.then((): Promise<void> => {
+        return this.handleText(client, text);
+      }).catch((_e: Object) => { /* 输入异常隔离 */ });
     }
     // continuation/binary 帧不处理
   }
@@ -365,7 +392,7 @@ export class CollabServer {
       'Connection: close\r\n\r\n' + body;
     this.sendRaw(client, textEncode(resp));
     if (closeAfter) {
-      setTimeout(() => { this.dropClient(client); }, 50);
+      this.closeAfterFlush(client);
     }
   }
 
@@ -409,10 +436,10 @@ export class CollabServer {
   private failAuthResult(client: ClientState, error: string, closeAfter: boolean): void {
     const text: string = this.buildAuthFailText(error);
     setTimeout(() => {
-      if (client.closed) return;
+      if (client.closed || client.closing) return;
       this.sendText(client, text);
       if (closeAfter) {
-        setTimeout(() => { this.dropClient(client); }, 80);
+        this.closeAfterFlush(client);
       }
     }, AUTH_FAIL_DELAY_MS);
   }
@@ -704,11 +731,10 @@ export class CollabServer {
     }
     this.authority = decoded.projectJSON;
     this.hasAuthority = true;
-    let wire: Object = value;
-    if (typeof value === 'string') {
-      wire = decoded.projectJSON as Object;
-    }
-    const msg: Record<string, Object> = { 'type': 'project-update', 'project': wire };
+    // 与上游 collaboration-server.js / 安卓 broadcastProject 一致：线上 project 原样携带传入载荷字符串，
+    // 接收端（桌面 GUI parseCollabProject / 安卓 / 上游）均兼容字符串与对象形态。
+    const wirePayload: Object = projectJson;
+    const msg: Record<string, Object> = { 'type': 'project-update', 'project': wirePayload };
     for (const c of this.clients.values()) {
       if (!c.authenticated || c.closed) continue;
       if (targetUsername.length > 0 && c.username !== targetUsername) continue;
@@ -753,13 +779,32 @@ export class CollabServer {
   }
 
   private sendRaw(client: ClientState, bytes: Uint8Array): void {
-    if (client.closed) return;
-    const options: socket.TCPSendOptions = { data: bytes };
-    client.conn.send(options).catch((_e: BusinessError) => { /* 连接已断开 */ });
+    if (client.closed || client.closing) return;
+    // 官方 TCPSendOptions.data 只接受 string | ArrayBuffer；必须转为精确切片的 ArrayBuffer。
+    // 同时同一连接经 sendQueue 串行调用 send，避免并发 send 在 netstack 内乱序写入导致 WS 帧交错。
+    const data: ArrayBuffer = toExactArrayBuffer(bytes);
+    const options: socket.TCPSendOptions = { data: data };
+    const conn: socket.TCPSocketConnection = client.conn;
+    client.sendQueue.enqueue((): Promise<void> => {
+      if (client.closed) return Promise.resolve();
+      return conn.send(options);
+    });
+  }
+
+  /** 先让已排队的字节全部发出，再关闭连接（避免尾包如 /discover 响应、collaboration-ended 被立即 close 丢弃） */
+  private closeAfterFlush(client: ClientState): void {
+    if (client.closed || client.closing) return;
+    client.closing = true;
+    const conn: socket.TCPSocketConnection = client.conn;
+    client.sendQueue.enqueue((): Promise<void> => {
+      return conn.close().catch((_e: Object) => { /* 已关闭 */ });
+    });
+    setTimeout(() => { this.dropClient(client); }, 1500);
   }
 
   private dropClient(client: ClientState): void {
     if (client.closed) return;
+    client.closing = true;
     try { client.conn.close(); } catch (_e) { /* ignore */ }
     this.handleClose(client);
   }
@@ -767,6 +812,7 @@ export class CollabServer {
   private handleClose(client: ClientState): void {
     if (client.closed) return;
     client.closed = true;
+    client.closing = true;
     this.clients.delete(client.conn);
     client.queue.clear();
     if (client.authenticated) {
@@ -869,7 +915,7 @@ export class CollabServer {
       'hostAvatar': o !== null ? o.hostAvatar : '',
       'onlineCount': this.getTotalOnlineCount(),
       'port': o !== null ? o.port : 0,
-      'ip': this.boundIp,
+      'ip': this.advertisedIp,
       'permissions': permissionsToObject(this.perms)
     };
     return info;
@@ -892,22 +938,29 @@ export class CollabServer {
     this.listening = false;
     const ended: Record<string, Object> = { 'type': 'collaboration-ended', 'reason': 'host-ended' };
     const list: ClientState[] = Array.from(this.clients.values());
-    for (const c of list) {
-      if (c.authenticated && !c.closed) {
-        this.sendSigned(c, ended);
-      }
-      c.closed = true;
-      try { c.conn.close(); } catch (_e) { /* ignore */ }
-    }
     this.clients.clear();
+    this.callbacks = null;
     this.authority = null;
     this.hasAuthority = false;
+    for (const c of list) {
+      if (c.closed) continue;
+      if (c.authenticated) {
+        // 先把 collaboration-ended 排队发出并等待冲刷后再关闭 TCP，避免尾包丢失
+        this.sendSigned(c, ended);
+        this.closeAfterFlush(c);
+      } else {
+        c.closed = true;
+        c.closing = true;
+        try { c.conn.close(); } catch (_e) { /* ignore */ }
+      }
+    }
     if (this.server !== null) {
       const srv: socket.TCPSocketServer = this.server;
       this.server = null;
-      srv.close().catch((_e: BusinessError) => { /* ignore */ });
+      try {
+        srv.close().catch((_e: BusinessError) => { /* ignore */ });
+      } catch (_e) { /* ignore */ }
     }
     this.opts = null;
-    this.callbacks = null;
   }
 }

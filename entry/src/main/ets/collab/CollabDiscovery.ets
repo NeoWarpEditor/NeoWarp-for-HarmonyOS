@@ -10,6 +10,7 @@
 import { socket, connection } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { textDecode } from './CollabWire';
+import { toExactArrayBuffer } from './CollabTcpUtil';
 
 export interface DiscoveredRoom {
   id: string;
@@ -56,8 +57,10 @@ export async function getLanIPv4List(): Promise<string[]> {
     for (const net of nets) {
       try {
         const props: connection.ConnectionProperties = await connection.getConnectionProperties(net);
-        for (const link of props.linkAddresses) {
-          push(link.address.address);
+        if (props && props.linkAddresses) {
+          for (const link of props.linkAddresses) {
+            if (link && link.address) push(link.address.address);
+          }
         }
       } catch (_e) { /* 单个网络不可用忽略 */ }
     }
@@ -65,13 +68,40 @@ export async function getLanIPv4List(): Promise<string[]> {
   try {
     const def: connection.NetHandle = await connection.getDefaultNet();
     const props: connection.ConnectionProperties = await connection.getConnectionProperties(def);
-    for (const link of props.linkAddresses) {
-      push(link.address.address);
+    if (props && props.linkAddresses) {
+      for (const link of props.linkAddresses) {
+        if (link && link.address) push(link.address.address);
+      }
     }
   } catch (_e) { /* 无网络时忽略 */ }
 
   found.sort((a: string, b: string): number => isPrivateIpv4(b) - isPrivateIpv4(a));
   return found;
+}
+
+/** 从 ConnectionProperties.routes 提取默认/有效网关 IPv4（官方 RouteInfo.gateway / hasGateway 字段），用于优先探测与补充网段 */
+export async function getLanGatewayIPv4s(): Promise<string[]> {
+  const gateways: string[] = [];
+  const pushGw = (ip: string): void => {
+    if (!usableIpv4(ip) || ip.endsWith('.255')) return;
+    if (gateways.indexOf(ip) < 0) gateways.push(ip);
+  };
+  try {
+    const nets: connection.NetHandle[] = await connection.getAllNets();
+    for (const net of nets) {
+      try {
+        const props: connection.ConnectionProperties = await connection.getConnectionProperties(net);
+        if (props && props.routes) {
+          for (const r of props.routes) {
+            if (r && r.gateway && (r.hasGateway || r.isDefaultRoute)) {
+              pushGw(r.gateway.address);
+            }
+          }
+        }
+      } catch (_e) { /* 单个网络路由读取失败忽略 */ }
+    }
+  } catch (_e) { /* getAllNets 不可用 */ }
+  return gateways;
 }
 
 function findHeaderEnd(data: Uint8Array): number {
@@ -140,7 +170,7 @@ function probeOne(ip: string, port: number, timeoutMs: number): Promise<Discover
       if (settled) return;
       settled = true;
       if (timer >= 0) clearTimeout(timer);
-      try { sock.close(); } catch (_e) { /* 已关闭 */ }
+      try { sock.close().catch((_e: BusinessError) => { /* 已关闭 */ }); } catch (_e) { /* 已关闭 */ }
       resolve(room);
     };
 
@@ -185,13 +215,20 @@ function probeOne(ip: string, port: number, timeoutMs: number): Promise<Discover
     });
 
     const addr: socket.NetAddress = { address: ip, port: port };
-    const opts: socket.TCPConnectOptions = { address: addr };
+    const opts: socket.TCPConnectOptions = { address: addr, timeout: timeoutMs };
     sock.connect(opts).then((): void => {
       if (settled) return;
       const req: string = 'GET /discover HTTP/1.1\r\nHost: ' + ip + ':' + port + '\r\nConnection: close\r\n\r\n';
       const bytes: Uint8Array = new Uint8Array(req.length);
       for (let i = 0; i < req.length; i++) bytes[i] = req.charCodeAt(i);
-      sock.send({ data: bytes }).catch((_e: BusinessError) => { finish(null); });
+      // 官方 TCPSendOptions.data 为 string | ArrayBuffer：必须传 ArrayBuffer 而非 Uint8Array
+      const data: ArrayBuffer = toExactArrayBuffer(bytes);
+      try {
+        const sendOpts: socket.TCPSendOptions = { data: data };
+        sock.send(sendOpts).then((): void => { /* 已提交内核发送 */ }, (_e: BusinessError): void => { finish(null); });
+      } catch (_e) {
+        finish(null);
+      }
     }).catch((_e: BusinessError) => {
       finish(null);
     });
@@ -200,23 +237,28 @@ function probeOne(ip: string, port: number, timeoutMs: number): Promise<Discover
 
 /**
  * 扫描局域网内开启的协作房间。
- * - 扫描本机每个局域网 IPv4 所在 /24 网段（1..254，跳过本机自身地址）；
- * - 扫描端口为指定端口及顺延 3 个端口（覆盖主机端口占用自动顺延）；
- * - 高并发池（96）+ 单探测 600ms 超时 + 整轮 6.5s 上限，按 id 去重并排除本机自己的房间。
+ * - 扫描本机每个私有局域网 IPv4 所在 /24 网段（1..254），并纳入网关所在 /24（兼容跨网段/非 /24 掩码路由）；
+ * - 主端口优先整网段扫完，相邻端口 basePort+1..basePort+9 作为兼容补充在后扫描；
+ * - 网关地址优先插队，并发 48（避免 96+ 裸 socket 并发导致真机 netstack/ARP 拥塞），
+ *   单探测 1400ms 超时（官方 TCPConnectOptions.timeout 同步设置，覆盖 Wi-Fi ARP 慢解析）；
+ * - 总预算 12s（远小于桥接 invoke 30s 超时）：预算到期后只停止派发新任务，仍在途的探测正常收尾并保留结果，
+ *   不再因超时一刀切丢弃已收到的房间应答。
  */
 export async function scanLanRooms(port: number, ownRoomId: string): Promise<DiscoveredRoom[]> {
   const localIps: string[] = await getLanIPv4List();
+  const gateways: string[] = await getLanGatewayIPv4s();
   const prefixes: string[] = [];
-  for (const ip of localIps) {
+  const addPrefix = (ip: string): void => {
+    if (isPrivateIpv4(ip) === 0) return; // 只扫私有内网网段，避免对公网 IP 做扫描
     const parts: string[] = ip.split('.');
-    if (parts.length !== 4) continue;
-    if (isPrivateIpv4(ip) === 0) continue; // 只扫私有内网网段，避免对公网 IP 做扫描
+    if (parts.length !== 4) return;
     const p: string = parts[0] + '.' + parts[1] + '.' + parts[2];
     if (prefixes.indexOf(p) < 0) prefixes.push(p);
-  }
+  };
+  for (const ip of localIps) addPrefix(ip);
+  for (const gw of gateways) addPrefix(gw);
+
   const basePort: number = port > 0 && port <= 65535 ? port : 8080;
-  // 端口候选与 CollabServer 启动时的顺延规则（requested..requested+9）保持一致。
-  // 外层遍历端口保证主端口优先整网段扫完、最先出结果，顺延端口作为补充在后扫描。
   const ports: number[] = [basePort];
   for (let i = 1; i <= 9; i++) {
     if (basePort + i <= 65535) ports.push(basePort + i);
@@ -226,9 +268,17 @@ export async function scanLanRooms(port: number, ownRoomId: string): Promise<Dis
   const taskPort: number[] = [];
   for (const tp of ports) {
     for (const p of prefixes) {
+      // 每个 /24 内：网关地址优先探测，其余 1..254 顺序探测
+      for (const gw of gateways) {
+        if (gw.indexOf(p + '.') === 0) {
+          taskIp.push(gw);
+          taskPort.push(tp);
+        }
+      }
       for (let h = 1; h <= 254; h++) {
         const targetIp: string = p + '.' + h;
         // 不跳过本机 IP：同机可能还跑着桌面版或其他实例；自己的房间在收集阶段按 ownRoomId 排除
+        if (gateways.indexOf(targetIp) >= 0) continue;
         taskIp.push(targetIp);
         taskPort.push(tp);
       }
@@ -243,8 +293,8 @@ export async function scanLanRooms(port: number, ownRoomId: string): Promise<Dis
     while (!aborted) {
       const idx: number = cursor++;
       if (idx >= taskIp.length) return;
-      const room: DiscoveredRoom | null = await probeOne(taskIp[idx], taskPort[idx], 550);
-      if (aborted || room === null) continue;
+      const room: DiscoveredRoom | null = await probeOne(taskIp[idx], taskPort[idx], 1400);
+      if (room === null) continue;
       if (ownRoomId.length > 0 && room.id === ownRoomId) continue;
       if (!results.has(room.id)) {
         results.set(room.id, room);
@@ -252,17 +302,24 @@ export async function scanLanRooms(port: number, ownRoomId: string): Promise<Dis
     }
   };
 
-  const CONCURRENCY: number = 96;
+  const CONCURRENCY: number = 48;
   const workers: Promise<void>[] = [];
   for (let i = 0; i < CONCURRENCY; i++) {
     workers.push(worker());
   }
 
-  await Promise.race([
-    Promise.all(workers),
-    new Promise<void>((resolve) => { setTimeout((): void => { resolve(); }, 6500); })
-  ]);
+  let budgetTimer: number = -1;
+  const budgetPromise: Promise<void> = new Promise<void>((resolve) => {
+    budgetTimer = setTimeout((): void => {
+      aborted = true;
+      resolve();
+    }, 12000);
+  });
+  await Promise.race([Promise.all(workers), budgetPromise]);
   aborted = true;
+  if (budgetTimer >= 0) clearTimeout(budgetTimer);
+  // 等待在途探测按自身超时收尾（最多再 ~1.4s），确保超时边界前发出的响应不丢失
+  await Promise.all(workers);
 
   const out: DiscoveredRoom[] = [];
   results.forEach((v: DiscoveredRoom) => { out.push(v); });

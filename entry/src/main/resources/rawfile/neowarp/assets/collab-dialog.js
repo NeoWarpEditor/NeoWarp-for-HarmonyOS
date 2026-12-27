@@ -187,7 +187,14 @@
     currentMode = nextMode;
     lastMode = nextMode;
     layer.classList.add('show');
-    // 协作进行中收起后再打开：复用同一个 iframe，聊天页与会话状态原样保留
+    // 协作进行中收起后再打开：复用同一个 iframe，聊天页与会话状态原样保留；
+    // 若上一次会话已结束/退出（收到 left / collaboration-ended），则重新加载干净的设置页，
+    // 避免残留「协作已结束」弹窗或被禁用的退出按钮。
+    if (frame && frame.dataset.nwCollabLoaded && frame.dataset.nwSessionEnded === '1') {
+      delete frame.dataset.nwSessionEnded;
+      try { frame.src = 'about:blank'; } catch (_e) { /* 忽略 */ }
+      delete frame.dataset.nwCollabLoaded;
+    }
     if (frame && !frame.dataset.nwCollabLoaded) {
       try {
         frame.src = resolveCollabUrl(nextMode);
@@ -254,6 +261,13 @@
   if (NW.rpc && typeof NW.rpc.on === 'function') {
     FORWARD_EVENTS.forEach(function (ev) {
       NW.rpc.on('collab', ev, function (data) {
+        if (ev === 'left' || ev === 'collaboration-ended') {
+          if (frame) frame.dataset.nwSessionEnded = '1';
+          if (ev === 'left' && data && data.reason === 'left' && layer && layer.classList.contains('show')) {
+            // 用户主动退出时 iframe 会自行 closeWindow；非嵌入窗口场景仅收起不残留弹窗
+            setTimeout(function () { if (frame) frame.dataset.nwSessionEnded = '1'; }, 300);
+          }
+        }
         forwardToFrame('collab', ev, data);
       });
     });
@@ -273,6 +287,13 @@
     ep.openCollaborationJoin = function () {
       showDialog('join');
       return Promise.resolve(true);
+    };
+    ep.openCollaborationChat = function () {
+      showDialog(currentMode || lastMode);
+      return Promise.resolve(true);
+    };
+    global.__nwOpenCollabDialog = function (mode) {
+      showDialog(mode || currentMode || lastMode);
     };
   }
   patchEditorPreload();
@@ -314,13 +335,13 @@
     var st = document.createElement('style');
     st.id = 'nw-collab-active-btn-style';
     st.textContent = [
-      '.nw-collab-active-btn{display:inline-flex;align-items:center !important;gap:6px !important;',
-      '.nw-collab-active-btn[hidden]{display:none !important;}',
+      '.nw-collab-active-btn{display:inline-flex;align-items:center;gap:6px !important;',
       'height:26px !important;margin-right:4px !important;padding:0 10px !important;border-radius:6px !important;',
       'border:1px solid rgba(0,122,255,0.28) !important;background:rgba(0,122,255,0.08) !important;',
       'color:#007aff !important;font-size:12.5px !important;font-weight:500 !important;line-height:1 !important;',
       'cursor:pointer !important;user-select:none !important;-webkit-user-select:none !important;white-space:nowrap !important;',
       'font-family:inherit !important;vertical-align:middle !important;flex:0 0 auto !important;}',
+      '.nw-collab-active-btn[hidden]{display:none !important;}',
       '.nw-collab-active-btn:hover{background:rgba(0,122,255,0.15) !important;}',
       '.nw-collab-active-btn:active{transform:scale(0.97) !important;}',
       '.nw-collab-active-btn i{display:block !important;width:6px !important;height:6px !important;border-radius:50% !important;',
@@ -388,6 +409,9 @@
           try { res = JSON.parse(res); } catch (_e) { res = null; }
         }
         var running = !!(res && (res.running === true || res.data === true));
+        if (running && res && (res.role === 'host' || res.role === 'participant')) {
+          lastMode = res.role === 'host' ? 'host' : 'join';
+        }
         setActiveBtnVisible(running);
         if (typeof done === 'function') done(running);
       }, function () {
@@ -418,13 +442,13 @@
     var st = document.createElement('style');
     st.id = 'nw-ai-resume-btn-style';
     st.textContent = [
-      '.nw-ai-resume-btn{display:inline-flex;align-items:center !important;',
-      '.nw-ai-resume-btn[hidden]{display:none !important;}',
+      '.nw-ai-resume-btn{display:inline-flex;align-items:center;gap:6px !important;',
       'height:26px !important;margin-right:4px !important;padding:0 10px !important;border-radius:6px !important;',
       'border:1px solid rgba(0,122,255,0.28) !important;background:rgba(0,122,255,0.08) !important;',
       'color:#007aff !important;font-size:12.5px !important;font-weight:500 !important;line-height:1 !important;',
       'cursor:pointer !important;user-select:none !important;-webkit-user-select:none !important;white-space:nowrap !important;',
       'font-family:inherit !important;vertical-align:middle !important;flex:0 0 auto !important;}',
+      '.nw-ai-resume-btn[hidden]{display:none !important;}',
       '.nw-ai-resume-btn:hover{background:rgba(0,122,255,0.15) !important;}',
       '.nw-ai-resume-btn:active{transform:scale(0.97) !important;}'
     ].join('');

@@ -23,10 +23,11 @@ import {
   hmacSha256, pbkdf2Sha256, concatBytes
 } from './CollabCrypto';
 import { isPlainObject } from './CollabPolicy';
+import { toExactArrayBuffer, applyTcpClientOptions, TcpSendQueue } from './CollabTcpUtil';
 
 const PREAUTH_BUFFER: number = 16 * 1024;
 const AUTH_BUFFER: number = 64 * 1024 * 1024;
-const CONNECT_AUTH_TIMEOUT_MS: number = 10000;
+const CONNECT_AUTH_TIMEOUT_MS: number = 15000;
 const PING_INTERVAL_MS: number = 25000;
 const PONG_TIMEOUT_MS: number = 70000;
 
@@ -65,6 +66,8 @@ export class CollabClient {
   private challengeProcessed: boolean = false;
   private sessionKey: Uint8Array | null = null;
   private resolveJoin: ((error: string) => void) | null = null;
+  private sendQueue: TcpSendQueue = new TcpSendQueue();
+  private msgChain: Promise<void> = Promise.resolve();
 
   /**
    * 连接并完成认证。
@@ -76,6 +79,7 @@ export class CollabClient {
     this.cb = cb;
     this.queue.clear();
     this.sock = socket.constructTCPSocketInstance();
+    const sockRef: socket.TCPSocket = this.sock;
     this.bindEvents(this.sock);
     return new Promise<string>((resolve) => {
       this.resolveJoin = resolve;
@@ -83,9 +87,11 @@ export class CollabClient {
         if (!this.authenticated) this.settleJoin('连接主机超时');
       }, CONNECT_AUTH_TIMEOUT_MS);
       const addr: socket.NetAddress = { address: opts.ip, port: opts.port };
-      const connectOpts: socket.TCPConnectOptions = { address: addr };
+      const connectOpts: socket.TCPConnectOptions = { address: addr, timeout: 10000 };
       this.sock!.connect(connectOpts).then(() => {
         if (this.disposed) return;
+        // 官方要求 connect 成功后设置 TCPNoDelay 等 ExtraOptions
+        applyTcpClientOptions(sockRef);
         const key: string = base64Encode(randomBytes(16));
         this.expectedAccept = wsAccept(key);
         const req: string =
@@ -202,7 +208,10 @@ export class CollabClient {
         this.handleDisconnect('主机已断开连接');
       } else if (frame.opcode === OPCODE_TEXT) {
         const text: string = textDecode(frame.payload);
-        this.handleText(text).catch((_e: Object) => { /* 输入异常隔离 */ });
+        // 严格按帧顺序串行处理：防止 auth-challenge 的 await PBKDF2 期间后续帧乱序处理
+        this.msgChain = this.msgChain.then((): Promise<void> => {
+          return this.handleText(text);
+        }).catch((_e: Object) => { /* 输入异常隔离 */ });
       }
     }
   }
@@ -379,14 +388,15 @@ export class CollabClient {
 
   sendProject(project: string): void {
     if (!this.authenticated) return;
-    let value: Object;
+    // 与安卓 JoinClient.sendProjectUpdate 一致：project 直接携带原始载荷 JSON 字符串（服务端兼容字符串与对象）
+    let wire: Object = project;
     try {
-      value = JSON.parse(project) as Object;
+      JSON.parse(project);
     } catch (_e) {
       const wrapper: Record<string, Object> = { 'format': 'json', 'data': project };
-      value = wrapper;
+      wire = wrapper;
     }
-    const msg: Record<string, Object> = { 'type': 'project-update', 'project': value };
+    const msg: Record<string, Object> = { 'type': 'project-update', 'project': wire };
     this.sendJsonSigned(msg);
   }
 
@@ -417,9 +427,14 @@ export class CollabClient {
 
   private sendRaw(bytes: Uint8Array): void {
     const sock: socket.TCPSocket | null = this.sock;
-    if (sock === null) return;
-    const options: socket.TCPSendOptions = { data: bytes };
-    sock.send(options).catch((_e: BusinessError) => { /* 连接断开 */ });
+    if (sock === null || this.disposed) return;
+    // 官方 TCPSendOptions.data 只接受 string | ArrayBuffer；串行队列保证 WS 帧字节流顺序
+    const data: ArrayBuffer = toExactArrayBuffer(bytes);
+    const options: socket.TCPSendOptions = { data: data };
+    this.sendQueue.enqueue((): Promise<void> => {
+      if (this.disposed) return Promise.resolve();
+      return sock.send(options);
+    });
   }
 
   private startPing(): void {

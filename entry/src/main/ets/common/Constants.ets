@@ -157,6 +157,7 @@ export const ALLOWED_BRIDGE_METHODS: string[] = [
   'collab.getOnlineCount', 'collab.pushProject', 'collab.sendChat', 'collab.isRunning',
   'collab.getLocalIP', 'collab.discover',
   'collab.join', 'collab.leave', 'collab.sendProject',
+  'collab.editorSubscribed', 'collab.getSession',
   // 多设备协同「接续」（协议 v1：本机收发 + 扫码客户端）
   'handoff.startSession', 'handoff.stopSession', 'handoff.restartSession', 'handoff.info',
   'handoff.scanAndSend', 'handoff.scanAndReceive', 'handoff.cancelClient',

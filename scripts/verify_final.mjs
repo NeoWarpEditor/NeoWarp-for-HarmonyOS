@@ -510,10 +510,12 @@ add('修复④：扩展编辑器与 AI 面板中文化',
   fs.readFileSync(`${RW}/assets/shims/extension-editor.js`, 'utf8').includes('withLocale.locale = resolveLocale()') &&
   fs.readFileSync(`${RW}/assets/shims/ai-panel.js`, 'utf8').includes('popoutApplyEdit'),
   'buildInitial/popoutAi 注入 locale，AI 弹窗默认中文');
-// 5) 协作：端口候选 fallback + 恢复上游 UI + CollaborationPreload shim
-add('修复⑤：协作端口候选 fallback',
-  collabArkts.includes('candidates') && collabArkts.includes('opts.port = candidates[i]'),
-  '8080 被占用时顺延');
+// 5) 协作：通配监听所有网卡 + 端口不静默顺延（对齐安卓 Host / 单端口发现）+ 恢复上游 UI + CollaborationPreload shim
+add('修复⑤：协作服务端绑定 0.0.0.0 且端口不静默顺延',
+  collabArkts.includes("const bindIp: string = '0.0.0.0'") &&
+  collabArkts.includes('srv.listen(addr)') &&
+  !collabArkts.includes('opts.port = candidates[i]'),
+  '绑定全部 IPv4 网卡；端口被占用时明确报错由用户更换，避免顺延端口搜不到');
 add('修复⑤：恢复上游协作 UI（含深色）',
   fs.existsSync(`${RW}/collaboration/collaboration.css`) &&
   fs.readFileSync(`${RW}/collaboration/collaboration.css`, 'utf8').includes('[data-theme="dark"]') &&
@@ -1865,8 +1867,8 @@ add('0.0.52②：接通上游工程编号链路（GUI ensureProjectId + reportNe
 
 const appVerMatch = app52.match(/"versionName":\s*"([^"]+)"/);
 const curVer = appVerMatch ? appVerMatch[1] : '';
-add('版本三处同步（0.0.5 / versionCode 5）+ 资源清单哈希一致',
-  curVer === '0.0.5' && app52.includes('"versionCode": 5') &&
+add('版本三处同步（0.0.6 / versionCode 6）+ 资源清单哈希一致',
+  curVer === '0.0.6' && app52.includes('"versionCode": 6') &&
   fs.readFileSync(`${PROJ}/entry/src/main/ets/entryability/EntryAbility.ets`, 'utf8').includes("'" + curVer + "'") &&
   fs.readFileSync(`${RW}/assets/nw-core.js`, 'utf8').includes('window.NW_VERSION = "' + curVer + '"') &&
   ['assets/nw-core.js', 'assets/shims/editor.js', 'assets/shims/ai-assistant.js', 'ai/ai-assistant.html'].every(f =>
@@ -1881,13 +1883,17 @@ const edCollab = fs.readFileSync(`${RW}/assets/shims/editor.js`, 'utf8');
 const lanCollab = fs.readFileSync(`${RW}/assets/collab-lan.js`, 'utf8');
 const shimCollab = fs.readFileSync(`${RW}/assets/shims/collaboration.js`, 'utf8');
 
-add('协作修复①：原生 TCP GET /discover 真实扫描局域网 + 网卡遍历绑定正确局域网 IP',
-  cdSrc.includes("sock.send({ data: bytes })") && cdSrc.includes('GET /discover HTTP/1.1') &&
+add('协作修复①：原生 TCP GET /discover 真实扫描局域网 + 通配监听全网卡并展示可达局域网 IP',
+  cdSrc.includes('toExactArrayBuffer(bytes)') && cdSrc.includes('sock.send(sendOpts)') &&
+  !cdSrc.includes('sock.send({ data: bytes })') &&
+  cdSrc.includes('GET /discover HTTP/1.1') &&
   cdSrc.includes('connection.getAllNets()') && cdSrc.includes('scanLanRooms(port: number, ownRoomId: string)') &&
   cdSrc.includes('room.id === ownRoomId') &&
   csSrc2.includes('await getLanIPv4List()') &&
+  csSrc2.includes("const bindIp: string = '0.0.0.0'") &&
+  csSrc2.includes('this.advertisedIp = await getLanIPv4()') &&
   nsCollab.includes('const rooms: DiscoveredRoom[] = await scanLanRooms(port, ownId);'),
-  '原生扫描替代只返回本机房间的伪发现；排除自己的房间避免加入自己关掉服务端；优先绑定 Wi-Fi 私网 IP');
+  '原生扫描替代只返回本机房间的伪发现；排除自己的房间避免加入自己关掉服务端；0.0.0.0 监听所有网卡、getInfo 返回首选局域网 IP');
 
 add('协作修复②：编辑器 GUI 回调接通 + 工程载荷三种形态与 from 透传 + 主机聊天回显 + 去重',
   edCollab.includes('NW.editorCallbacks = callbacks;') &&
@@ -1897,6 +1903,78 @@ add('协作修复②：编辑器 GUI 回调接通 + 工程载荷三种形态与 
   shimCollab.includes("fire('clientJoin', d);") &&
   !shimCollab.includes("fire('memberJoined', d);"),
   'GUI 能收到 isCollaborating/onlineCount；工程载荷不丢失 from 不重复导出；加入提示不重复');
+
+/* ================= 本轮协作修复：TCP ArrayBuffer/端口核对/串行队列 + 左侧提示 + 事件补投 ================= */
+const tcpUtilSrc = fs.readFileSync(`${PROJ}/entry/src/main/ets/collab/CollabTcpUtil.ets`, 'utf8');
+const clientSrcCollab = fs.readFileSync(`${PROJ}/entry/src/main/ets/collab/CollabClient.ets`, 'utf8');
+const wbSrcCollab = fs.readFileSync(`${PROJ}/entry/src/main/ets/common/WindowBus.ets`, 'utf8');
+const subWinSrcCollab = fs.readFileSync(`${PROJ}/entry/src/main/ets/pages/SubWindow.ets`, 'utf8');
+const subWinMgrSrcCollab = fs.readFileSync(`${PROJ}/entry/src/main/ets/window/SubWindowManager.ets`, 'utf8');
+const constSrcCollab = fs.readFileSync(`${PROJ}/entry/src/main/ets/common/Constants.ets`, 'utf8');
+const guiBundleSrc = fs.readFileSync(`${RW}/gui/index.js`, 'utf8');
+const mfCollab = JSON.parse(fs.readFileSync(`${RW}/asset-manifest.json`, 'utf8'));
+
+add('协作修复③：真机 TCP 发送用精确 ArrayBuffer、串行队列与 ExtraOptions、listen 后核对实际端口',
+  tcpUtilSrc.includes('export function toExactArrayBuffer(bytes: Uint8Array): ArrayBuffer') &&
+  tcpUtilSrc.includes('out.set(bytes, 0);') &&
+  tcpUtilSrc.includes('TCPNoDelay: true') &&
+  tcpUtilSrc.includes('export class TcpSendQueue') &&
+  csSrc2.includes('await srv.getLocalAddress()') &&
+  csSrc2.includes('if (actualPort !== requested)') &&
+  csSrc2.includes('applyTcpServerOptions(srv)') &&
+  csSrc2.includes('client.sendQueue.enqueue') &&
+  csSrc2.includes('client.msgChain = client.msgChain.then') &&
+  csSrc2.includes('this.closeAfterFlush(client)') &&
+  clientSrcCollab.includes('applyTcpClientOptions(sockRef)') &&
+  clientSrcCollab.includes('this.sendQueue.enqueue') &&
+  clientSrcCollab.includes('this.msgChain = this.msgChain.then') &&
+  clientSrcCollab.includes("let wire: Object = project;") &&
+  cdSrc.includes('getLanGatewayIPv4s') &&
+  !csSrc2.includes('{ data: bytes }') &&
+  !clientSrcCollab.includes('{ data: bytes }'),
+  '符合 Network Kit TCPSendOptions.data(string|ArrayBuffer)、connect/listen 后 setExtraOptions、getLocalAddress 语义');
+
+add('协作修复④：原生会话缓存与补投、先挂 collabClient 再 join、按原生真实会话路由与 WindowBus 身份注销',
+  constSrcCollab.includes("'collab.editorSubscribed', 'collab.getSession'") &&
+  nsCollab.includes("case 'collab.editorSubscribed': return this.collabEditorSubscribed();") &&
+  nsCollab.includes("case 'collab.getSession': return this.collabGetSession();") &&
+  nsCollab.includes("this.emitCollab(this.collabBaselineEvent, this.collabBaselineData);") &&
+  nsCollab.includes('private collabEventSeq: number = 0;') &&
+  nsCollab.indexOf('this.collabClient = client;') < nsCollab.indexOf('await client.join(opts, this.clientCallbacks(client, epoch))') &&
+  nsCollab.includes("info['members'] = srv.getMembers();") &&
+  nsCollab.includes('if (epoch !== self.collabEpoch || self.collabClient !== client) return;') &&
+  wbSrcCollab.includes('unregister(id: string, controller: webview.WebviewController | null = null): void') &&
+  wbSrcCollab.includes('this.controllers.get(id) !== controller') &&
+  subWinSrcCollab.includes('WindowBus.get().unregister(this.busId, this.controller);') &&
+  subWinMgrSrcCollab.includes('WindowBus.get().unregister(key, controller);'),
+  '事件不丢不乱序、不误删新窗口 controller、不串旧会话');
+
+add('协作修复⑤：仅保留左侧「协作中」药丸（右侧大标签删除、CSS 闭合修复、点击恢复聊天弹窗）',
+  !guiBundleSrc.includes('pN.collabStatus') &&
+  !guiBundleSrc.includes('协作中-管理员-在线人数') &&
+  !guiBundleSrc.includes('协作中-参与者') &&
+  dlg47.includes('.nw-collab-active-btn[hidden]{display:none !important;}') &&
+  !dlg47.includes('.nw-collab-active-btn{display:inline-flex !important;') &&
+  dlg47.includes('.nw-collab-active-btn{display:inline-flex;align-items:center;gap:6px !important;') &&
+  dlg47.includes("ep.openCollaborationChat = function ()") &&
+  edCollab.includes('openCollaborationChat: () => {') &&
+  lanCollab.includes('if (this.mode !== ') === false,
+  '右侧/菜单内 collabStatus 大标签移除；左侧 nw-collab-active-btn 样式合法且可点击恢复会话');
+
+add('协作修复⑥：Web 侧首包缓存补投、seq 去重、editorSubscribed 握手与协作弹窗会话恢复 + 清单哈希',
+  edCollab.includes('notifyNativeCollabSubscribed') &&
+  edCollab.includes("global.NWHarmony.invoke('collab', 'editorSubscribed', {})") &&
+  edCollab.includes('lastUpdateSeq') &&
+  edCollab.includes('pendingReqs') &&
+  edCollab.includes('stateReadyForProject') &&
+  edCollab.includes('__nwCollabStateCommitted') &&
+  guiBundleSrc.includes('__nwCollabStateCommitted') &&
+  shimCollab.includes("invoke('getSession', {})") &&
+  shimCollab.includes('nwwin=collaboration-(host|join)') &&
+  lanCollab.includes('info.members && info.members.length') &&
+  ['assets/collab-dialog.js', 'assets/collab-lan.js', 'assets/shims/editor.js', 'assets/shims/collaboration.js', 'gui/index.js'].every(f =>
+    mfCollab.files[f] === crypto.createHash('sha256').update(fs.readFileSync(`${RW}/${f}`)).digest('hex')),
+  'GUI 晚挂载/状态延迟提交不丢首包且只应用一次；重开弹窗恢复原会话聊天页；清单 SHA-256 一致');
 // 工具链版本
 const env = { ...process.env, PATH: `${CLI}/bin:${process.env.JAVA_HOME || ''}/bin:${process.env.PATH}` };
 const hvigorV = sh('hvigorw', ['-v']).trim().split('\n').slice(-1)[0];

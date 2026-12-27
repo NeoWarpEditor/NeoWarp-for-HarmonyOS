@@ -124,25 +124,21 @@
   }
 
   /* host：开房间（协议 v3 服务端，密码 8-128 字符） */
-  collab.openHost = function (options) {
-    var self = this;
-    if (this.mode) { toast('已处于协作会话中'); return Promise.resolve(false); }
-    if (!native.available()) { toast('当前设备不支持协作'); return Promise.resolve(false); }
-    var nickname = (options && options.nickname) || this.nickname || '主机';
+  function doStartHost(self, opts, nickname) {
     return native.startHost({
-      password: (options && options.password) || '',
-      port: (options && options.port) || 8080,
-      permissions: JSON.stringify(this.defaultPermissions || {}),
+      password: (opts && opts.password) || '',
+      port: (opts && opts.port) || 8080,
+      permissions: JSON.stringify(self.defaultPermissions || {}),
       hostName: nickname,
-      hostAvatar: this.avatar || '🏠'
+      hostAvatar: self.avatar || '🏠'
     }).then(function (result) {
-      if (!result || result.ok === false) { toast('创建房间失败'); return false; }
+      if (!result || result.ok === false) { toast((result && result.error) || '创建房间失败'); return false; }
       self.mode = 'host';
       self.nickname = nickname;
       self.room = result.id;
-      self.roster = [{ name: nickname, avatar: self.avatar || '🏠', role: 'host' }];
+      self.roster = (result.members && result.members.length) ? result.members : [{ name: nickname, avatar: self.avatar || '🏠', role: 'host' }];
       self.state = {
-        isCollaborating: true, role: 'host', onlineCount: 1,
+        isCollaborating: true, role: 'host', onlineCount: result.onlineCount || self.roster.length || 1,
         permissions: mergePermissions(result.permissions)
       };
       pushState();
@@ -151,24 +147,40 @@
       toast(cleanError(e) || '创建房间失败');
       return false;
     });
+  }
+
+  collab.openHost = function (options) {
+    var self = this;
+    if (!native.available()) { toast('当前设备不支持协作'); return Promise.resolve(false); }
+    var nickname = (options && options.nickname) || this.nickname || '主机';
+    // 以原生 isRunning 为准清理陈旧 Web 状态（避免上次异常断开后 this.mode 卡死导致无法重开）
+    return native.isRunning().then(function (st) {
+      if (st && st.running === true) { toast('已处于协作会话中'); return false; }
+      return doStartHost(self, options, nickname);
+    }, function () { return doStartHost(self, options, nickname); });
   };
 
   /* join：加入房间（认证成功后才 resolve） */
   collab.joinRoom = function (ip, port, nickname, password) {
     var self = this;
-    if (this.mode) { toast('已处于协作会话中'); return Promise.resolve(false); }
     if (!native.available()) { toast('当前设备不支持协作'); return Promise.resolve(false); }
-    return native.join({
-      ip: ip, port: port || 8080, password: password || '',
-      nickname: nickname || this.nickname || '协作者', avatar: this.avatar || '🙂'
-    }).then(function (result) {
-      if (!result || result.joined !== true) { toast('连接主机失败'); return false; }
-      // 协作状态由原生 joined 事件统一写入（含成员与权限）
-      return true;
-    }, function (e) {
-      toast(cleanError(e) || '连接主机失败');
-      return false;
-    });
+    function doJoin() {
+      return native.join({
+        ip: ip, port: port || 8080, password: password || '',
+        nickname: nickname || self.nickname || '协作者', avatar: self.avatar || '🙂'
+      }).then(function (result) {
+        if (!result || result.joined !== true) { toast('连接主机失败'); return false; }
+        // 协作状态由原生 joined 事件统一写入（含成员与权限）
+        return true;
+      }, function (e) {
+        toast(cleanError(e) || '连接主机失败');
+        return false;
+      });
+    }
+    return native.isRunning().then(function (st) {
+      if (st && st.running === true) { toast('已处于协作会话中'); return false; }
+      return doJoin();
+    }, function () { return doJoin(); });
   };
 
   /* openJoin：兼容旧调用（弹房间输入由协作窗口负责，这里直接返回） */
@@ -176,21 +188,24 @@
     return Promise.resolve(true);
   };
 
-  /* 主机导出项目 → 推给对端（协议 v3：服务端解码校验并刷新权威状态） */
+  /* 主机导出项目 → 推给对端（协议 v3：服务端解码校验并刷新权威状态）。
+     不依赖 Web this.mode 是否已刷新（原生按真实会话路由），仅在明确非 host 且非原生会话时由原生返回错误。 */
   collab.deliverProjectJSON = function (json, target) {
-    if (this.mode !== 'host') return;
     var str = typeof json === 'string' ? json : JSON.stringify(json);
     native.pushProject(str, target || '').catch(function (e) {
-      toast('项目同步失败：' + (cleanError(e) || '未知错误'));
+      var msg = cleanError(e);
+      if (!msg || msg.indexOf('not hosting') >= 0 || msg.indexOf('未在主持') >= 0 || msg.indexOf('not joined') >= 0) return;
+      toast('项目同步失败：' + msg);
     });
   };
 
   /* 参与者本地改动 → 回传主机（signed project-update） */
   collab.sendProjectUpdate = function (json) {
-    if (this.mode !== 'participant') return;
     var str = typeof json === 'string' ? json : JSON.stringify(json);
     native.sendProject(str).catch(function (e) {
-      toast('项目同步失败：' + (cleanError(e) || '未知错误'));
+      var msg = cleanError(e);
+      if (!msg || msg.indexOf('not joined') >= 0 || msg.indexOf('not hosting') >= 0 || msg.indexOf('未在') >= 0) return;
+      toast('项目同步失败：' + msg);
     });
   };
 
@@ -200,13 +215,16 @@
   };
 
   collab.end = function () {
+    selfEndMark = Date.now();
     native.endHost().catch(function () {});
     toast('协作已结束');
     resetState();
   };
 
   collab.leave = function () {
+    selfEndMark = Date.now();
     native.leave().catch(function () {});
+    toast('已退出协作');
     resetState();
   };
 
@@ -396,6 +414,7 @@
 
 
   /* ---------------- 订阅原生协作事件（协议 v3 类型化推送） ---------------- */
+  var selfEndMark = 0;
   function installEventBridge() {
     if (!NW.rpc || typeof NW.rpc.on !== 'function') return;
 
@@ -405,11 +424,11 @@
       collab.mode = 'host';
       collab.room = info.id || null;
       collab.nickname = info.hostName || collab.nickname || '主机';
-      collab.roster = [{ name: info.hostName || '主机', avatar: info.hostAvatar || '🏠', role: 'host' }];
+      collab.roster = (info.members && info.members.length) ? info.members : [{ name: info.hostName || '主机', avatar: info.hostAvatar || '🏠', role: 'host' }];
       collab.state = {
         isCollaborating: true,
         role: 'host',
-        onlineCount: info.onlineCount || 1,
+        onlineCount: info.onlineCount || collab.roster.length || 1,
         permissions: mergePermissions(info.permissions)
       };
       pushState();
@@ -455,15 +474,17 @@
     // callbacks.collabRequestProjectJSON），这里不再重复订阅，避免一次请求导出/推送两份工程。
 
     NW.rpc.on('collab', 'collaboration-ended', function () {
-      toast('房主已结束协作');
+      var isOwnHost = collab.mode === 'host' || (collab.state && collab.state.role === 'host');
+      var selfEnd = isOwnHost || Date.now() - selfEndMark < 3000;
+      if (!selfEnd) toast('房主已结束协作');
       dispatchCallbacks('collaborationEnded', {});
       resetState();
     });
 
     NW.rpc.on('collab', 'left', function (d) {
       var reason = (d && d.reason) || '';
-      if (reason === 'left') toast('已退出协作');
-      else toast('协作连接已断开：' + (reason || '未知'));
+      var selfEnd = reason === 'left' || Date.now() - selfEndMark < 3000;
+      if (!selfEnd) toast('协作连接已断开：' + (reason || '未知'));
       dispatchCallbacks('collaborationEnded', {});
       resetState();
     });

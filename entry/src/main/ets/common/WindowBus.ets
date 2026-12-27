@@ -23,7 +23,11 @@ export class WindowBus {
     this.controllers.set(id, controller);
   }
 
-  unregister(id: string): void {
+  /** 注销窗口；传入 controller 时仅当仍是当前注册的实例才删除，避免旧页面晚销毁误删新页面 */
+  unregister(id: string, controller: webview.WebviewController | null = null): void {
+    if (controller !== null && this.controllers.get(id) !== controller) {
+      return;
+    }
     this.controllers.delete(id);
   }
 
