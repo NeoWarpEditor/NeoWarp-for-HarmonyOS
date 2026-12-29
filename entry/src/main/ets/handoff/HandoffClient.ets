@@ -286,7 +286,7 @@ export class HandoffClient {
 
     // 3. 分片上传（断点续传：起点用服务器报告的 receivedBytes）
     let offset: number = current.receivedBytes > 0 ? current.receivedBytes : 0;
-    const file = fs.openSync(filePath, fs.OpenMode.READ_ONLY);
+    const file: fs.File = await fs.open(filePath, fs.OpenMode.READ_ONLY);
     try {
       while (offset < size) {
         if (this.cancelled || sink.onCancelled()) {
@@ -296,7 +296,16 @@ export class HandoffClient {
         }
         const take: number = Math.min(UPLOAD_CHUNK_BYTES, size - offset);
         const buf: ArrayBuffer = new ArrayBuffer(take);
-        fs.readSync(file.fd, buf, { offset: offset, length: take });
+        const bytesRead: number = await fs.read(file.fd, buf, { offset: offset, length: take });
+        if (this.cancelled || sink.onCancelled()) {
+          await this.cancelOffer(baseUrl, token, current.id);
+          failed.error = '已取消';
+          return failed;
+        }
+        if (bytesRead !== take) {
+          failed.error = '无法读取文件';
+          return failed;
+        }
         const end: number = offset + take - 1;
         const upload = await this.uploadChunk(baseUrl, token, current.id, buf, offset, end, size, sha);
         if (upload.completed) {
@@ -317,7 +326,7 @@ export class HandoffClient {
       }
     } finally {
       try {
-        fs.closeSync(file);
+        await fs.close(file);
       } catch (_ignored) { /* no-op */ }
     }
     // 整个循环结束意味着 offset === size 但最后一片没报 completed：
