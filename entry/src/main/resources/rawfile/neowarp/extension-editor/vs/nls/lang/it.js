@@ -1,6 +1,6 @@
 /*!-----------------------------------------------------------
  * Copyright (c) Microsoft Corporation. All rights reserved.
- * Version: 0.56.0(13f0c872dcf352815cc28d92dfff496c9839ea5c)
+ * Version: (13f0c872dcf352815cc28d92dfff496c9839ea5c)
  * Released under the MIT license
  * https://github.com/microsoft/vscode/blob/main/LICENSE.txt
  *-----------------------------------------------------------*/

@@ -1,4 +1,5 @@
 /**
+*
  * 真实子窗口管理器
  *
  * 对应 Windows 版 src-main/windows/*.js 里的每个 BrowserWindow：
@@ -52,7 +53,7 @@ export class SubWindowManager implements WindowHost {
   // 用 router 页面栈返回，而非 OS 子窗口（后者在非 2in1 形态无系统装饰三键，
   // 无法关闭/移动，实测不可用）。键为 router 压栈时的窗口 key。
   private pageStack: string[] = [];
-  // 页面模式路由必须使用与主窗口绑定的 UIContext.getRouter()。
+  // 页面模式路由必须使用与主窗口绑定的 UIContext.getRouter。
   // 全局 router 在异步桥接回调（非组件上下文）中调用可能静默失败，
   // 这正是「平板上点新建窗口/编辑器没反应」的根因之一。
   private uiRouter: Router | null = null;
@@ -62,7 +63,7 @@ export class SubWindowManager implements WindowHost {
   private pageQueue: SubWindowConfig[] = [];
   private pagePushing: boolean = false;
   // 已交给 pushUrl、等待新页面 aboutToAppear 取走的配置（按压栈顺序）。
-  // 【0.0.37】页面配置不再依赖 router.getParams()：多次跳转同一页面时 getParams
+  // 页面配置不再依赖 router.getParams：多次跳转同一页面时 getParams
   // 可能拿到上一次残留参数（第二次压栈会显示成上一页），改由原生按顺序直接下发。
   private pageHandoff: SubWindowConfig[] = [];
   // 当前存活页面/窗口的配置，用于同 key 重开时比较 URL 是否变化（如协作参数）
@@ -79,6 +80,8 @@ export class SubWindowManager implements WindowHost {
   private aiOverlayHost: ((visible: boolean) => void) | null = null;
   private aiOverlayCreated: boolean = false;
   private aiOverlayOpen: boolean = false;
+  /** AI 页面上报的任务运行状态（编辑器「AI」按钮仅在任务运行时显示） */
+  private aiTaskRunning: boolean = false;
 
   private constructor() {}
 
@@ -102,6 +105,7 @@ export class SubWindowManager implements WindowHost {
     if (host === null) {
       this.aiOverlayCreated = false;
       this.aiOverlayOpen = false;
+      this.aiTaskRunning = false;
       WindowBus.get().unregister('ai-assistant');
     }
   }
@@ -109,6 +113,25 @@ export class SubWindowManager implements WindowHost {
   /** AI 会话实例是否仍在（隐藏但存活也算），供编辑器「AI」按钮显示判断 */
   isAiAlive(): boolean {
     return this.aiOverlayCreated;
+  }
+
+/**
+  *
+ * AI 页面上报任务运行状态：缓存并广播给所有窗口，
+ * 编辑器「AI」按钮据此即时显隐（仅任务运行时显示，无任务不显示）。
+ */
+  setAiTaskRunning(running: boolean): void {
+    if (this.aiTaskRunning === running) return;
+    this.aiTaskRunning = running;
+    WindowBus.get().broadcast(
+      'if (window.NWHarmony && window.NWHarmony.onAiTaskRunning) {' +
+      'window.NWHarmony.onAiTaskRunning(' + (running ? 'true' : 'false') + ');' +
+      '}');
+  }
+
+  /** AI 是否有任务运行中（AI 覆盖层已销毁时恒为 false） */
+  isAiTaskRunning(): boolean {
+    return this.aiOverlayCreated && this.aiTaskRunning;
   }
 
   /** 页面组件注册返回条颜色 setter；页面销毁时注销 */
@@ -128,10 +151,11 @@ export class SubWindowManager implements WindowHost {
     }
   }
 
-  /**
-   * 是否 2in1 PC 形态。仅 2in1 支持带系统装饰（标题栏三键）的自由子窗口；
-   * 平板/三折叠/手机一律走应用内全屏页面 + 返回条。
-   */
+/**
+  *
+ * 是否 2in1 PC 形态。仅 2in1 支持带系统装饰（标题栏三键）的自由子窗口；
+ * 平板/三折叠/手机一律走应用内全屏页面 + 返回条。
+ */
   isPcForm(): boolean {
     try {
       return deviceInfo.deviceType === '2in1';
@@ -163,11 +187,12 @@ export class SubWindowManager implements WindowHost {
     return config === undefined ? null : config;
   }
 
-  /**
-   * 页面模式配置下发：新页面 aboutToAppear 时按压栈顺序取走配置。
-   * 替代 router.getParams()——多次压栈同一页面时 getParams 可能返回旧参数，
-   * 导致第二页（SOLO）显示成第一页（编辑器）。
-   */
+/**
+  *
+ * 页面模式配置下发：新页面 aboutToAppear 时按压栈顺序取走配置。
+ * 替代 router.getParams——多次压栈同一页面时 getParams 可能返回旧参数，
+ * 导致第二页（SOLO）显示成第一页（编辑器）。
+ */
   consumePageConfig(): SubWindowConfig | null {
     const config: SubWindowConfig | undefined = this.pageHandoff.shift();
     if (config === undefined) return null;
@@ -239,10 +264,10 @@ export class SubWindowManager implements WindowHost {
         // 单个窗口创建失败不影响后续窗口
       });
   }
-
-  /** 页面模式：把功能窗口压入应用页面栈，占满主窗口，由页面内返回条退出。
-   *  多次连续调用会进入串行队列，逐页间隔压栈，避免 router.pushUrl 并发/同帧
-   *  调用被页面栈保护吞掉导致后一页丢失（点 SOLO 只见编辑器）。 */
+/*
+  * 页面模式：把功能窗口压入应用页面栈，占满主窗口，由页面内返回条退出。
+ * 多次连续调用会进入串行队列，逐页间隔压栈，避免 router.pushUrl 并发/同帧
+ * 调用被页面栈保护吞掉导致后一页丢失（点 SOLO 只见编辑器）。 */
   private openAsPage(config: SubWindowConfig): void {
     // NeoWarp AI 由编辑器打开：在编辑器页面内以常驻覆盖层呈现，
     // 返回编辑器时仅隐藏，AI 会话与进行中的任务继续保持（点「AI」可恢复）。
@@ -363,11 +388,11 @@ export class SubWindowManager implements WindowHost {
       this.pumpPageQueue();
     }, 300);
   }
-
-  /** 页面模式返回：由页面返回条或 Web 侧 window.close 触发。
-   *  返回 true 表示已从原生页面栈中移除；false 表示账本无此页（调用方兜底返回）。 */
+/*
+  * 页面模式返回：由页面返回条或 Web 侧 window.close 触发。
+ * 返回 true 表示已从原生页面栈中移除；false 表示账本无此页（调用方兜底返回）。 */
   closePage(key: string): boolean {
-    // AI 覆盖层退出：只隐藏编辑器内的 AI ArkWeb，不执行 router.back()，
+    // AI 覆盖层退出：只隐藏编辑器内的 AI ArkWeb，不执行 router.back，
     // 保证 AI 会话与任务进程持续运行，点「AI」按钮即可重新显示。
     if (key === 'ai-assistant' && this.aiOverlayCreated) {
       this.aiOverlayOpen = false;
@@ -402,9 +427,9 @@ export class SubWindowManager implements WindowHost {
     }
     return true;
   }
-
-  /** 退出 SOLO 时连带退出其携带的编辑器页面：一次 back 到主页，编辑器与 SOLO
-   *  页面同时出栈（各自 aboutToDisappear 完成清理，账本此处提前摘除保证幂等）。 */
+/*
+  * 退出 SOLO 时连带退出其携带的编辑器页面：一次 back 到主页，编辑器与 SOLO
+ * 页面同时出栈（各自 aboutToDisappear 完成清理，账本此处提前摘除保证幂等）。 */
   private closeSoloWithEditor(idx: number): boolean {
     this.pageLive.delete('solo');
     this.pageReloaders.delete('solo');
@@ -542,11 +567,12 @@ export class SubWindowManager implements WindowHost {
 
   // ── 内部 ──────────────────────────────────────────────────────────────
 
-  /**
-   * 计算子窗口初始尺寸（px）。网页侧部分路由未声明尺寸或值过小，
-   * 这里统一给一个下限，避免用户每次都要手动放大窗口。
-   * 编辑器需要更大画布，单独放宽到 1280×800。
-   */
+/**
+  *
+ * 计算子窗口初始尺寸（px）。网页侧部分路由未声明尺寸或值过小，
+ * 这里统一给一个下限，避免用户每次都要手动放大窗口。
+ * 编辑器需要更大画布，单独放宽到 1280×800。
+ */
   private initialRect(config: SubWindowConfig): window.Rect {
     const isEditor: boolean = config.url.indexOf('gui/') >= 0 || config.key === 'editor';
     const minW: number = isEditor ? 1280 : 1024;
@@ -574,7 +600,7 @@ export class SubWindowManager implements WindowHost {
     }
     if (this.stage === null) return;
     const safeName: string = 'nw_' + config.key.replace(/[^A-Za-z0-9_]/g, '_');
-    // createSubWindow() 创建的是沉浸式无装饰子窗口，setWindowDecorVisible(true) 对其无效。
+    // createSubWindow 创建的是沉浸式无装饰子窗口，setWindowDecorVisible(true) 对其无效。
     // 必须用 createSubWindowWithOptions 并在创建时声明 decorEnabled:true，
     // 子窗口才会带 2in1/平板自由多窗的系统标题栏（图标/名称/三键），等价 Electron 默认 frame。
     // 标题栏三键：decorEnabled 显示系统装饰；maximizeSupported:true 才会出现

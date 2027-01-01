@@ -1,11 +1,11 @@
 /* NeoWarp for HarmonyOS —— 发起协作 / 加入协作 弹窗（参考 NeoWarp for Android 的 __nwEmbedPop）
  *
  * 在编辑器页面上以居中浮窗（iframe 加载上游 collaboration.html）呈现协作界面：
- *  - 不再把协作压成整页子窗口，避免「点协作只看到编辑器 / 返回层级混乱」；
- *  - iframe 内的 harmony-bridge 自动进入嵌入模式，把 invoke 请求经 postMessage
- *    交给本页代发，原生协作事件（host-started / joined / member-* / chat / ...）
- *    由本页转发进 iframe，上游 collaboration.js 零改动运行；
- *  - 主页入口通过编辑器 URL 查询参数 nwcollab=host|join 触发这里的弹窗。
+ * - 不再把协作压成整页子窗口，避免「点协作只看到编辑器 / 返回层级混乱」；
+ * - iframe 内的 harmony-bridge 自动进入嵌入模式，把 invoke 请求经 postMessage
+ * 交给本页代发，原生协作事件（host-started / joined / member-* / chat / ...）
+ * 由本页转发进 iframe，上游 collaboration.js 零改动运行；
+ * - 主页入口通过编辑器 URL 查询参数 nwcollab=host|join 触发这里的弹窗。
  */
 (function (global) {
   'use strict';
@@ -142,8 +142,8 @@
   }
 
   /* 隐藏弹窗：默认只收起聊天浮层，不销毁 iframe、不清原生协作状态，
-     这样关闭后协作继续运行；再次打开时原聊天页原样恢复。
-     仅 resetState=true（例如显式重置）才卸载 iframe 与本地状态。 */
+ 这样关闭后协作继续运行；再次打开时原聊天页原样恢复。
+ 仅 resetState=true（例如显式重置）才卸载 iframe 与本地状态。 */
   function hideDialog (resetState) {
     if (!layer) return;
     layer.classList.remove('show');
@@ -316,9 +316,9 @@
   }
 
   /* ================= 「协作中」工具栏恢复按钮 =================
-     协作聊天浮层收起后会话仍在后台运行。在编辑器顶部菜单栏左侧、
-     Settings 按钮左侧放置「协作中」按钮（仅有活跃会话时显示），
-     点击即可恢复聊天浮层，不重启会话。 */
+ 协作聊天浮层收起后会话仍在后台运行。在编辑器顶部菜单栏左侧、
+ Settings 按钮左侧放置「协作中」按钮（仅有活跃会话时显示），
+ 点击即可恢复聊天浮层，不重启会话。 */
   var activeBtn = null;
   var activeBtnTimer = null;
 
@@ -426,8 +426,9 @@
   }
 
   /* ================= NeoWarp AI 恢复按钮 =================
-     退出 AI 返回编辑器后，AI 页面在后台保持（会话与任务不中断）。
-     在「协作中」同一位置显示「AI」按钮，点击恢复原 AI 窗口。 */
+ 退出 AI 返回编辑器后，AI 页面在后台保持（会话与任务不中断）。
+ 仅在 AI 有任务运行时显示「AI」按钮（AI 页上报运行状态，
+ 原生缓存并广播）；无任务的后台保活不再亮按钮，点击恢复原 AI 窗口。 */
   var aiBtn = null;
 
   function setAiBtnVisible (visible) {
@@ -500,8 +501,10 @@
           try { res = JSON.parse(res); } catch (_e) { res = null; }
         }
         var alive = !!(res && res.alive === true);
+        /* 只有 AI 任务运行中才显示按钮；纯后台保活（无任务）不显示 */
+        var taskRunning = !!(res && res.taskRunning === true);
         var foreground = !!(NW.window && typeof NW.window.has === 'function' && NW.window.has('ai-assistant'));
-        setAiBtnVisible(alive && !foreground);
+        setAiBtnVisible(alive && !foreground && taskRunning);
       }, function () { setAiBtnVisible(false); });
     } catch (_e) { setAiBtnVisible(false); }
   }
@@ -511,6 +514,18 @@
     mountAiBtn();
     queryCollabRunning();
     queryAiAlive();
+    // AI 任务运行状态广播：任务开始/结束即时显隐，无需等 2s 轮询
+    if (global.NWHarmony && typeof global.NWHarmony.onAiTaskRunning !== 'undefined') {
+      global.NWHarmony.onAiTaskRunning = function (running) {
+        if (running === true) {
+          setTimeout(queryAiAlive, 50);
+          return;
+        }
+        // 任务结束：不在 AI 前台时立即收起按钮（前台判断由下一轮 queryAiAlive 兜底）
+        var fg = !!(NW.window && typeof NW.window.has === 'function' && NW.window.has('ai-assistant'));
+        if (!fg) setAiBtnVisible(false);
+      };
+    }
     // 原生窗口显隐广播到达时立即同步「AI」按钮，无需等下一次轮询
     if (global.NWHarmony && typeof global.NWHarmony.onWindowState === 'function') {
       var origOnWindowState = global.NWHarmony.onWindowState;

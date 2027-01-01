@@ -2,13 +2,13 @@
  *
  * 协作协议 v3（认证挑战-响应 + 会话 MAC 签名 + 语义权限校验）的网络部分全部在
  * ArkTS（CollabServer / CollabClient）；本文件只负责：
- *   1) 覆盖 editor.js 的 collab 网络层（openHost / joinRoom / deliverProjectJSON /
- *      sendProjectUpdate / sendChat / end / leave），保持 GUI 契约不变；
- *   2) 订阅原生协作事件，驱动 editor 窗口的 collab.state / roster / chat / 项目同步。
+ * 1) 覆盖 editor.js 的 collab 网络层（openHost / joinRoom / deliverProjectJSON /
+ * sendProjectUpdate / sendChat / end / leave），保持 GUI 契约不变；
+ * 2) 订阅原生协作事件，驱动 editor 窗口的 collab.state / roster / chat / 项目同步。
  *
  * 事件来源（NativeServices.emitCollab）：
- *   host-started / joined / member-joined / member-left / chat /
- *   project-request / project-update / collaboration-ended / left / permission-denied
+ * host-started / joined / member-joined / member-left / chat /
+ * project-request / project-update / collaboration-ended / left / permission-denied
  */
 (function (global) {
   'use strict';
@@ -189,7 +189,7 @@
   };
 
   /* 主机导出项目 → 推给对端（协议 v3：服务端解码校验并刷新权威状态）。
-     不依赖 Web this.mode 是否已刷新（原生按真实会话路由），仅在明确非 host 且非原生会话时由原生返回错误。 */
+ 不依赖 Web this.mode 是否已刷新（原生按真实会话路由），仅在明确非 host 且非原生会话时由原生返回错误。 */
   collab.deliverProjectJSON = function (json, target) {
     var str = typeof json === 'string' ? json : JSON.stringify(json);
     native.pushProject(str, target || '').catch(function (e) {
@@ -237,8 +237,8 @@
   NW.collabLANReady = true;
 
   /* ---------------- 协议 v3 权限策略（编辑器侧二次校验，6.3） ----------------
-     与 ArkTS CollabPolicy 等价：主机收到带 from 的参与者更新时，以本地当前工程
-     为 previous 重新计算语义操作；sb3 载荷无法在渲染层廉价解包，交由服务端校验。 */
+ 与 ArkTS CollabPolicy 等价：主机收到带 from 的参与者更新时，以本地当前工程
+ 为 previous 重新计算语义操作；sb3 载荷无法在渲染层廉价解包，交由服务端校验。 */
   (function installCollabPolicy () {
     var CORE_EXT = {
       argument: 1, colour: 1, control: 1, data: 1, event: 1, looks: 1,

@@ -141,9 +141,9 @@
   }
 
   /* ===================== 导出到已打开的 Scratch 项目 =====================
-   * 网页版里每个编辑器是独立标签页，没有中心注册表；这里用 BroadcastChannel
-   * 广播事件：向所有标签页要「项目 + 角色」，并定向把图片发给某个编辑器导入。
-   * BroadcastChannel 不可用时退化为 rpc.call('editor', ...)（只覆盖单个编辑器）。 */
+ * 网页版里每个编辑器是独立标签页，没有中心注册表；这里用 BroadcastChannel
+ * 广播事件：向所有标签页要「项目 + 角色」，并定向把图片发给某个编辑器导入。
+ * BroadcastChannel 不可用时退化为 rpc.call('editor', ...)（只覆盖单个编辑器）。 */
   var projectRegistry = Object.create(null);
   var importWaiters = Object.create(null);
   var projectsChangedCallbacks = [];

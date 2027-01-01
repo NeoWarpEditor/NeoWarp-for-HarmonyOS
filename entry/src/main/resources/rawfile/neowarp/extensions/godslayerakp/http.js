@@ -120,10 +120,10 @@
     }
 
     /**
-     * adds a event name listner for a block
-     * @param {string} name name of the event
-     * @param {string} [block] a block to run when trigered
-     */
+ * adds a event name listner for a block
+ * @param {string} name name of the event
+ * @param {string} [block] a block to run when trigered
+ */
     add(name, block) {
       if (block) {
         if (!this.blocks[name]) this.blocks[name] = [];
@@ -132,9 +132,9 @@
     }
 
     /**
-     * activate an event
-     * @param {string} name name of the event
-     */
+ * activate an event
+ * @param {string} name name of the event
+ */
     activate(name) {
       this.events[name] = true;
       if (this.blocks[name]) {
@@ -226,8 +226,8 @@
     }
 
     /**
-     * no need to install runtime as it comes with Scratch var
-     */
+ * no need to install runtime as it comes with Scratch var
+ */
     constructor() {
       this.clearAll();
       this.showingExtra = false;

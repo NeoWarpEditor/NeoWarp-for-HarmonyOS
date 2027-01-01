@@ -59,9 +59,9 @@
   let globalFrameTime = 0;
 
   /**
-   * @typedef TextState
-   * @property {TextCostumeSkin} skin
-   */
+ * @typedef TextState
+ * @property {TextCostumeSkin} skin
+ */
 
   // temporary
   if (!renderer.exports || !renderer.exports.Skin || !vm.exports) {
@@ -75,26 +75,26 @@
   const RenderedTarget = vm.exports.RenderedTarget;
 
   /**
-   * @param {number} c
-   * @returns {string}
-   */
+ * @param {number} c
+ * @returns {string}
+ */
   const formatComponent = (c) => Math.round(c).toString(16).padStart(2, "0");
 
   /**
-   * @param {[number, number, number]} color
-   * @returns {string}
-   */
+ * @param {[number, number, number]} color
+ * @returns {string}
+ */
   const formatColor = (color) =>
     `#${formatComponent(color[0])}${formatComponent(color[1])}${formatComponent(
       color[2]
     )}`;
 
   /**
-   * @param {number} h hue from 0-1
-   * @param {number} s saturation from 0-1
-   * @param {number} v value from 0-1
-   * @returns {[number, number, number]} RGB channels from 0-255
-   */
+ * @param {number} h hue from 0-1
+ * @param {number} s saturation from 0-1
+ * @param {number} v value from 0-1
+ * @returns {[number, number, number]} RGB channels from 0-255
+ */
   const hsvToRGB = (h, s, v) => {
     // https://en.wikipedia.org/wiki/HSL_and_HSV
     var r, g, b;
@@ -127,9 +127,9 @@
   };
 
   /**
-   * @param {CanvasGradient} gradient
-   * @param {number} offset number of cycles to offset by
-   */
+ * @param {CanvasGradient} gradient
+ * @param {number} offset number of cycles to offset by
+ */
   const addRainbowStops = (gradient, offset) => {
     const NUMBER_STOPS = 20;
     for (let i = 0; i < NUMBER_STOPS; i++) {
@@ -614,11 +614,11 @@
   }
 
   /**
-   * Note that the returned skin is only usable by the given target. Things will break if another
-   * target tries to use it.
-   * @param {VM.Target} target
-   * @returns {TextCostumeSkin}
-   */
+ * Note that the returned skin is only usable by the given target. Things will break if another
+ * target tries to use it.
+ * @param {VM.Target} target
+ * @returns {TextCostumeSkin}
+ */
   const createTextCostumeSkin = (target) => {
     const drawable = renderer._allDrawables[target.drawableID];
     const id = renderer._nextSkinId++;
@@ -825,9 +825,9 @@
           "---",
 
           /**
-           * Contributors:
-           * - LilyMakesThings
-           */
+ * Contributors:
+ * - LilyMakesThings
+ */
 
           {
             func: "disableCompatibilityMode",
@@ -1243,9 +1243,9 @@
     }
 
     /**
-     * @param {VM.Target} target
-     * @returns {TextState}
-     */
+ * @param {VM.Target} target
+ * @returns {TextState}
+ */
     _getState(target) {
       const state = target[CUSTOM_STATE_KEY];
       if (!state) {
@@ -1260,9 +1260,9 @@
     }
 
     /**
-     * @param {VM.Target} target
-     * @returns {boolean}
-     */
+ * @param {VM.Target} target
+ * @returns {boolean}
+ */
     _hasState(target) {
       return !!target[CUSTOM_STATE_KEY];
     }
@@ -1276,18 +1276,18 @@
     }
 
     /**
-     * @param {VM.Target} target
-     * @param {TextState} state
-     */
+ * @param {VM.Target} target
+ * @param {TextState} state
+ */
     _renderText(target, state) {
       state.skin.cancelAnimation();
       renderer.updateDrawableSkinId(target.drawableID, state.skin.id);
     }
 
     /**
-     * @param {VM.Target} target
-     * @param {TextState} state
-     */
+ * @param {VM.Target} target
+ * @param {TextState} state
+ */
     _hideText(target, state) {
       state.skin.cancelAnimation();
       target.setCostume(target.currentCostume);
@@ -1369,8 +1369,8 @@
     }
 
     /*
-     * Extra blocks, not compatible with Scratch:
-     */
+ * Extra blocks, not compatible with Scratch:
+ */
 
     disableCompatibilityMode() {
       const popup = Scratch.translate({

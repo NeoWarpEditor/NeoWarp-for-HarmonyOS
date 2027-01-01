@@ -1,4 +1,5 @@
 /**
+*
  * CollabInflate —— 纯 ArkTS 的 RAW DEFLATE 解码器（RFC 1951）
  *
  * 用于协作协议 v3 解码 sb3 载荷里的 project.json（zip method 8）。
@@ -300,6 +301,7 @@ class Inflater {
 }
 
 /**
+*
  * 解压 RAW DEFLATE 数据到固定大小的输出缓冲。
  * @param input 压缩字节（不含 zlib/gzip 头）
  * @param outputSize zip 中央目录声明的解压字节数

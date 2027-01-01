@@ -1,10 +1,11 @@
 /**
+*
  * CollabWire —— 协作协议 v3 的字节队列与 WebSocket 帧编解码
  *
  * - ByteQueue：避免大工程载荷（最大 64MB）逐字节塞进 number[] 造成的
- *   巨大内存与耗时开销，统一用 Uint8Array 分块存取。
+ * 巨大内存与耗时开销，统一用 Uint8Array 分块存取。
  * - tryReadFrame：只读取单帧（TEXT 0x1 / PING 0x9 / PONG 0xA / CLOSE 0x8），
- *   不做 continuation（0x0）重组，与桌面版自研解析器一致。
+ * 不做 continuation（0x0）重组，与桌面版自研解析器一致。
  * - buildWsFrame：服务端发送不 mask，客户端发送必须 mask。
  */
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
@@ -126,6 +127,7 @@ export class ByteQueue {
 }
 
 /**
+*
  * 尝试从队列读取一个完整帧。
  * @param maxPayload 单帧净荷上限（认证前 16KB / 认证后 64MB）
  */

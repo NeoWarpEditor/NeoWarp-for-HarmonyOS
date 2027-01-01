@@ -43,10 +43,10 @@
       this.videoSrc = videoSrc;
 
       /**
-       * Base volume as set by the scripts in the project, from 0 to 1.
-       * Does not account for eg. the project being muted.
-       * @type {number}
-       */
+ * Base volume as set by the scripts in the project, from 0 to 1.
+ * Does not account for eg. the project being muted.
+ * @type {number}
+ */
       this.videoVolume = 1;
 
       this.videoError = false;

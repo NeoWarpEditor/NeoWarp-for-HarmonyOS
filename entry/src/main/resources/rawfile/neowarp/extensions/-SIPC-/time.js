@@ -342,11 +342,11 @@
     }
 
     /**
-     * @param {Date} startDate
-     * @param {Date} endDate
-     * @param {string} timeMenu
-     * @returns {number}
-     */
+ * @param {Date} startDate
+ * @param {Date} endDate
+ * @param {string} timeMenu
+ * @returns {number}
+ */
     _calculateTimeDifference(startDate, endDate, timeMenu) {
       const timeDiff = endDate.getTime() - startDate.getTime();
       switch (Scratch.Cast.toString(timeMenu)) {

@@ -1,4 +1,5 @@
 /**
+*
  * 应用级运行时单例
  *
  * 用途：EntryAbility 负责生命周期，Index（UI）负责 ArkWeb 与布局，

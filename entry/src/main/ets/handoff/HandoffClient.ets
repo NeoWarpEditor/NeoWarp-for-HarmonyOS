@@ -1,17 +1,18 @@
 /**
+*
  * HandoffClient —— 接续扫码客户端（协议 v1）
  *
  * 对标 NeoWarp for Android 的扫码接续：鸿蒙手机/平板扫描电脑端二维码后，
  * 作为协议客户端与桌面版 / 鸿蒙版 / Android 版服务器互通：
- *   - 扫码 → 电脑收（POST offers → 轮询确认 → 分片 PUT 上传，断点续传）
- *   - 扫码 → 手机收（GET /project 流式下载，Range 续传）
+ * - 扫码 → 电脑收（POST offers → 轮询确认 → 分片 PUT 上传，断点续传）
+ * - 扫码 → 手机收（GET /project 流式下载，Range 续传）
  * 完整性一律以整文件 SHA-256 判定（cryptoFramework 流式计算）。
  *
  * 协议细节见《NeoWarp 多设备协同「接续」协议 v1（手机版适配方案）》：
- *   - 令牌推荐 Authorization: Bearer 头传递
- *   - 上传分片 4MB，Content-Range 精确对位；409 offset_mismatch 用 receivedBytes 重对
- *   - 轮询 800ms–1.5s，确认框最长等 2 分钟
- *   - 下载首字节可能等待桌面确认框，超时放宽到 90s
+ * - 令牌推荐 Authorization: Bearer 头传递
+ * - 上传分片 4MB，Content-Range 精确对位；409 offset_mismatch 用 receivedBytes 重对
+ * - 轮询 800ms–1.5s，确认框最长等 2 分钟
+ * - 下载首字节可能等待桌面确认框，超时放宽到 90s
  */
 
 import { http } from '@kit.NetworkKit';

@@ -3,48 +3,48 @@
 // Description: Make GPU accelerated 3D projects easily.
 // By: Vadik1 <https://scratch.mit.edu/users/Vadik1/>
 // License: MPL-2.0 AND BSD-3-Clause
-// Version: 1.2.2
+// Version: 
 
 (function (Scratch) {
   "use strict";
 
   /*
-   * A modified version of m4 library based on one of the earlier lessons on webglfundamentals.org
-   * All lessons can be found on https://github.com/gfxfundamentals/webgl-fundamentals/tree/master
-   * licensed under BSD 3-Clause license.
-   * Only this section of the code is BSD 3-Clause. The rest of the extension is MPL-2.0.
-   */
+ * A modified version of m4 library based on one of the earlier lessons on webglfundamentals.org
+ * All lessons can be found on https://github.com/gfxfundamentals/webgl-fundamentals/tree/master
+ * licensed under BSD 3-Clause license.
+ * Only this section of the code is BSD 3-Clause. The rest of the extension is MPL-2.0.
+ */
 
   /*
-   * Copyright 2021 GFXFundamentals.
-   * All rights reserved.
-   *
-   * Redistribution and use in source and binary forms, with or without
-   * modification, are permitted provided that the following conditions are
-   * met:
-   *
-   *     * Redistributions of source code must retain the above copyright
-   * notice, this list of conditions and the following disclaimer.
-   *     * Redistributions in binary form must reproduce the above
-   * copyright notice, this list of conditions and the following disclaimer
-   * in the documentation and/or other materials provided with the
-   * distribution.
-   *     * Neither the name of GFXFundamentals. nor the names of his
-   * contributors may be used to endorse or promote products derived from
-   * this software without specific prior written permission.
-   *
-   * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-   * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-   * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
-   * A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
-   * OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
-   * SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
-   * LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
-   * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
-   * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-   * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-   * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-   */
+ * Copyright 2021 GFXFundamentals.
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are
+ * met:
+ *
+ * * Redistributions of source code must retain the above copyright
+ * notice, this list of conditions and the following disclaimer.
+ * * Redistributions in binary form must reproduce the above
+ * copyright notice, this list of conditions and the following disclaimer
+ * in the documentation and/or other materials provided with the
+ * distribution.
+ * * Neither the name of GFXFundamentals. nor the names of his
+ * contributors may be used to endorse or promote products derived from
+ * this software without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+ * A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+ * OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+ * SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+ * LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
   // prettier-ignore
   const m4 = {
     perspective(fieldOfViewInRadians, aspect, near, far) {
@@ -300,11 +300,11 @@
   /* End of m4 */
 
   /**
-   * hasOwn but it works in older browsers
-   * @param {object} obj
-   * @param {string} name
-   * @returns {boolean}
-   */
+ * hasOwn but it works in older browsers
+ * @param {object} obj
+ * @param {string} name
+ * @returns {boolean}
+ */
   const hasOwn = (obj, name) => Object.prototype.hasOwnProperty.call(obj, name);
 
   class Buffer {
@@ -1521,10 +1521,10 @@ void main() {
     return true;
   }
   /*
-   * Profiler has shown that this was the main bottleneck, so:
-   * - loops were unrolled
-   * - Cast.toNumber was replaced with unary plus
-   */
+ * Profiler has shown that this was the main bottleneck, so:
+ * - loops were unrolled
+ * - Cast.toNumber was replaced with unary plus
+ */
   function compact(target, names, typedArray, scale = 1) {
     const lists = names.map((name) =>
       target.lookupVariableByNameAndType(name, "list")
@@ -4952,25 +4952,25 @@ void main() {
   // WebGL call logger for debugging.
   // Add 1 extra slash to the line below to enable
   /*
-  const ogl = gl;
-  gl = {}
-  for(let i in ogl) {
-    if(typeof ogl[i] == "function") {
-      gl[i] = function(...args) {
-        let res = ogl[i](...args);
-        if(res === undefined) {
-          console.log("gl."+i+"(",...args,")");
-        } else {
-          console.log("gl."+i+"(",...args,") =>",res);
-        }
-        return res;
-      }
-    }
-    if(typeof ogl[i] == "number") {
-      gl[i] = ogl[i];
-    }
-  }
-  gl.__proto__ = ogl; //*/
+ const ogl = gl;
+ gl = {}
+ for(let i in ogl) {
+ if(typeof ogl[i] == "function") {
+ gl[i] = function(...args) {
+ let res = ogl[i](...args);
+ if(res === undefined) {
+ console.log("gl."+i+"(",...args,")");
+ } else {
+ console.log("gl."+i+"(",...args,") =>",res);
+ }
+ return res;
+ }
+ }
+ if(typeof ogl[i] == "number") {
+ gl[i] = ogl[i];
+ }
+ }
+ gl.__proto__ = ogl; //*/
 
   publicApi.i_will_not_ask_for_help_when_these_break = () => {
     console.warn(

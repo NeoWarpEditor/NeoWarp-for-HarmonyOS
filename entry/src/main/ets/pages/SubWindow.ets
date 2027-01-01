@@ -1,4 +1,5 @@
 /**
+*
  * 独立功能窗口页面 —— 等价 Windows 版的一个 BrowserWindow。
  * 页面内只有一个铺满的 ArkWeb，所有可见内容均由离线站点渲染，
  * 标题栏/边框/按钮交给系统窗口装饰，不叠加任何 ArkUI 界面元素。
@@ -12,9 +13,22 @@ import { HarmonyBridge } from '../bridge/HarmonyBridge';
 import { NativeServices } from '../bridge/NativeServices';
 import { Runtime } from '../common/Runtime';
 import { WindowBus } from '../common/WindowBus';
+import { PhonePageServer } from '../phone/PhonePageServer';
 import { BRIDGE_OBJECT_NAME, VIRTUAL_ORIGIN } from '../common/Constants';
 import { SubWindowManager, SubWindowConfig } from '../window/SubWindowManager';
 import { HandoffManager } from '../handoff/HandoffManager';
+
+/**
+*
+ * 网页 alert/confirm/prompt 事件载荷：与 Web 组件 onAlert/onConfirm/onPrompt
+ * 回调参数形状一致（url / message / prompt 的 value / 通知内核的 JsResult）。
+ */
+interface WebDialogEvent {
+  url?: string;
+  message?: string;
+  value?: string;
+  result?: JsResult;
+}
 
 @Entry
 @Component
@@ -73,8 +87,8 @@ struct SubWindow {
 
   aboutToAppear(): void {
     let config: SubWindowConfig | null = null;
-    // 【0.0.37】页面模式配置优先从原生按顺序下发的队列取：多次压栈同一页面时
-    // router.getParams() 可能返回上一次残留参数（第二页 SOLO 显示成编辑器），
+    // 页面模式配置优先从原生按顺序下发的队列取：多次压栈同一页面时
+    // router.getParams 可能返回上一次残留参数（第二页 SOLO 显示成编辑器），
     // 原生队列与串行压栈一一对应，确保每页拿到自己的配置。
     const queued: SubWindowConfig | null = SubWindowManager.get().consumePageConfig();
     const params: object | undefined = router.getParams() as object | undefined;
@@ -106,7 +120,7 @@ struct SubWindow {
       // 沉浸式隐藏系统栏后，给返回条留出顶部安全区，避免与状态栏手势重叠
       this.topSafe = this.readTopAvoid();
     }
-    // 【0.0.19】编辑器内点「接续」没反应的根因：原生弹窗绑的是主窗口
+    // 编辑器内点「接续」没反应的根因：原生弹窗绑的是主窗口
     // UIContext，独立窗口/应用内页面上弹框落在主窗口背后。这里登记当前页
     // 自己的 UIContext，接续方向选择就能出现在编辑器上方。
     HandoffManager.get().setActiveUIContext(this.getUIContext());
@@ -143,6 +157,9 @@ struct SubWindow {
       SubWindowManager.get().registerAiOverlayHost((visible: boolean): void => {
         if (visible) {
           self.ensureAiOverlay();
+          // 每次显示都重新登记：若本会话先后出现过多个 AI 实例（编辑器覆盖层 /
+          // SOLO 覆盖层），手机编程的取数与命令必须落到「此刻可见」的这个实例上
+          WindowBus.get().register('ai-assistant', self.aiController);
         }
         self.aiVisible = visible;
       });
@@ -171,21 +188,23 @@ struct SubWindow {
     this.aiSrc = VIRTUAL_ORIGIN + '/ai/ai-assistant.html#nwwin=ai-assistant';
   }
 
-  /**
-   * 顶部安全区（vp）。非 2in1 主窗口已设 setWindowSystemBarEnable([]) 隐藏
-   * 状态栏/导航条，系统栏不占位，返回条直接贴顶即可，无需额外避让。
-   */
+/**
+  *
+ * 顶部安全区（vp）。非 2in1 主窗口已设 setWindowSystemBarEnable([]) 隐藏
+ * 状态栏/导航条，系统栏不占位，返回条直接贴顶即可，无需额外避让。
+ */
   private readTopAvoid(): number {
     return 0;
   }
 
-  /**
-   * 仅这三类「可编辑内容」的窗口在返回前需要未保存提示：
-   *  - Scratch 编辑器：key=editor / url=gui/gui.html 或 gui/index.html
-   *  - 扩展编辑器：key=extension-editor / extension-from-handoff / blocks-preview
-   *  - 图片编辑器：key=image-editor / url=image-editor/
-   * 其余（设置、接续、协作、任务管理器、素材库等）一律不弹。
-   */
+/**
+  *
+ * 仅这三类「可编辑内容」的窗口在返回前需要未保存提示：
+ * - Scratch 编辑器：key=editor / url=gui/gui.html 或 gui/index.html
+ * - 扩展编辑器：key=extension-editor / extension-from-handoff / blocks-preview
+ * - 图片编辑器：key=image-editor / url=image-editor/
+ * 其余（设置、接续、协作、任务管理器、素材库等）一律不弹。
+ */
   private static isEditor(key: string, url: string): boolean {
     const k: string = key.toLowerCase();
     const u: string = url.toLowerCase();
@@ -205,14 +224,15 @@ struct SubWindow {
     return false;
   }
 
-  /**
-   * 执行 Web 侧布尔探针并严格解析。
-   * 华为 ArkWeb 文档规定：前端传到应用侧的 string 会被视为 JSON 格式数据
-   * （JS 返回 "false"，getString() 实际得到 "\"false\""）。旧实现直接拿
-   * getString() 与 'false' 比较，导致三类编辑器无修改退出也必弹保存框，
-   * 且异常时保守弹框进一步放大误报。按华为弹出框规范，弹出框是强干扰控件，
-   * 仅在明确读到 true 时使用；结果为 false 或未就绪一律直接返回。
-   */
+/**
+  *
+ * 执行 Web 侧布尔探针并严格解析。
+ * 华为 ArkWeb 文档规定：前端传到应用侧的 string 会被视为 JSON 格式数据
+ * （JS 返回 "false"，getString 实际得到 "\"false\""）。旧实现直接拿
+ * getString 与 'false' 比较，导致三类编辑器无修改退出也必弹保存框，
+ * 且异常时保守弹框进一步放大误报。按华为弹出框规范，弹出框是强干扰控件，
+ * 仅在明确读到 true 时使用；结果为 false 或未就绪一律直接返回。
+ */
   private evalBool(script: string, done: (value: boolean) => void): void {
     try {
       this.controller.runJavaScriptExt(script).then((res: webview.JsMessageExt) => {
@@ -238,6 +258,75 @@ struct SubWindow {
     }
   }
 
+/**
+  *
+ * 承接网页 alert/confirm。
+ * 华为开发者文档明确：ArkWeb 不提供默认网页对话框，页面调用 alert/confirm/prompt 时
+ * 必须由应用侧 onAlert/onConfirm/onPrompt 自行弹窗并回传 JsResult；否则内核按
+ * 「用户取消」处理——window.confirm 恒为 false。
+ * TurboWarp 扩展库的「添加」逻辑为
+ * item.incompatibleWithScratch && !confirm(msg) || loadExtensionURL(url)
+ * 内置画廊 100 个扩展里 97 个标 incompatibleWithScratch，confirm 恒 false 导致
+ * 短路，loadExtensionURL 永不执行——点「添加」毫无反应，且 catch 里的 alert(e)
+ * 同样静默，用户看不到任何错误。
+ * 这里用 UIContext.getPromptAction.showDialog 承接（同 confirmSoloTaskRunning），
+ * resolve 为按钮下标；弹窗失败时按「取消」处理，与内核默认行为一致。
+ */
+  private showWebDialog(message: string, cancelText: string, okText: string): Promise<number> {
+    const cancel: promptAction.Button = { text: cancelText, color: '#8e8e93' };
+    const ok: promptAction.Button = { text: okText, color: '#0a84ff' };
+    const options: promptAction.ShowDialogOptions = {
+      message: message.length > 0 ? message : ' ',
+      buttons: cancelText.length > 0 ? [cancel, ok] : [ok]
+    };
+    return this.getUIContext().getPromptAction().showDialog(options)
+      .then((response: promptAction.ShowDialogSuccessResponse): number => response.index)
+      .catch((_e: Object): number => -1);
+  }
+
+  /** 网页 alert：仅需用户知晓；确认或关闭都视为已处理 */
+  private handleWebAlert(event: WebDialogEvent | null | undefined): boolean {
+    if (event && event.result) {
+      const result: JsResult = event.result;
+      this.showWebDialog(event.message ? event.message : '', '', '确定').then((): void => {
+        try { result.handleConfirm(); } catch (_e) { /* 已关闭 */ }
+      });
+      return true;
+    }
+    return false;
+  }
+
+  /** 网页 confirm：按用户所选按钮回传 true/false */
+  private handleWebConfirm(event: WebDialogEvent | null | undefined): boolean {
+    if (event && event.result) {
+      const result: JsResult = event.result;
+      this.showWebDialog(event.message ? event.message : '', '取消', '确定').then((index: number): void => {
+        try {
+          if (index === 1) {
+            result.handleConfirm();
+          } else {
+            result.handleCancel();
+          }
+        } catch (_e) { /* 已关闭 */ }
+      });
+      return true;
+    }
+    return false;
+  }
+
+/**
+  *
+ * 网页 prompt：ArkUI 内置 showDialog 不带输入框，这里直接回传默认值，
+ * 保证调用方拿到字符串而不是挂起（Scratch GUI 几乎不使用 prompt）。
+ */
+  private handleWebPrompt(event: WebDialogEvent | null | undefined): boolean {
+    if (event && event.result) {
+      try { event.result.handlePromptConfirm(event.value ? event.value : ''); } catch (_e) { /* 已关闭 */ }
+      return true;
+    }
+    return false;
+  }
+
   /** SOLO 的 AI 任务尚未结束时，按华为「操作影响 + 二次确定」规范弹确认框 */
   private confirmSoloTaskRunning(close: () => void): void {
     const stay: promptAction.Button = { text: '继续等待', color: '#8e8e93' };
@@ -246,7 +335,7 @@ struct SubWindow {
       message: '任务仍在进行中，确定要返回么？',
       buttons: [stay, back]
     };
-    // 华为文档：showDialog 需经 UIContext.getPromptAction() 获取对象再调用
+    // 华为文档：showDialog 需经 UIContext.getPromptAction 获取对象再调用
     this.getUIContext().getPromptAction().showDialog(options)
       .then((response: promptAction.ShowDialogSuccessResponse): void => {
         if (response.index === 1) {
@@ -255,9 +344,10 @@ struct SubWindow {
       }).catch((_e: Object): void => { /* 取消则留在页面 */ });
   }
 
-  /**
-   * 应用内返回：仅确有未保存更改时弹确认框；SOLO 任务未结束时弹任务确认框。
-   */
+/**
+  *
+ * 应用内返回：仅确有未保存更改时弹确认框；SOLO 任务未结束时弹任务确认框。
+ */
   private goBack(): void {
     if (!this.pageMode) {
       router.back();
@@ -311,14 +401,14 @@ struct SubWindow {
           message: '当前内容尚未保存。保存后再返回，或放弃更改直接返回？',
           buttons: [save, discard, stay]
         };
-        // 华为文档：showDialog 需经 UIContext.getPromptAction() 获取对象再调用，
+        // 华为文档：showDialog 需经 UIContext.getPromptAction 获取对象再调用，
         // 全局 promptAction.showDialog 在异步回调链中可能无法追踪 UIContext。
         self.getUIContext().getPromptAction().showDialog(options).then((response: promptAction.ShowDialogSuccessResponse) => {
           if (response.index === 1) {
             // 放弃并返回
             close();
           } else if (response.index === 0) {
-            // 保存并返回：Web 侧 __NW_SAVE_AND_RETURN() 在真正落盘后自行关闭窗口
+            // 保存并返回：Web 侧 __NW_SAVE_AND_RETURN 在真正落盘后自行关闭窗口
             // （新项目会先弹原生保存位置选择器），原生不再强制关闭以免中断写入。
             self.controller.runJavaScript(
               'if (window.__NW_SAVE_AND_RETURN) { window.__NW_SAVE_AND_RETURN(); true; } else { false; }'
@@ -345,6 +435,8 @@ struct SubWindow {
     }
     if (this.aiSrc.length > 0) {
       WindowBus.get().unregister('ai-assistant', this.aiController);
+      // AI 窗口销毁：手机编程的 SSE 全部广播 bye 并作废配对码（桌面版 phone-sync 同语义）
+      PhonePageServer.get().aiClosed();
     }
     this.aiBridge = null;
     SubWindowManager.get().unregisterPageReloader(this.busId);
@@ -431,6 +523,11 @@ struct SubWindow {
             }
             return null;
           })
+          // 网页 alert/confirm/prompt 由原生弹窗承接（详见 handleWebAlert）。
+          // 不注册时 ArkWeb 自动取消 confirm，扩展库「添加」按钮对 97% 的扩展无反应。
+          .onAlert((event: WebDialogEvent | undefined): boolean => this.handleWebAlert(event))
+          .onConfirm((event: WebDialogEvent | undefined): boolean => this.handleWebConfirm(event))
+          .onPrompt((event: WebDialogEvent | undefined): boolean => this.handleWebPrompt(event))
           .width('100%')
           .layoutWeight(1)
       }
@@ -497,6 +594,10 @@ struct SubWindow {
               }
               return null;
             })
+            // AI 助手页面同样承接网页对话框，避免 alert/confirm 静默丢失
+            .onAlert((event: WebDialogEvent | undefined): boolean => this.handleWebAlert(event))
+            .onConfirm((event: WebDialogEvent | undefined): boolean => this.handleWebConfirm(event))
+            .onPrompt((event: WebDialogEvent | undefined): boolean => this.handleWebPrompt(event))
             .width('100%')
             .layoutWeight(1)
         }

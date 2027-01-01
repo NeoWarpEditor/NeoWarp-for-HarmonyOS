@@ -6,6 +6,13 @@
 (function (global) {
   'use strict';
 
+  /* 手机远程端不加载鸿蒙 shim：preload 由页面自带的 remote-bridge.js 提供
+     远程替身（局域网 HTTP 通道）。服务端伺服手机页时已剥离本文件，这里再
+     判一次 BOOT 作为双保险 —— 缺失时才是本机 AI 窗口，shim 才生效。 */
+  if (global.__NEOWARP_REMOTE_BOOT__ !== undefined) {
+    return;
+  }
+
   var NW = global.NW || (global.NW = {});
   var util = NW.util;
   var rpc = NW.rpc;
@@ -16,10 +23,10 @@
   }
 
   /* 跨窗口 editor 服务调用（工程读写 / callTool 等）。
-     【根因修复】子窗口刚打开时 remoteServices 尚未通过 announce 建立，
-     rpc.isAvailable() 恒为 false；旧实现直接短路返回「AI 助手需要由编辑器打开
-     才能操作工程」，而 rpc.call 内部本会主动 discover 触发宿主 announce。
-     这里改为：不短路，直接 call；仅在「宿主不可用」时短暂重试等待编辑器窗口就绪。 */
+ 根因修复子窗口刚打开时 remoteServices 尚未通过 announce 建立，
+ rpc.isAvailable() 恒为 false；旧实现直接短路返回「AI 助手需要由编辑器打开
+ 才能操作工程」，而 rpc.call 内部本会主动 discover 触发宿主 announce。
+ 这里改为：不短路，直接 call；仅在「宿主不可用」时短暂重试等待编辑器窗口就绪。 */
   function editorCallRaw (method, args, timeout) {
     if (!rpc || typeof rpc.call !== 'function') {
       return Promise.reject(new Error('需要原生桥接支持'));
@@ -89,15 +96,15 @@
   }
 
   /* ==================== SOLO 工具（鸿蒙版本地实现） ====================
-     上游 SOLO 的 create_project（新建工程）与 js 文件工具由 Electron 主进程
-     处理（src-main/windows/solo.js）；鸿蒙版没有主进程 JS 层，编辑器端工具
-     调度器也不含它们，直接转发会得到「Unknown tool」。这里在 AI shim 内
-     本地实现，与上游语义保持一致：
-     - createProject(sb3)：组装默认素材空白工程，经编辑器既有链路挂载；
-     - createProject(js)：js 文件写入应用存储（localStorage，与选工程一致）；
-     - readJsFile / writeJsFile / editJsFile：读写当前 js 工程内容；
-     - getAIChangeStatus / undoAIChanges / dropAIChanges：仅 js 工程时本地处理
-       （sb3 工程的撤销日志在编辑器 VM 侧，继续转发编辑器）。 */
+ 上游 SOLO 的 create_project（新建工程）与 js 文件工具由 Electron 主进程
+ 处理（src-main/windows/solo.js）；鸿蒙版没有主进程 JS 层，编辑器端工具
+ 调度器也不含它们，直接转发会得到「Unknown tool」。这里在 AI shim 内
+ 本地实现，与上游语义保持一致：
+ - createProject(sb3)：组装默认素材空白工程，经编辑器既有链路挂载；
+ - createProject(js)：js 文件写入应用存储（localStorage，与选工程一致）；
+ - readJsFile / writeJsFile / editJsFile：读写当前 js 工程内容；
+ - getAIChangeStatus / undoAIChanges / dropAIChanges：仅 js 工程时本地处理
+ （sb3 工程的撤销日志在编辑器 VM 侧，继续转发编辑器）。 */
 
   var SOLO_ASSET_BASE = '/assets/solo-defaults/';
   var SOLO_JS_KEY_PREFIX = 'nw:solo:js:';
@@ -465,7 +472,7 @@
       return Promise.resolve({ success: true, data: { dropped: jsWriteLog.length !== before } });
     }
     /* undoAIChanges：从最新一次写入往回退；文件内容仍等于 AI 写完的那一版才回退，
-       用户自己改过就停下并如实上报（与上游一致）。 */
+ 用户自己改过就停下并如实上报（与上游一致）。 */
     return getCurrentSoloProject().then(function (p) {
       var entries = jsWriteLog.filter(function (entry) { return entry.sessionId === sessionId; });
       if (!entries.length) {
@@ -512,7 +519,7 @@
     },
 
     /* NeoWarp AI 工程编号（按项目隔离会话）：初始化只读；首次发消息时由
-       getProjectCode 在编辑器分配并回传 projectId，同时经广播同步切换 */
+ getProjectCode 在编辑器分配并回传 projectId，同时经广播同步切换 */
     getProjectId: function () {
       return editorCallRaw('getProjectId', [], 20000).catch(function () { return null; });
     },
@@ -569,9 +576,9 @@
     },
 
     /* ---------------- AI 工作流设置（Plan / Spec / Goal） ----------------
-     * 与桌面版一致：复用全局设置的 aiWorkflow / aiWorkflowDocsDir 两个字段。
-     * 文档落盘走原生桥（ai.saveWorkflowDoc），写入应用沙箱的
-     * ai-workflow-docs/<任务名>/ 目录；docsDir 为空表示不落盘。 */
+ * 与桌面版一致：复用全局设置的 aiWorkflow / aiWorkflowDocsDir 两个字段。
+ * 文档落盘走原生桥（ai.saveWorkflowDoc），写入应用沙箱的
+ * ai-workflow-docs/<任务名>/ 目录；docsDir 为空表示不落盘。 */
     getWorkflowSettings: function () {
       return desktop('getWorkflowSettings', [], { workflow: 'none', docsDir: '' });
     },
@@ -638,7 +645,43 @@
     },
 
     setPhoneMaxClients: function (max) {
+      /* 鸿蒙：上限持久在原生伺服器（名额只影响之后的接入） */
+      var nat = global.NWHarmony;
+      if (nat && typeof nat.invoke === 'function') {
+        return nat.invoke('ai', 'phoneSetMaxClients', { max: max }).then(function () {
+          return true;
+        }).catch(function () {
+          return false;
+        });
+      }
       return desktop('setPhoneMaxClients', [max], false);
+    },
+
+    /* ── 手机命令队列：/api/cmd 只排队，页面轮询取件在自身上下文执行 ──
+       原生 socket 回调线程不能跨线程执行页面 JS（华为文档：runJavaScript
+       必须在 UI 线程调用），排队 + 页面轮询是线程安全的正确姿势。 */
+    pollPhoneCommands: function () {
+      var nat = global.NWHarmony;
+      if (nat && typeof nat.invoke === 'function') {
+        return nat.invoke('ai', 'phonePendingCommands', {}).then(function (res) {
+          if (typeof res === 'string') {
+            try { res = JSON.parse(res); } catch (e) { res = []; }
+          }
+          return Array.isArray(res) ? res : [];
+        }).catch(function () {
+          return [];
+        });
+      }
+      // 桌面版有自己的原生 IPC 通道；纯网页部署无手机远控
+      return Promise.resolve([]);
+    },
+
+    phoneCommandResult: function (id, ok, error) {
+      var nat = global.NWHarmony;
+      if (nat && typeof nat.invoke === 'function') {
+        nat.invoke('ai', 'phoneCommandResult', { id: id, ok: ok !== false, error: error || '' })
+          .catch(function () {});
+      }
     },
 
     /* ------------------------ 主题与语言 ------------------------ */
@@ -679,15 +722,33 @@
     },
 
     /* -------------------- AI 代理（鸿蒙版直连，不走 tw-ai-proxy） --------------------
-       上游 aiFetch 先尝试 tw-ai-proxy:// 由桌面主进程转发；鸿蒙 ArkWeb 没有该协议
-       处理器。这里显式让 getAiProxyToken 拒绝，使 aiFetch 立即回退到 fetch(endpoint)
-       直连各厂商端点（配合已放开的 JS 白名单 / 原生拦截 / CSP，可正常出网）。 */
+ 上游 aiFetch 先尝试 tw-ai-proxy:// 由桌面主进程转发；鸿蒙 ArkWeb 没有该协议
+ 处理器。这里显式让 getAiProxyToken 拒绝，使 aiFetch 立即回退到 fetch(endpoint)
+ 直连各厂商端点（配合已放开的 JS 白名单 / 原生拦截 / CSP，可正常出网）。 */
     getAiProxyToken: function () {
       return Promise.reject(new Error('HarmonyOS 直连模式，无需代理令牌'));
     },
 
     /* -------------------- 手机远程（WebRTC 房间） -------------------- */
     getPhoneLink: function () {
+      /* 鸿蒙：原生远控服务直接给出带配对码的可扫 URL（每次打开弹层换新码，
+         旧码立即作废）与当前设备数；扫码兑换会话 Cookie 后进入与平板一致的
+         AI 页面（remote-bridge 远程模式）。无原生桥（纯网页部署）时走
+         WebRTC 房间（网页版链路）。 */
+      var nat = global.NWHarmony;
+      if (nat && typeof nat.invoke === 'function') {
+        return nat.invoke('ai', 'phonePageServer', {}).then(function (res) {
+          if (typeof res === 'string') {
+            try { res = JSON.parse(res); } catch (_e) { res = null; }
+          }
+          if (!res || !res.ok || !res.urls || !res.urls.length) {
+            return { ok: false, error: (res && res.error) || '局域网远控服务未启动' };
+          }
+          return { ok: true, urls: res.urls, clients: res.clients || 0, maxClients: res.maxClients || 0 };
+        }).catch(function (error) {
+          return { ok: false, error: (error && error.message) ? String(error.message) : '局域网远控服务调用失败' };
+        });
+      }
       var remote = NW.remote;
       if (!remote || !remote.isAvailable()) {
         return Promise.resolve({ ok: false, error: '当前浏览器不支持 WebRTC 远控' });
@@ -699,10 +760,32 @@
       });
     },
     phoneSyncBroadcast: function (payload) {
-      // AI 页面把会话变化/流式输出推给所有已连接的手机
+      /* 鸿蒙：事件经原生转发给所有已配对手机（SSE）。history 的完整快照可能
+         数 MB，超出桥单次调用的 2MB 限制——只送触发信号，原生直接从 AI 窗口
+         拉最新快照广播；纯网页部署（无原生桥）走 WebRTC 广播。 */
+      var nat = global.NWHarmony;
+      if (nat && typeof nat.invoke === 'function') {
+        var kind = (payload && payload.kind) || 'history';
+        var data = (payload && payload.data) || {};
+        var body = { kind: kind, data: data };
+        try {
+          if (JSON.stringify(body).length > 512 * 1024) {
+            body = { kind: kind, big: true };
+          }
+        } catch (e) {
+          body = { kind: kind, big: true };
+        }
+        nat.invoke('ai', 'phoneSyncPush', body).catch(function () {});
+        return;
+      }
       if (NW.phoneSync) NW.phoneSync.broadcastPush(payload);
     },
     onPhoneClientsChanged: function (callback) {
+      /* 双路注册：原生在设备接入/断开时调 window.__nwPhoneClients(n)；
+         纯网页部署走 WebRTC 的 clients 回调。 */
+      global.__nwPhoneClients = function (n) {
+        try { callback({ count: n }); } catch (e) { void e; }
+      };
       if (NW.phoneSync) NW.phoneSync.onClients(callback);
     },
 

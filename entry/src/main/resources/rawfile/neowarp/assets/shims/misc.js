@@ -11,10 +11,10 @@
   var storage = NW.storage;
   var rpc = NW.rpc;
 
-  /* 【根因修复】独立子窗口刚打开时 remoteServices 尚未通过 announce 建立，
-     rpc.isAvailable() 恒为 false，旧实现直接返回 null，导致项目分析"取不到数据"、
-     getSpriteStats 拿不到编辑器真实角色。改为：即使 isAvailable() 为 false 也
-     主动 discover 一次再调用；rpc.call 内部本身会 discover 并对 req 做 30s 兜底。 */
+  /* 根因修复独立子窗口刚打开时 remoteServices 尚未通过 announce 建立，
+ rpc.isAvailable() 恒为 false，旧实现直接返回 null，导致项目分析"取不到数据"、
+ getSpriteStats 拿不到编辑器真实角色。改为：即使 isAvailable() 为 false 也
+ 主动 discover 一次再调用；rpc.call 内部本身会 discover 并对 req 做 30s 兜底。 */
   function editorCall (method, args, timeout) {
     var doCall = function () {
       return rpc.call('editor', method, args, timeout || 15000).catch(function () { return null; });
@@ -33,11 +33,11 @@
   }
 
   /* 原生单例直连（任务管理器专用）：
-     任务管理器是独立子窗口/页面，跨窗口 RPC 的服务发现是异步的，
-     rpc.isAvailable() 在页面刚打开时返回 false，导致 editorCall 直接给 null，
-     界面表现为「CPU 0 / RAM 0 / 获取角色数据中」一直转。
-     原生服务（system.getStats 返回 {system, sprites}）是全局单例，任一窗口
-     经 HarmonyNative.invoke 都能直连，绕开 RPC 发现，最可靠。 */
+ 任务管理器是独立子窗口/页面，跨窗口 RPC 的服务发现是异步的，
+ rpc.isAvailable() 在页面刚打开时返回 false，导致 editorCall 直接给 null，
+ 界面表现为「CPU 0 / RAM 0 / 获取角色数据中」一直转。
+ 原生服务（system.getStats 返回 {system, sprites}）是全局单例，任一窗口
+ 经 HarmonyNative.invoke 都能直连，绕开 RPC 发现，最可靠。 */
   function nativeCall (ns, method, args) {
     var bridge = global.NWHarmony;
     if (bridge && typeof bridge.invoke === 'function') {
@@ -282,11 +282,11 @@
   }
 
   /* ---------------------------- 手机预览 ---------------------------- */
-  /* 【鸿蒙版根因修复】网页版用 WebRTC + 公网 MQTT 信令做实时舞台串流，
-     但离线 ArkWeb 无 INTERNET 权限，且 NW.stageShare 只存在于编辑器页面，
-     独立子窗口里 undefined → 必然"预览服务启动失败"。
-     改用鸿蒙原生「接续」局域网 HTTP 服务（handoff.startSession('send')）：
-     把最近保存的项目开成 send 会话，返回二维码 URL，手机扫码即可查看/下载。 */
+  /* 鸿蒙版根因修复网页版用 WebRTC + 公网 MQTT 信令做实时舞台串流，
+ 但离线 ArkWeb 无 INTERNET 权限，且 NW.stageShare 只存在于编辑器页面，
+ 独立子窗口里 undefined → 必然"预览服务启动失败"。
+ 改用鸿蒙原生「接续」局域网 HTTP 服务（handoff.startSession('send')）：
+ 把最近保存的项目开成 send 会话，返回二维码 URL，手机扫码即可查看/下载。 */
   global.MobilePreviewPreload = {
     start: function () {
       return nativeCall('handoff', 'startSession', { mode: 'send', filePath: '' }).then(function (r) {
@@ -357,12 +357,59 @@
   };
 
   /* ---------------------------- 分离舞台 ---------------------------- */
+  /* ---------------------------- 分离舞台 ----------------------------
+ 鸿蒙链路实现：帧由编辑器经 editor 服务广播（JPEG dataURL，
+ 已正立、无需翻转）；画布尺寸与键鼠输入经 editor 服务回传编辑器 VM。 */
   global.DetachedStagePreload = {
-    onFrame: function () {},
-    onClose: function () {},
-    onDimensions: function () {},
-    sendFrameSize: function () {},
-    sendInput: function () {},
-    ready: function () {}
+    onFrame: function (cb) {
+      try {
+        if (global.NW && global.NW.rpc && typeof global.NW.rpc.on === 'function') {
+          global.NW.rpc.on('editor', 'stageFrame', function (frame) {
+            if (typeof cb === 'function' && frame) cb(frame);
+          });
+        }
+      } catch (_e) { /* 桥未就绪 */ }
+    },
+    onDimensions: function () {
+      /* 帧自带 stageWidth/stageHeight，无需单独尺寸事件 */
+    },
+    onClose: function (cb) {
+      /* 编辑器侧关闭本窗口（返回条退出/销毁）时经窗口清单广播触发 */
+      var install = function () {
+        try {
+          if (!(global.NWHarmony && typeof global.NWHarmony.onWindowState !== 'undefined')) {
+            global.setTimeout(install, 150);
+            return;
+          }
+          var prev = global.NWHarmony.onWindowState;
+          global.NWHarmony.onWindowState = function (key, exists) {
+            if (typeof prev === 'function') prev(key, exists);
+            if (key === 'detached-stage' && exists === false && typeof cb === 'function') cb();
+          };
+        } catch (_e) { /* 忽略 */ }
+      };
+      install();
+    },
+    sendFrameSize: function (size) {
+      try {
+        if (global.NW && global.NW.rpc) {
+          global.NW.rpc.call('editor', 'stageFrameSize', [size || null]).catch(function () {});
+        }
+      } catch (_e) { /* 桥未就绪 */ }
+    },
+    sendInput: function (data) {
+      try {
+        if (global.NW && global.NW.rpc) {
+          global.NW.rpc.call('editor', 'detachedStageInput', [data || null]).catch(function () {});
+        }
+      } catch (_e) { /* 桥未就绪 */ }
+    },
+    ready: function () {
+      try {
+        if (global.NW && global.NW.rpc) {
+          global.NW.rpc.call('editor', 'detachedStageReady', []).catch(function () {});
+        }
+      } catch (_e) { /* 桥未就绪 */ }
+    }
   };
 })(window);

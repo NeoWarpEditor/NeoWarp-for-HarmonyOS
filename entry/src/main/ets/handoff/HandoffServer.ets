@@ -1,4 +1,5 @@
 /**
+*
  * HandoffServer —— 多设备协同「接续」服务器（协议 v1）
  *
  * 复刻 NeoWarp 桌面版 src-main/handoff-server.js 的 HTTP 协议（手机版适配方案），
@@ -6,20 +7,20 @@
  * 手机客户端可直接扫码连接本服务器。
  *
  * 端点（与桌面版逐字节兼容）：
- *   GET    /v1/handoff | /v1/handoff/info   会话信息
- *   GET    /v1/handoff/ping                 心跳
- *   POST   /v1/handoff/offers               发起接续（receive）
- *   GET    /v1/handoff/offers/<id>          查询确认状态与已收字节（receive）
- *   PUT    /v1/handoff/offers/<id>/file     上传文件，Content-Range 续传（receive）
- *   DELETE /v1/handoff/offers/<id>          取消接续（receive）
- *   GET/HEAD /v1/handoff/project            下载项目，Range 续传（send）
+ * GET /v1/handoff | /v1/handoff/info 会话信息
+ * GET /v1/handoff/ping 心跳
+ * POST /v1/handoff/offers 发起接续（receive）
+ * GET /v1/handoff/offers/<id> 查询确认状态与已收字节（receive）
+ * PUT /v1/handoff/offers/<id>/file 上传文件，Content-Range 续传（receive）
+ * DELETE /v1/handoff/offers/<id> 取消接续（receive）
+ * GET/HEAD /v1/handoff/project 下载项目，Range 续传（send）
  *
  * 安全模型（与桌面版一致）：
- *   - 二维码 URL 带一次性会话令牌（32 字节 base64url），10 分钟过期，常数时间比较
- *   - 只接受私网来源，公网一律 403
- *   - 接收必须经过确认框；被拒绝设备 60s 冷却
- *   - 上传不设体积上限（仅受设备可用磁盘约束），文件名清洗防路径穿越
- *   - 收尾强制 SHA-256 校验，不符不落盘
+ * - 二维码 URL 带一次性会话令牌（32 字节 base64url），10 分钟过期，常数时间比较
+ * - 只接受私网来源，公网一律 403
+ * - 接收必须经过确认框；被拒绝设备 60s 冷却
+ * - 上传不设体积上限（仅受设备可用磁盘约束），文件名清洗防路径穿越
+ * - 收尾强制 SHA-256 校验，不符不落盘
  */
 
 import { socket } from '@kit.NetworkKit';
@@ -40,7 +41,7 @@ const UPLOAD_TTL_MS: number = 30 * 60 * 1000;
 const OFFER_IDLE_MS: number = 2 * 60 * 1000;
 // 鸿蒙版不设上传体积上限（桌面版限 sb3 512MB / js 16MB）。
 // 取 Number.MAX_SAFE_INTEGER 作为事实上的无限制值：任何真实文件都不会超过，
-// 同时保留 kindMaxBytes() 调用点与原协议结构，避免大面积改动引入回归。
+// 同时保留 kindMaxBytes 调用点与原协议结构，避免大面积改动引入回归。
 const MAX_SCRATCH_BYTES: number = Number.MAX_SAFE_INTEGER;
 const MAX_EXTENSION_BYTES: number = Number.MAX_SAFE_INTEGER;
 const PROGRESS_INTERVAL_MS: number = 200;
@@ -145,7 +146,7 @@ interface ConnState {
   uploadOfferId: string;
   createdAt: number;
   closed: boolean;
-  // 异步发送链：socket.send() 返回 Promise，必须等它 resolve 后才能关闭连接，
+  // 异步发送链：socket.send 返回 Promise，必须等它 resolve 后才能关闭连接，
   // 否则响应体尚未刷到对端 socket 就被 close，安卓 OkHttp 读到 EOF 报
   // "unexpected end of stream"（扫码握手 / 分片回执都可能中招）。
   sendChain: Promise<void>;
@@ -437,9 +438,9 @@ export class HandoffServer {
     });
 
     // 端口策略（修复真机「会话启动失败」）：
-    //   优先 port=0 让系统分配空闲端口（彻底避开占用/保留端口冲突），
-    //   通过 getLocalAddress() 读回实际端口；若该形态不支持 port=0，
-    //   再退回 53421~53430 逐个尝试。每次尝试用全新实例，避免失败后状态污染。
+    // 优先 port=0 让系统分配空闲端口（彻底避开占用/保留端口冲突），
+    // 通过 getLocalAddress 读回实际端口；若该形态不支持 port=0，
+    // 再退回 53421~53430 逐个尝试。每次尝试用全新实例，避免失败后状态污染。
     let bound: boolean = false;
     let lastError: string = '无法监听端口';
     const candidates: number[] = [0, 53421, 53422, 53423, 53424, 53425, 53426, 53427, 53428, 53429, 53430];
@@ -686,8 +687,8 @@ export class HandoffServer {
       info.bodyFileFd = -1;
     }
     this.conns.delete(info.conn);
-    // 【修复 unexpected end of stream】socket.send() 是异步 Promise。旧实现
-    // respond() 发出 send 后立即同步 close()，响应尚未刷到对端 socket 就被关闭，
+    // 修复 unexpected end of streamsocket.send 是异步 Promise。旧实现
+    // respond 发出 send 后立即同步 close，响应尚未刷到对端 socket 就被关闭，
     // 安卓 OkHttp 读到 EOF → "unexpected end of stream"（扫码握手/分片回执都可能中招）。
     // 这里等待发送链清空再真正关闭连接；同步标记已置位，重入会被上面的守卫挡住。
     const chain: Promise<void> = info.sendChain;
@@ -729,8 +730,8 @@ export class HandoffServer {
         this.closeConn(info);
         return;
       }
-      // 【修复：请求体过大】PUT 上传时，TCP 首包通常同时带来 header 和一部分文件 body。
-      // 旧逻辑在 parseHead 后直接 onBody()，但此时 receiving 仍为 false（要到 finishRequest
+      // 修复：请求体过大PUT 上传时，TCP 首包通常同时带来 header 和一部分文件 body。
+      // 旧逻辑在 parseHead 后直接 onBody，但此时 receiving 仍为 false（要到 finishRequest
       // → handleUpload 才置 true），这段文件 body 被误当成 JSON body，触发 MAX_JSON_BODY
       // (64KB) 的 413「请求体过大」，导致稍大的文件（实测 ~1.2MB）上传失败。
       // 这里在解析完 header 后立刻识别上传请求并完成 handleUpload（含 token 校验、offer
@@ -960,7 +961,7 @@ export class HandoffServer {
 
   private checkToken(req: ParsedRequest): boolean {
     if (this.token.length === 0) return false;
-    // 【修复：大文件传到一半被会话 10 分钟硬过期打断】
+    // 修复：大文件传到一半被会话 10 分钟硬过期打断
     // 只要当前有分片正在上传（或刚完成、手机仍在轮询确认），就视为会话活跃，
     // 忽略固定 TTL；否则 98MB 文件在慢网下传超 10 分钟后，所有 PUT 被 401 拒绝，
     // 手机端被迫重建会话从头传，表现为「快传完又退回几 MB 重来」。
@@ -1236,7 +1237,7 @@ export class HandoffServer {
     offer.lastActivityAt = Date.now();
     info.bodyFileFd = fd;
     info.bodyWritten = offset;
-    // 【修复：大文件分片上传卡在 0%】一个 PUT 请求只携带一片（手机端按 ~4MB 分片），
+    // 修复：大文件分片上传卡在 0%一个 PUT 请求只携带一片（手机端按 ~4MB 分片），
     // bodyTarget 必须是「本片结束位置」而不是整文件大小。旧写法 bodyTarget = offer.sizeBytes
     // 会让第一片写完后 bodyWritten(如 4MB) 永远到不了 bodyTarget(如 98MB)，finishUpload
     // 不触发、不返回响应，手机端一直等响应 → 进度停在 0%。
@@ -1553,8 +1554,8 @@ export class HandoffServer {
     const merged: Uint8Array = new Uint8Array(body.length + head.length);
     merged.set(textEncode(head), 0);
     merged.set(body, head.length);
-    // 【修复 unexpected end of stream】把每次 send 串进连接的发送链。
-    // closeConn() 会等这条链清空后才 close()，保证响应完整送达对端。
+    // 修复 unexpected end of stream把每次 send 串进连接的发送链。
+    // closeConn 会等这条链清空后才 close，保证响应完整送达对端。
     info.sendChain = info.sendChain.then((): Promise<void> => {
       return info.conn.send({ data: merged.buffer as ArrayBuffer });
     }).catch((_e: Object) => { /* 连接已断开：吞掉错误，不阻断后续关闭 */ });

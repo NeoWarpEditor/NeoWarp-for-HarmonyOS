@@ -1,16 +1,23 @@
-# ---------- HarmonyOS / hvigor 构建产物 ----------
+# ---------- HarmonyOS / hvigor 构建产物与本地缓存 ----------
+build/
 entry/build/
 .hvigor/
+.preview/
+.cxx/
 oh_modules/
 node_modules/
 *.log
+local.properties
 
 # ---------- 本地签名材料（由 scripts/sign_hap.mjs 重新生成）----------
 signing/
+*.p12
+*.p7b
+*.keystore
+*.jks
 
-# ---------- 生成物：验证报告与预览截图（非源码，由脚本产出）----------
-dist/*-report.json
-dist/preview*.png
+# ---------- 本地分发与校验输出目录（HAP、验证报告、预览截图均不入库）----------
+dist/
 
 # ---------- HAP 构建产物（体积巨大，走本地分发，不入库）----------
 *.hap

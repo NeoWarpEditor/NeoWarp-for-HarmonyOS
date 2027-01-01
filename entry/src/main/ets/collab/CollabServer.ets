@@ -1,14 +1,15 @@
 /**
+*
  * CollabServer —— HarmonyOS 版局域网协作服务端（协议 v3）
  *
  * 对齐桌面版 src-main/collaboration-server.js：
- *   - HTTP GET /discover（无 CORS、每 IP 60 次/60 秒限流）、其它路径 404 文本
- *   - WebSocket 升级：路径 /、版本 13、拒绝带 Origin 的升级、连接/单 IP/未认证上限
- *   - 认证 v3：auth-init -> auth-challenge（PBKDF2 210000 次 + nonce/salt 校验）
- *             -> auth {proof} -> auth-result {serverProof, permissions, members}
- *   - 认证后所有入站验签、所有出站签名（MAC 追加在 JSON 末尾）
- *   - project-update 载荷解码（sb3/json/裸 JSON）+ 语义权限校验 + 拒绝/重发限流
- *   - 单帧 TEXT、PING/PONG、30s 心跳、65s 空闲断开、认证前 16KB 缓冲上限
+ * - HTTP GET /discover（无 CORS、每 IP 60 次/60 秒限流）、其它路径 404 文本
+ * - WebSocket 升级：路径 /、版本 13、拒绝带 Origin 的升级、连接/单 IP/未认证上限
+ * - 认证 v3：auth-init -> auth-challenge（PBKDF2 210000 次 + nonce/salt 校验）
+ * -> auth {proof} -> auth-result {serverProof, permissions, members}
+ * - 认证后所有入站验签、所有出站签名（MAC 追加在 JSON 末尾）
+ * - project-update 载荷解码（sb3/json/裸 JSON）+ 语义权限校验 + 拒绝/重发限流
+ * - 单帧 TEXT、PING/PONG、30s 心跳、65s 空闲断开、认证前 16KB 缓冲上限
  */
 import { socket, connection } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
@@ -133,7 +134,7 @@ export class CollabServer {
     this.ipBans.clear();
     this.discoverLog.clear();
 
-    // 绑定 IPv4 通配地址 0.0.0.0：覆盖 Wi-Fi、热点(ap0)、USB、有线等多网卡网段（与安卓 Host 一致）；
+    // 绑定 IPv4 通配地址 .0：覆盖 Wi-Fi、热点(ap0)、USB、有线等多网卡网段（与安卓 Host 一致）；
     // getInfo 仍返回首选局域网 IP 供界面展示与分享。
     // 端口不静默顺延：顺延会导致只扫单个端口的对端（安卓 discoverSessions）搜不到房间，
     // 因此端口被占用时直接报错，让用户更换端口。
@@ -148,7 +149,7 @@ export class CollabServer {
       // listen 成功后设置 TCPNoDelay / keepAlive / 缓冲区（官方要求 listen 成功后才可调 setExtraOptions）
       applyTcpServerOptions(srv);
       // 官方文档 TCPSocketServer.listen / bind：端口被占用失败时会由系统随机分配端口并正常 resolve。
-      // 必须通过 getLocalAddress() 核对实际监听端口，否则 UI 显示请求端口而实际监听随机端口，其他端永远搜不到/连不上。
+      // 必须通过 getLocalAddress 核对实际监听端口，否则 UI 显示请求端口而实际监听随机端口，其他端永远搜不到/连不上。
       let actualPort: number = -1;
       try {
         const localAddr: socket.NetAddress = await srv.getLocalAddress();

@@ -1,10 +1,11 @@
 /**
+*
  * 设备形态识别：PC / 平板 / 阔折叠 / 三折叠
  *
  * 判据优先级：
- *   1) 折痕数量 + foldStatus  → 区分阔折叠 / 三折叠及其展开态
- *   2) 窗口宽度 vp + 宽高比  → 区分 PC / 平板横竖 / 紧凑屏
- *   3) 输入设备能力            → PC 键鼠特征
+ * 1) 折痕数量 + foldStatus → 区分阔折叠 / 三折叠及其展开态
+ * 2) 窗口宽度 vp + 宽高比 → 区分 PC / 平板横竖 / 紧凑屏
+ * 3) 输入设备能力 → PC 键鼠特征
  *
  * 所有对外结果是静态类型 DeviceSnapshot，供布局与性能调度共用。
  */
@@ -54,7 +55,7 @@ export class DeviceProfile {
 
   static readFoldState(): FoldState {
     try {
-      // API 26: display.getFoldStatus(): display.FoldStatus
+      // API 26: display.getFoldStatus: display.FoldStatus
       const status: number = display.getFoldStatus() as number;
       switch (status) {
         case 1: return FoldState.FOLDED;
@@ -70,7 +71,7 @@ export class DeviceProfile {
   static readCreaseRegions(): CreaseRegion[] {
     const result: CreaseRegion[] = [];
     try {
-      // API 26: display.getCurrentFoldCreaseRegion(): FoldCreaseRegion
+      // API 26: display.getCurrentFoldCreaseRegion: FoldCreaseRegion
       const region = display.getCurrentFoldCreaseRegion();
       if (region !== null && region.creaseRects !== undefined) {
         const rects = region.creaseRects;
@@ -84,9 +85,10 @@ export class DeviceProfile {
     return result;
   }
 
-  /**
-   * 生成形态快照。widthVp/heightVp 由 window 的 windowRect 换算后传入。
-   */
+/**
+  *
+ * 生成形态快照。widthVp/heightVp 由 window 的 windowRect 换算后传入。
+ */
   static snapshot(widthVp: number, heightVp: number, dpr: number): DeviceSnapshot {
     const foldState: FoldState = DeviceProfile.readFoldState();
     const creases: CreaseRegion[] = DeviceProfile.readCreaseRegions();

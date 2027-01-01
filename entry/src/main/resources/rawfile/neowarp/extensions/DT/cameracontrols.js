@@ -397,18 +397,18 @@
             text: Scratch.translate("camera direction"),
           },
           /*
-          // debugging blocks
-          {
-            opcode: "getCX",
-            blockType: Scratch.BlockType.REPORTER,
-            text: "client x",
-          },
-          {
-            opcode: "getCY",
-            blockType: Scratch.BlockType.REPORTER,
-            text: "client y",
-          },
-          */
+ // debugging blocks
+ {
+ opcode: "getCX",
+ blockType: Scratch.BlockType.REPORTER,
+ text: "client x",
+ },
+ {
+ opcode: "getCY",
+ blockType: Scratch.BlockType.REPORTER,
+ text: "client y",
+ },
+ */
           "---",
           {
             opcode: "blocktx",

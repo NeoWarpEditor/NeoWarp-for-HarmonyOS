@@ -10,9 +10,9 @@
   const textDecoder = new TextDecoder();
 
   /**
-   * @param {Uint8Array} bytes
-   * @returns {string}
-   */
+ * @param {Uint8Array} bytes
+ * @returns {string}
+ */
   const encodeBinary = (bytes) => {
     // Pre-allocating buffer seems to be much faster than string concatenation
     const buffer = new Uint8Array(Math.ceil((bytes.length * 8) / 3));
@@ -64,9 +64,9 @@
   };
 
   /**
-   * @param {string} string
-   * @returns {Uint8Array}
-   */
+ * @param {string} string
+ * @returns {Uint8Array}
+ */
   const decodeBinary = (string) => {
     const encodedBytes = Math.floor((string.length * 3) / 8);
     const result = new Uint8Array(encodedBytes);
@@ -118,15 +118,15 @@
   };
 
   /**
-   * @param {string} text
-   * @returns {string}
-   */
+ * @param {string} text
+ * @returns {string}
+ */
   const encodeText = (text) => encodeBinary(textEncoder.encode(text));
 
   /**
-   * @param {string} text
-   * @returns {string}
-   */
+ * @param {string} text
+ * @returns {string}
+ */
   const decodeText = (text) => {
     // All characters must be in range [1, 8]
     for (let i = 0; i < text.length; i++) {
@@ -140,29 +140,29 @@
 
   // Uncomment this to validate that the encoding and decoding is correct.
   /*
-  const stressValidate = () => {
-    for (let i = 0; i < 100000; i++) {
-      const randomLength = Math.floor(Math.random() * 1000);
-      const randomArray = new Uint8Array(randomLength);
-      for (let j = 0; j < randomLength; j++) {
-        randomArray[j] = Math.floor(Math.random() * 256);
-      }
-      const encoded = encodeBinary(randomArray);
-      const decoded = decodeBinary(encoded);
-      if (decoded.length !== randomArray.length) {
-        debugger;
-      }
-      for (let j = 0; j < randomArray.length; j++) {
-        if (randomArray[j] !== decoded[j]) {
-          debugger;
-        }
-      }
-    }
-  };
-  console.time('validate');
-  stressValidate();
-  console.timeEnd('validate');
-  */
+ const stressValidate = () => {
+ for (let i = 0; i < 100000; i++) {
+ const randomLength = Math.floor(Math.random() * 1000);
+ const randomArray = new Uint8Array(randomLength);
+ for (let j = 0; j < randomLength; j++) {
+ randomArray[j] = Math.floor(Math.random() * 256);
+ }
+ const encoded = encodeBinary(randomArray);
+ const decoded = decodeBinary(encoded);
+ if (decoded.length !== randomArray.length) {
+ debugger;
+ }
+ for (let j = 0; j < randomArray.length; j++) {
+ if (randomArray[j] !== decoded[j]) {
+ debugger;
+ }
+ }
+ }
+ };
+ console.time('validate');
+ stressValidate();
+ console.timeEnd('validate');
+ */
 
   class NumericalEncodingV2 {
     getInfo() {

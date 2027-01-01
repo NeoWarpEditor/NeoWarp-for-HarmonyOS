@@ -1,14 +1,15 @@
 /**
+*
  * CollabClient —— HarmonyOS 版协作「加入者」客户端（协议 v3）
  *
  * 对齐桌面版 src-main/windows/collaboration.js：
- *   - 原始 TCP 升级 WebSocket（不带 Origin 请求头）
- *   - auth-init {version:3} -> auth-challenge（严格校验 version/iterations/nonce/salt）
- *     -> PBKDF2-HMAC-SHA256 210000 次 + HMAC proof -> auth-result 校验 serverProof
- *     -> 派生 sessionKey，认证成功后才进入协作状态
- *   - 认证前丢弃一切非认证消息；认证失败立即断开
- *   - 认证后所有入站消息验签、所有出站消息签名
- *   - 应用层心跳 25s / 70s 超时；连接+认证总超时 10s
+ * - 原始 TCP 升级 WebSocket（不带 Origin 请求头）
+ * - auth-init {version:3} -> auth-challenge（严格校验 version/iterations/nonce/salt）
+ * -> PBKDF2-HMAC-SHA256 210000 次 + HMAC proof -> auth-result 校验 serverProof
+ * -> 派生 sessionKey，认证成功后才进入协作状态
+ * - 认证前丢弃一切非认证消息；认证失败立即断开
+ * - 认证后所有入站消息验签、所有出站消息签名
+ * - 应用层心跳 25s / 70s 超时；连接+认证总超时 10s
  */
 import { socket } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
@@ -69,10 +70,11 @@ export class CollabClient {
   private sendQueue: TcpSendQueue = new TcpSendQueue();
   private msgChain: Promise<void> = Promise.resolve();
 
-  /**
-   * 连接并完成认证。
-   * 成功 resolve ''，失败 resolve 错误文案（不会 reject，便于上层转成 BridgeEnvelope）。
-   */
+/**
+  *
+ * 连接并完成认证。
+ * 成功 resolve ''，失败 resolve 错误文案（不会 reject，便于上层转成 BridgeEnvelope）。
+ */
   join(opts: CollabJoinOptions, cb: CollabClientCallbacks): Promise<string> {
     if (this.sock !== null || this.disposed) return Promise.resolve('已在连接中');
     this.opts = opts;

@@ -36,22 +36,22 @@
   /* eslint-disable */
 
   /*!
-   * Copyright (c) 2006-2007 Erin Catto http://www.gphysics.com
-   *
-   * This software is provided 'as-is', without any express or implied
-   * warranty.  In no event will the authors be held liable for any damages
-   * arising from the use of this software.
-   * Permission is granted to anyone to use this software for any purpose,
-   * including commercial applications, and to alter it and redistribute it
-   * freely, subject to the following restrictions:
-   * 1. The origin of this software must not be misrepresented; you must not
-   * claim that you wrote the original software. If you use this software
-   * in a product, an acknowledgment in the product documentation would be
-   * appreciated but is not required.
-   * 2. Altered source versions must be plainly marked as such, and must not be
-   * misrepresented as being the original software.
-   * 3. This notice may not be removed or altered from any source distribution.
-   */
+ * Copyright (c) 2006-2007 Erin Catto http://www.gphysics.com
+ *
+ * This software is provided 'as-is', without any express or implied
+ * warranty. In no event will the authors be held liable for any damages
+ * arising from the use of this software.
+ * Permission is granted to anyone to use this software for any purpose,
+ * including commercial applications, and to alter it and redistribute it
+ * freely, subject to the following restrictions:
+ * 1. The origin of this software must not be misrepresented; you must not
+ * claim that you wrote the original software. If you use this software
+ * in a product, an acknowledgment in the product documentation would be
+ * appreciated but is not required.
+ * 2. Altered source versions must be plainly marked as such, and must not be
+ * misrepresented as being the original software.
+ * 3. This notice may not be removed or altered from any source distribution.
+ */
 
   var Box2D = {};
   (function (a2j, undefined) {
@@ -12171,16 +12171,16 @@
 
   const prevPos = {};
   /**
-   * Active b2Body/s in the world.
-   * @type {Object.<string,*>}
-   */
+ * Active b2Body/s in the world.
+ * @type {Object.<string,*>}
+ */
   const bodies = {};
   // const joints = {};
   const pinned = {}; // Map of IDs to pinned joints
   /**
-   * The runtime instantiating this block package.
-   * @type {Array}
-   */
+ * The runtime instantiating this block package.
+ * @type {Array}
+ */
   const stageBodies = [];
 
   // const categorySeq = 1;
@@ -12290,7 +12290,7 @@
     }
   };
 
-  // ['', 'Define Spring Length: %n Damping: %n  Freq: %n', '_defineSpring', 100, 0.5, 8],
+  // ['', 'Define Spring Length: %n Damping: %n Freq: %n', '_defineSpring', 100, 0.5, 8],
   const defSpring = { len: 100, damp: 0.7, freq: 5 };
   const _defineSpring = function (len, damp, freq) {
     defSpring.len = len < 0.1 ? 0.1 : len / zoom;
@@ -12376,20 +12376,20 @@
     }
 
     // if (!jName) {
-    //     ujidSeq++;
-    //     jName = `_${ujidSeq}`;
+    // ujidSeq++;
+    // jName = `_${ujidSeq}`;
     // }
     // joints[jName] = joint;
     return joint;
   };
 
   /**
-   * Set the X and Y coordinates (No Fencing)
-   * @param {!RenderedTarget} rt the renderedTarget.
-   * @param {!number} x New X coordinate, in Scratch coordinates.
-   * @param {!number} y New Y coordinate, in Scratch coordinates.
-   * @param {?boolean} force Force setting X/Y, in case of dragging
-   */
+ * Set the X and Y coordinates (No Fencing)
+ * @param {!RenderedTarget} rt the renderedTarget.
+ * @param {!number} x New X coordinate, in Scratch coordinates.
+ * @param {!number} y New Y coordinate, in Scratch coordinates.
+ * @param {?boolean} force Force setting X/Y, in case of dragging
+ */
   const _setXY = function (rt, x, y, force) {
     if (rt.isStage) return;
     if (rt.dragging && !force) return;
@@ -12503,9 +12503,9 @@
   class Scratch3Griffpatch {
     constructor() {
       /**
-       * The runtime instantiating this block package.
-       * @type {Runtime}
-       */
+ * The runtime instantiating this block package.
+ * @type {Runtime}
+ */
       this.runtime = vm.runtime;
 
       // Clear target motion state values when the project starts.
@@ -12542,16 +12542,16 @@
     }
 
     /**
-     * The key to load & store a target's music-related state.
-     * @type {string}
-     */
+ * The key to load & store a target's music-related state.
+ * @type {string}
+ */
     static get STATE_KEY() {
       return "Scratch.Griffpatch";
     }
 
     /**
-     * @returns {object} metadata for this extension and its blocks.
-     */
+ * @returns {object} metadata for this extension and its blocks.
+ */
     getInfo() {
       return {
         id: "griffpatch",
@@ -12656,29 +12656,29 @@
             filter: [Scratch.TargetType.SPRITE],
           },
           // {
-          //     opcode: 'setPhysics',
-          //     blockType: BlockType.COMMAND,
-          //     text: Scratch.translate({
-          //         id: 'griffpatch.setPhysics',
-          //         default: 'enable physics for sprite [shape]',
-          //         description: 'Enable Physics for this Sprite'
-          //     }),
-          //     arguments: {
-          //         shape: {
-          //             type: ArgumentType.STRING,
-          //             menu: 'ShapeTypes',
-          //             defaultValue: 'costume'
-          //         }
-          //     }
+          // opcode: 'setPhysics',
+          // blockType: BlockType.COMMAND,
+          // text: Scratch.translate({
+          // id: 'griffpatch.setPhysics',
+          // default: 'enable physics for sprite [shape]',
+          // description: 'Enable Physics for this Sprite'
+          // }),
+          // arguments: {
+          // shape: {
+          // type: ArgumentType.STRING,
+          // menu: 'ShapeTypes',
+          // defaultValue: 'costume'
+          // }
+          // }
           // },
           // {
-          //     opcode: 'setPhysicsAll',
-          //     blockType: BlockType.COMMAND,
-          //     text: Scratch.translate({
-          //         id: 'griffpatch.setPhysicsAll',
-          //         default: 'enable physics for all sprites',
-          //         description: 'Enable Physics For All Sprites'
-          //     })
+          // opcode: 'setPhysicsAll',
+          // blockType: BlockType.COMMAND,
+          // text: Scratch.translate({
+          // id: 'griffpatch.setPhysicsAll',
+          // default: 'enable physics for all sprites',
+          // description: 'Enable Physics For All Sprites'
+          // })
           // },
           //
           "---",
@@ -13085,23 +13085,23 @@
             hideFromPalette: true,
           },
           // {
-          //     opcode: 'pinSprite',
-          //     blockType: BlockType.COMMAND,
-          //     text: Scratch.translate({
-          //         id: 'griffpatch.pinSprite',
-          //         default: 'pin to world at sprite\'s x: [x] y: [y]',
-          //         description: 'Pin the sprite'
-          //     }),
-          //     arguments: {
-          //         x: {
-          //             type: ArgumentType.NUMBER,
-          //             defaultValue: 0
-          //         },
-          //         y: {
-          //             type: ArgumentType.NUMBER,
-          //             defaultValue: 0
-          //         }
-          //     }
+          // opcode: 'pinSprite',
+          // blockType: BlockType.COMMAND,
+          // text: Scratch.translate({
+          // id: 'griffpatch.pinSprite',
+          // default: 'pin to world at sprite\'s x: [x] y: [y]',
+          // description: 'Pin the sprite'
+          // }),
+          // arguments: {
+          // x: {
+          // type: ArgumentType.NUMBER,
+          // defaultValue: 0
+          // },
+          // y: {
+          // type: ArgumentType.NUMBER,
+          // defaultValue: 0
+          // }
+          // }
           // },
 
           "---",
@@ -13279,10 +13279,10 @@
     }
 
     /**
-     * Play a drum sound for some number of beats.
-     * @property {number} x - x offset.
-     * @property {number} y - y offset.
-     */
+ * Play a drum sound for some number of beats.
+ * @property {number} x - x offset.
+ * @property {number} y - y offset.
+ */
     doTick() {
       // args, util) {
       // this._playDrumForBeats(args.DRUM, args.BEATS, util);
@@ -13295,10 +13295,10 @@
       // const allTargets = this.runtime.targets;
       // if (allTargets === null) return;
       // for (let i = 0; i < allTargets.length; i++) {
-      //     const target = allTargets[i];
-      //     if (!target.isStage) {
-      //         target.setXY(target.x + dx, target.y + dy);
-      //     }
+      // const target = allTargets[i];
+      // if (!target.isStage) {
+      // target.setXY(target.x + dx, target.y + dy);
+      // }
       // }
 
       // util.target.setXY(util.target.x + dx, util.target.y + dy);
@@ -13382,10 +13382,10 @@
     }
 
     /**
-     * Play a drum sound for some number of beats.
-     * @property {number} x - x offset.
-     * @property {number} y - y offset.
-     */
+ * Play a drum sound for some number of beats.
+ * @property {number} x - x offset.
+ * @property {number} y - y offset.
+ */
     setPhysicsAll() {
       const allTargets = this.runtime.targets;
       if (allTargets === null) return;
@@ -13398,11 +13398,11 @@
     }
 
     /**
-     * Play a drum sound for some number of beats.
-     * @param {object} args - the block arguments.
-     * @param {object} util - utility object provided by the runtime.
-     * @property {string} shape - the shape
-     */
+ * Play a drum sound for some number of beats.
+ * @param {object} args - the block arguments.
+ * @param {object} util - utility object provided by the runtime.
+ * @property {string} shape - the shape
+ */
     setPhysics(args, util) {
       // this._playDrumForBeats(args.DRUM, args.BEATS, util);
       // if (util.runtime.audioEngine === null) return;
@@ -13434,13 +13434,13 @@
       }
 
       // if (drawable._transformDirty) {
-      //     drawable._calculateTransform();
+      // drawable._calculateTransform();
       // }
       // const points = drawable._getTransformedHullPoints();
       //
       // const hullPoints = [];
       // for (const i in points) {
-      //     hullPoints.push({x: points[i][0] - target.x, y: points[i][1] - target.y});
+      // hullPoints.push({x: points[i][0] - target.x, y: points[i][1] - target.y});
       // }
 
       const points = drawable._convexHullPoints;
@@ -13513,11 +13513,11 @@
     }
 
     /**
-     *
-     * @param svg the svg element
-     * @param {Array} hullPointsList array of points
-     * @private
-     */
+ *
+ * @param svg the svg element
+ * @param {Array} hullPointsList array of points
+ * @private
+ */
     _fetchPolygonPointsFromSVG(svg, hullPointsList, ox, oy, scaleX, scaleY) {
       if (svg.tagName === "g" || svg.tagName === "svg") {
         if (svg.hasChildNodes()) {
@@ -13540,7 +13540,7 @@
       }
       // This is it boys! Get that svg data :)
       // <path xmlns="http://www.w3.org/2000/svg" d="M 1 109.7118 L 1 1.8097 L 60.3049 38.0516 L 117.9625 1.8097 L 117.9625 109.7118 L 59.8931 73.8817 Z "
-      //  data-paper-data="{&quot;origPos&quot;:null}" stroke-width="2" fill="#9966ff"/>
+      // data-paper-data="{&quot;origPos&quot;:null}" stroke-width="2" fill="#9966ff"/>
 
       let fx;
       let fy;
@@ -13697,13 +13697,13 @@
     }
 
     /**
-     * Set's the sprites position.
-     * @param {object} args - the block arguments.
-     * @param {object} util - utility object provided by the runtime.
-     * @property {number} x - x offset.
-     * @property {number} y - y offset.
-     * @property {string} space - Space type (SPACE_TYPE_OPTIONS)
-     */
+ * Set's the sprites position.
+ * @param {object} args - the block arguments.
+ * @param {object} util - utility object provided by the runtime.
+ * @property {number} x - x offset.
+ * @property {number} y - y offset.
+ * @property {string} space - Space type (SPACE_TYPE_OPTIONS)
+ */
     setPosition(args, util) {
       const x = Cast.toNumber(args.x);
       const y = Cast.toNumber(args.y);
@@ -13753,17 +13753,17 @@
       }
       body.SetPosition(pos2);
       // if (md) {
-      //     pinned[body.uid] = _createJointOfType(null, 'Rotating', body.uid, 0, 0, null, null, null);
+      // pinned[body.uid] = _createJointOfType(null, 'Rotating', body.uid, 0, 0, null, null, null);
       // }
     }
 
     /**
-     * Set the sprites velocity.
-     * @param {object} args - the block arguments.
-     * @param {object} util - utility object provided by the runtime.
-     * @property {number} sx - speed x.
-     * @property {number} sy - speed y.
-     */
+ * Set the sprites velocity.
+ * @param {object} args - the block arguments.
+ * @param {object} util - utility object provided by the runtime.
+ * @property {number} sx - speed x.
+ * @property {number} sy - speed y.
+ */
     setVelocity(args, util) {
       let body = bodies[util.target.id];
       if (!body) {
@@ -13780,12 +13780,12 @@
     }
 
     /**
-     * Change the sprites velocity.
-     * @param {object} args - the block arguments.
-     * @param {object} util - utility object provided by the runtime.
-     * @property {number} sx - speed x.
-     * @property {number} sy - speed y.
-     */
+ * Change the sprites velocity.
+ * @param {object} args - the block arguments.
+ * @param {object} util - utility object provided by the runtime.
+ * @property {number} sx - speed x.
+ * @property {number} sy - speed y.
+ */
     changeVelocity(args, util) {
       let body = bodies[util.target.id];
       if (!body) {
@@ -13803,11 +13803,11 @@
     }
 
     /**
-     * Get the current tempo.
-     * @param {object} args - the block arguments.
-     * @param {object} util - utility object provided by the runtime.
-     * @return {boolean} - the current tempo, in beats per minute.
-     */
+ * Get the current tempo.
+ * @param {object} args - the block arguments.
+ * @param {object} util - utility object provided by the runtime.
+ * @return {boolean} - the current tempo, in beats per minute.
+ */
     getStatic(args, util) {
       const body = bodies[util.target.id];
       if (!body) {
@@ -13818,11 +13818,11 @@
     }
 
     /**
-     * Get the current tempo.
-     * @param {object} args - the block arguments.
-     * @param {object} util - utility object provided by the runtime.
-     * @return {number} - the current x velocity.
-     */
+ * Get the current tempo.
+ * @param {object} args - the block arguments.
+ * @param {object} util - utility object provided by the runtime.
+ * @return {number} - the current x velocity.
+ */
     getVelocityX(args, util) {
       const body = bodies[util.target.id];
       if (!body) {
@@ -13833,11 +13833,11 @@
     }
 
     /**
-     * Get the current tempo.
-     * @param {object} args - the block arguments.
-     * @param {object} util - utility object provided by the runtime.
-     * @return {boolean} - the current y velocity.
-     */
+ * Get the current tempo.
+ * @param {object} args - the block arguments.
+ * @param {object} util - utility object provided by the runtime.
+ * @return {boolean} - the current y velocity.
+ */
     getVelocityY(args, util) {
       const body = bodies[util.target.id];
       if (!body) {
@@ -13848,11 +13848,11 @@
     }
 
     /**
-     * Sets the static property
-     * @param {object} args - the block arguments.
-     * @param {object} util - utility object provided by the runtime.
-     * @property {string} static - static or not
-     */
+ * Sets the static property
+ * @param {object} args - the block arguments.
+ * @param {object} util - utility object provided by the runtime.
+ * @property {string} static - static or not
+ */
     setStatic(args, util) {
       const target = util.target;
       let body = bodies[util.target.id];
@@ -13909,11 +13909,11 @@
     }
 
     /**
-     * Sets the sprite offset
-     * @param {object} args - the block arguments.
-     * @property {number} ox - x offset.
-     * @property {number} oy - y offset.
-     */
+ * Sets the sprite offset
+ * @param {object} args - the block arguments.
+ * @property {number} ox - x offset.
+ * @property {number} oy - y offset.
+ */
     setScroll(args) {
       this._checkMoved();
       _scroll.x = Cast.toNumber(args.ox);
@@ -13922,11 +13922,11 @@
     }
 
     /**
-     * Sets the sprite offset
-     * @param {object} args - the block arguments.
-     * @property {number} ox - x offset.
-     * @property {number} oy - y offset.
-     */
+ * Sets the sprite offset
+ * @param {object} args - the block arguments.
+ * @property {number} ox - x offset.
+ * @property {number} oy - y offset.
+ */
     changeScroll(args) {
       this._checkMoved();
       _scroll.x += Cast.toNumber(args.ox);
@@ -13935,17 +13935,17 @@
     }
 
     /**
-     * Get the scroll x.
-     * @return {number} - the current x velocity.
-     */
+ * Get the scroll x.
+ * @return {number} - the current x velocity.
+ */
     getScrollX() {
       return _scroll.x;
     }
 
     /**
-     * Get the scroll x.
-     * @return {number} - the current x velocity.
-     */
+ * Get the scroll x.
+ * @return {number} - the current x velocity.
+ */
     getScrollY() {
       return _scroll.y;
     }
@@ -14009,7 +14009,7 @@
 
           if (where === "feet") {
             // if (my > -0.6) {
-            //     continue;
+            // continue;
             // }
 
             const fixture = body.GetFixtureList();
@@ -14045,20 +14045,20 @@
     }
 
     /**
-     * Sets the stage
-     * @param {object} args - the block arguments.
-     * @property {number} stageType - Stage Type.
-     */
+ * Sets the stage
+ * @param {object} args - the block arguments.
+ * @property {number} stageType - Stage Type.
+ */
     setStage(args) {
       _setStageType(args.stageType);
     }
 
     /**
-     * Sets the gravity
-     * @param {object} args - the block arguments.
-     * @property {number} gx - Gravity x.
-     * @property {number} gy - Gravity y.
-     */
+ * Sets the gravity
+ * @param {object} args - the block arguments.
+ * @property {number} gx - Gravity x.
+ * @property {number} gy - Gravity y.
+ */
     setGravity(args) {
       world.SetGravity(
         new b2Vec2(Cast.toNumber(args.gx), Cast.toNumber(args.gy))

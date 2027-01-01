@@ -4,7 +4,7 @@
 // By: DogeisCut <https://scratch.mit.edu/users/dogeiscut/>
 // License: MIT
 
-// Version V.2.0.2
+// Version V.
 
 // TODO:
 // - Editor Icon

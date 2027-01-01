@@ -57,7 +57,7 @@
       exitFullscreenOnEscape: stored.exitFullscreenOnEscape,
       richPresenceAvailable: false,
       richPresence: stored.richPresence,
-      // 同步上游 2.5.0 新增设置项（鸿蒙上仅持久化，无系统级效果）
+      // 同步上游 新增设置项（鸿蒙上仅持久化，无系统级效果）
       compactWindowStyle: stored.compactWindowStyle !== false,
       contextMenuGlass: stored.contextMenuGlass === true,
       crashDumps: stored.crashDumps || 'off',
@@ -68,7 +68,10 @@
       homeLogo: branding.homeLogo,
       homeLogoText: branding.homeLogoText,
       homeBackground: branding.homeBackground,
-      showRecentProjects: stored.showRecentProjects
+      showRecentProjects: stored.showRecentProjects,
+      // 上游 1801df0：网页/鸿蒙无系统托盘，隐藏「关闭主页时最小化到托盘」开关
+      closeHomeToTray: false,
+      closeHomeToTraySupported: false
     };
   }
 
@@ -84,7 +87,8 @@
   }
 
   function checkUpdatesViaGitHub () {
-    var url = 'https://api.github.com/repos/Shiyuan-318/NeoWarp/releases/latest';
+    /* 更新检查器改查鸿蒙版仓库（原来查的是桌面版主仓库） */
+    var url = 'https://api.github.com/repos/NeoWarpEditor/NeoWarp-for-HarmonyOS/releases/latest';
     return fetch(url, { headers: { Accept: 'application/vnd.github+json' } })
       .then(function (response) {
         if (!response.ok) throw new Error('HTTP ' + response.status);
@@ -96,7 +100,7 @@
           error: null,
           hasUpdate: compareVersions(latest, VERSION) > 0,
           latestVersion: latest,
-          releaseUrl: release.html_url || 'https://github.com/Shiyuan-318/NeoWarp/releases/latest'
+          releaseUrl: release.html_url || 'https://github.com/NeoWarpEditor/NeoWarp-for-HarmonyOS/releases/latest'
         };
       });
   }
@@ -126,7 +130,7 @@
         util.writeLocal('tw:theme', 'system');
       }
       NW.applyThemeToDocument(util.resolveTheme());
-      // 【跟随系统】把选择应用到 HarmonyOS 应用级颜色模式：
+      // 跟随系统把选择应用到 HarmonyOS 应用级颜色模式：
       // light/dark 固定，system → COLOR_MODE_NOT_SET（真正跟随系统）。
       // 只有原生色模式改变，ArkWeb 的 prefers-color-scheme 才会跟着变，
       // resolveTheme()/matchMedia 在 system 模式下才能拿到正确结果。
@@ -150,7 +154,7 @@
     },
 
     /* 分区跳转（AI 页「打开桌面设置」直达指定分区）：
-       1) 监听宿主广播；2) 读取 openDesktopSettings 留下的 pending（窗口刚开时广播会丢） */
+ 1) 监听宿主广播；2) 读取 openDesktopSettings 留下的 pending（窗口刚开时广播会丢） */
     onNavigateTo: function (callback) {
       if (typeof callback !== 'function') return;
       rpc.on('desktop', 'navigateTo', callback);
@@ -205,8 +209,9 @@
       return Promise.resolve(null);
     },
     setShowRecentProjects: function (value) { storage.setSetting('showRecentProjects', value); return Promise.resolve(null); },
+    setCloseHomeToTray: function () { return Promise.resolve(null); },
 
-    /* ------------- 上游 2.5.0 新增设置（鸿蒙上仅持久化） ------------- */
+    /* ------------- 上游 新增设置（鸿蒙上仅持久化） ------------- */
     setCompactWindowStyle: function (value) {
       storage.setSetting('compactWindowStyle', value === true);
       return Promise.resolve(null);
@@ -263,7 +268,26 @@
       setBrandingValue(BRAND_KEYS.background, null);
       return Promise.resolve(null);
     },
-    getDefaultLogo: function () { return Promise.resolve(null); },
+    /* 设置左上角 logo 改用用户提供的透明版 N 标志（app-icon.png，
+ 已按图案紧裁剪；原 favicon.png 是黑色圆角底的旧版图标，不适合做侧栏 logo） */
+    getDefaultLogo: function () {
+      return fetch('../app-icon.png')
+        .then(function (res) {
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          return res.blob();
+        })
+        .then(function (blob) {
+          return new Promise(function (resolve) {
+            try {
+              var reader = new FileReader();
+              reader.onloadend = function () { resolve(reader.result || null); };
+              reader.onerror = function () { resolve(null); };
+              reader.readAsDataURL(blob);
+            } catch (_e) { resolve(null); }
+          });
+        })
+        .catch(function () { return null; });
+    },
 
     /* ----------------------------- AI 模型配置 ----------------------------- */
     getAiModelConfigs: function () {

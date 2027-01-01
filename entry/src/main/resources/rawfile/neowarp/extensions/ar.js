@@ -404,7 +404,7 @@
     if (s3dApi.redraw) s3dApi.redraw(); // ADDED
 
     const bl = this.xr.renderState.baseLayer; // ADDED
-    if (!bl) return; // Should fix very rare crash during exiting  // ADDED
+    if (!bl) return; // Should fix very rare crash during exiting // ADDED
 
     this._doExitDrawRegion();
 
@@ -433,24 +433,24 @@
   renderer.draw = drawOrig;
 
   // Patching _pickTarget incorrect position bug:
-  //   When the canvas is scaled using transform:scale,
-  //   canvas.getBoundingClientRect is affected by it, but
-  //   canvas.clientWidth and canvas.clientHeight are not.
+  // When the canvas is scaled using transform:scale,
+  // canvas.getBoundingClientRect is affected by it, but
+  // canvas.clientWidth and canvas.clientHeight are not.
   //
-  //   postData receives data.x and data.y, which are mouse position in
-  //   screen units. To be able to rescale it to usable scratch units
-  //   it also receives data.canvasWidth and data.canvasHeight
-  //   which are based on getBoundingClientRect. Based of that it
-  //   calculates this._scratchX and this._scratchY.
-  //   Even when canvas is scaled, those are calculated correctly and
-  //   as a result, blocks (mouse x) and (mouse y) report correct values.
+  // postData receives data.x and data.y, which are mouse position in
+  // screen units. To be able to rescale it to usable scratch units
+  // it also receives data.canvasWidth and data.canvasHeight
+  // which are based on getBoundingClientRect. Based of that it
+  // calculates this._scratchX and this._scratchY.
+  // Even when canvas is scaled, those are calculated correctly and
+  // as a result, blocks (mouse x) and (mouse y) report correct values.
   //
-  //   Later, postData calls _pickTarget, while only passing data.x and data.y
-  //   without data.canvasWidth and data.canvasHeight. That method calls
-  //   runtime renderer.pick, which calls clientSpaceToScratchBounds, which
-  //   uses canvas.clientWidth and canvas.clientHeight to rescale mouse
-  //   position from screen units to scratch units. This ignores
-  //   transform:scale and as a result, sprites can't be clicked or dragged.
+  // Later, postData calls _pickTarget, while only passing data.x and data.y
+  // without data.canvasWidth and data.canvasHeight. That method calls
+  // runtime renderer.pick, which calls clientSpaceToScratchBounds, which
+  // uses canvas.clientWidth and canvas.clientHeight to rescale mouse
+  // position from screen units to scratch units. This ignores
+  // transform:scale and as a result, sprites can't be clicked or dragged.
   //
   // WARNING: Makes _pickTarget only work correctly when called from postData.
   // If something else calls it directly, it may cause problems.

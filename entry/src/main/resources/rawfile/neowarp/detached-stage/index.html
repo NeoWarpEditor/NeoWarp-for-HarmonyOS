@@ -18,8 +18,8 @@
       #stage-canvas {
         display: block;
         /* 编辑器按画布占用的屏幕像素数出图，正常情况下不会缩放。
-           窗口刚改变大小、新尺寸的帧还没到的那一瞬间，用最近邻缩放过渡，
-           避免被插值变糊。 */
+ 窗口刚改变大小、新尺寸的帧还没到的那一瞬间，用最近邻缩放过渡，
+ 避免被插值变糊。 */
         image-rendering: pixelated;
       }
     </style>
@@ -106,6 +106,29 @@
         // pixels 是编辑器用 WebGL readPixels 读出的 RGBA，第一行对应画面最底部，
         // 显示前要上下翻转。
         DetachedStagePreload.onFrame(function(frame) {
+          /* 鸿蒙链路：编辑器把 RGBA 转成正立 JPEG 后广播，直接绘制 */
+          if (frame && frame.dataUrl) {
+            var dataW = Math.floor(frame.width);
+            var dataH = Math.floor(frame.height);
+            if (!(dataW > 0 && dataH > 0)) return;
+            if (frame.stageWidth > 0 && frame.stageHeight > 0) {
+              setStageDimensions(frame.stageWidth, frame.stageHeight);
+            }
+            if (!layout || layout.width !== window.innerWidth || layout.height !== window.innerHeight ||
+                layout.ratio !== (window.devicePixelRatio || 1)) {
+              resizeCanvas();
+            }
+            var frameEl = new Image();
+            frameEl.onload = function () {
+              if (canvas.width !== dataW || canvas.height !== dataH) {
+                canvas.width = dataW;
+                canvas.height = dataH;
+              }
+              ctx.drawImage(frameEl, 0, 0);
+            };
+            frameEl.src = frame.dataUrl;
+            return;
+          }
           if (!frame || !frame.pixels || !frame.pixels.subarray) return;
           var width = Math.floor(frame.width);
           var height = Math.floor(frame.height);

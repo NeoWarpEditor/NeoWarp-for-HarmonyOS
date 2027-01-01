@@ -1,9 +1,9 @@
 /**
  * NeoWarp Web Service Worker
  * 目标：让二次打开几乎瞬时完成，同时保证资源更新能被感知。
- *  - 应用外壳（主页 + 运行时）预缓存
- *  - 体积较大的编辑器构建产物：缓存优先 + 后台刷新
- *  - 可被 build.mjs 替换 2.3.0，版本变化时自动清理旧缓存
+ * - 应用外壳（主页 + 运行时）预缓存
+ * - 体积较大的编辑器构建产物：缓存优先 + 后台刷新
+ * - 可被 build.mjs 替换 ，版本变化时自动清理旧缓存
  */
 const VERSION = '2.3.1-neowarp-harmony-nosw';
 const CACHE_NAME = 'neowarp-web-' + VERSION;

@@ -7,11 +7,13 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 
-const PROJ = '/workspace/NeoWarpHarmony';
+const PROJ = '/workspace/NeoWarp/NeoWarp-for-HarmonyOS-main';
 // 版本号从 AppScope/app.json5 动态读取，避免每升版都要改验证脚本
 const APP_JSON5 = fs.readFileSync(`${PROJ}/AppScope/app.json5`, 'utf8');
 const APP_VERSION = (APP_JSON5.match(/"versionName"\s*:\s*"([^"]+)"/) || [])[1] || '0.0.0';
 const APP_CODE = (APP_JSON5.match(/"versionCode"\s*:\s*(\d+)/) || [])[1] || '0';
+// semver → versionCode 编码：major*10000 + minor*100 + patch（1.0.0→10000；历史 0.0.86→86 同公式兼容）
+const semverCode = (s) => { const p = String(s).split(".").map(Number); return (p[0] || 0) * 10000 + (p[1] || 0) * 100 + (p[2] || 0); };
 const HAP = `${PROJ}/dist/NeoWarp-${APP_VERSION}-harmony.hap`;
 const CLI = '/opt/harmony/command-line-tools';
 const LIB = `${CLI}/sdk/default/openharmony/toolchains/lib`;
@@ -464,8 +466,8 @@ add('接续权限声明（GET_WIFI_INFO）',
   fs.readFileSync(`${PROJ}/entry/src/main/resources/base/element/string.json`, 'utf8').includes('perm_wifi_info'),
   '局域网地址展示 + 沙箱文件读写');
 add(`版本 ${APP_VERSION}（versionCode ${APP_CODE}）`,
-  Number(APP_CODE) === Number(APP_VERSION.split('.').pop()),
-  `app.json5: ${APP_VERSION}/${APP_CODE}（versionCode 与版本号末段一致）`);
+  Number(APP_CODE) === semverCode(APP_VERSION),
+  `app.json5: ${APP_VERSION}/${APP_CODE}（versionCode = major*10000+minor*100+patch）`);
 add('接续页面与二维码库已打包进 HAP', (() => {
   try {
     const out = sh('unzip', ['-l', HAP]);
@@ -785,7 +787,7 @@ add('0.0.16⑤：角色数据 VM + 原生缓存双通道',
 
 // ⑥ 版本号全链路一致（0.0.16 引入的动态断言，随升版自动适配）
 add('版本号全链路一致',
-  Number(APP_CODE) === Number(APP_VERSION.split('.').pop()) &&
+  Number(APP_CODE) === semverCode(APP_VERSION) &&
   fs.readFileSync(`${PROJ}/entry/src/main/ets/entryability/EntryAbility.ets`, 'utf8').includes(`'${APP_VERSION}'`) &&
   coreSrc.includes(`window.NW_VERSION = "${APP_VERSION}"`),
   `app.json5 ${APP_VERSION}/${APP_CODE} + EntryAbility + NW_VERSION 一致`);
@@ -1629,7 +1631,7 @@ add('0.0.45①：SOLO 舞台帧流经跨窗口总线直达 SOLO 页面（不再�
   editorShim45.includes("NW.host.emit('solo', 'stageFrame', dataURL)") &&
   editorShim45.includes('stageShare._lastSoloBroadcast') &&
   editorShim45.includes('startSoloStageStream: function ()') &&
-  editorShim45.includes('soloStageControl: function (action)') &&
+  editorShim45.includes('soloStageControl: function (action, params)') &&
   bridge45.includes("rpc.on('solo', 'stageFrame', function (dataURL)") &&
   bridge45.includes("editorRpc('startSoloStageStream', [], 15000)") &&
   bridge45.includes('function ensureStageStream ()'),
@@ -1642,8 +1644,9 @@ add('0.0.45②：SOLO 舞台在页面内展开（不跳转编辑器窗口）',
   aiPage45.includes('nw-solo-stage-modal') &&
   aiPage45.includes("window.SoloPreload.stageControl('greenFlag')") &&
   aiPage45.includes("window.SoloPreload.stageControl('stop')") &&
-  aiPage45.includes('if (modalImg) modalImg.src = dataURL;'),
-  '点舞台缩略图打开页内浮层并显示实时帧（含绿旗/停止控制），不再 openRoute(editor)');
+  aiPage45.includes('nw-solo-stage-canvas') &&
+  aiPage45.includes('modalCtx.drawImage(bmp, 0, 0);'),
+  '点舞台缩略图打开页内浮层并用 canvas 显示实时帧（含绿旗/停止控制），不再 openRoute(editor)');
 
 add('0.0.45③：协作聊天页关闭仅收起浮层，协作会话继续',
   collabPage45.includes('if (!d || !d.__nwEmbedCloseRequest) return;\n      Preload.closeWindow();') &&
@@ -1867,8 +1870,9 @@ add('0.0.52②：接通上游工程编号链路（GUI ensureProjectId + reportNe
 
 const appVerMatch = app52.match(/"versionName":\s*"([^"]+)"/);
 const curVer = appVerMatch ? appVerMatch[1] : '';
-add('版本三处同步（0.0.6 / versionCode 6）+ 资源清单哈希一致',
-  curVer === '0.0.6' && app52.includes('"versionCode": 6') &&
+const curCode = String(semverCode(curVer));
+add(`版本三处同步（${curVer} / versionCode ${curCode}）+ 资源清单哈希一致`,
+  curVer === APP_VERSION && app52.includes(`"versionCode": ${curCode}`) &&
   fs.readFileSync(`${PROJ}/entry/src/main/ets/entryability/EntryAbility.ets`, 'utf8').includes("'" + curVer + "'") &&
   fs.readFileSync(`${RW}/assets/nw-core.js`, 'utf8').includes('window.NW_VERSION = "' + curVer + '"') &&
   ['assets/nw-core.js', 'assets/shims/editor.js', 'assets/shims/ai-assistant.js', 'ai/ai-assistant.html'].every(f =>
@@ -1976,6 +1980,730 @@ add('协作修复⑥：Web 侧首包缓存补投、seq 去重、editorSubscribed
     mfCollab.files[f] === crypto.createHash('sha256').update(fs.readFileSync(`${RW}/${f}`)).digest('hex')),
   'GUI 晚挂载/状态延迟提交不丢首包且只应用一次；重开弹窗恢复原会话聊天页；清单 SHA-256 一致');
 // 工具链版本
+/* ================= 0.0.53：扩展页无法添加扩展（confirm 被 ArkWeb 自动取消） ================= */
+const indexPage53 = fs.readFileSync(`${PROJ}/entry/src/main/ets/pages/Index.ets`, 'utf8');
+const subWindow53 = fs.readFileSync(`${PROJ}/entry/src/main/ets/pages/SubWindow.ets`, 'utf8');
+const metadata53 = JSON.parse(fs.readFileSync(`${RW}/extensions/generated-metadata/extensions-v0.json`, 'utf8'));
+const incompatible53 = metadata53.extensions.filter(e => !e.scratchCompatible).length;
+
+add('0.0.53：根因——扩展库大多数条目标 incompatibleWithScratch，添加前依赖 confirm()',
+  incompatible53 >= 90 && metadata53.extensions.length === 100,
+  `100 个画廊扩展中 ${incompatible53} 个需 confirm 确认；未承接时 confirm() 恒 false，loadExtensionURL 永不执行`);
+
+add('0.0.53：编辑器窗口 Web 组件注册 onAlert/onConfirm/onPrompt 并回传 JsResult',
+  /\.onAlert\(\(event: WebDialogEvent \| undefined\): boolean => this\.handleWebAlert\(event\)\)/.test(subWindow53) &&
+  /\.onConfirm\(\(event: WebDialogEvent \| undefined\): boolean => this\.handleWebConfirm\(event\)\)/.test(subWindow53) &&
+  /\.onPrompt\(\(event: WebDialogEvent \| undefined\): boolean => this\.handleWebPrompt\(event\)\)/.test(subWindow53) &&
+  (subWindow53.match(/\.onConfirm\(/g) || []).length >= 2,
+  'Scratch 编辑器与 AI 覆盖层两个 Web 都承接网页对话框');
+
+add('0.0.53：主页 Web 组件同样注册对话框事件',
+  /\.onAlert\(\(event: WebDialogEvent \| undefined\): boolean => this\.handleWebAlert\(event\)\)/.test(indexPage53) &&
+  /\.onConfirm\(\(event: WebDialogEvent \| undefined\): boolean => this\.handleWebConfirm\(event\)\)/.test(indexPage53) &&
+  indexPage53.includes("import { promptAction } from '@kit.ArkUI';"),
+  '主页 alert/confirm 不再被静默取消');
+
+add('0.0.53：confirm 经 UIContext.getPromptAction().showDialog 承接并按按钮回传',
+  subWindow53.includes('result.handleConfirm();') &&
+  subWindow53.includes('result.handleCancel();') &&
+  subWindow53.includes('this.getUIContext().getPromptAction().showDialog(options)') &&
+  indexPage53.includes('result.handleConfirm();') &&
+  indexPage53.includes('result.handleCancel();'),
+  '点「确定」→ confirm()=true 继续加载扩展；点「取消」→ confirm()=false；弹窗失败按取消');
+
+/* ================= 0.0.59：同步上游 NeoWarp 1801df0 的 NeoWarpAI / SOLO 更改 ================= */
+const aiHtml59 = fs.readFileSync(`${RW}/ai/ai-assistant.html`, 'utf8');
+const dsHtml59 = fs.readFileSync(`${RW}/desktop-settings/desktop-settings.html`, 'utf8');
+const ieHtml59 = fs.readFileSync(`${RW}/image-editor/index.html`, 'utf8');
+const aiShared59 = fs.readFileSync(`${RW}/extension-editor/ai-shared.js`, 'utf8');
+const guiIndex59 = fs.readFileSync(`${RW}/gui/index.js`, 'utf8');
+const dsShim59 = fs.readFileSync(`${RW}/assets/shims/desktop-settings.js`, 'utf8');
+const manifest59 = JSON.parse(fs.readFileSync(`${RW}/asset-manifest.json`, 'utf8'));
+
+add('0.0.59①：AI 助手新对话欢迎页（标题/副标题/快捷标签）',
+  aiHtml59.includes('id="welcomeMessage"') && aiHtml59.includes('id="welcomeTags"') &&
+  aiHtml59.includes('welcome-title') && aiHtml59.includes('welcome-tag') &&
+  aiHtml59.includes('welcome-subtitle'),
+  '上游 1801df0：新对话欢迎页与快捷提示标签');
+
+add('0.0.59②：AI 发送队列与插话（生成中继续发送 / 暂停 / 插队 / 撤回）',
+  aiHtml59.includes('queueEnqueue') && aiHtml59.includes('queueInterjecting') &&
+  aiHtml59.includes('queuePaused') && aiHtml59.includes('queueResume') &&
+  aiHtml59.includes('queueRemove'),
+  '生成中继续发送进入队列，可暂停/插队/移除，任务结束后按队列依次发送');
+
+add('0.0.59③：add_svg 绘图工具（提示词 + 工具表 + GUI 执行器）',
+  aiHtml59.includes("case 'add_svg': mappedName = 'addSvg'") &&
+  aiHtml59.includes('add_backdrop, add_svg, change_backdrop') &&
+  aiHtml59.includes('draw original vector art') &&
+  guiIndex59.includes('"addSvg"') && guiIndex59.includes('case"addSvg"') &&
+  guiIndex59.includes('Pass as:"costume"'),
+  'AI 手写 SVG 直接生成造型/背景，经 GUI addSvg 执行器校验后入库');
+
+add('0.0.59④：模型配置更新（Kimi K3.2 Flash / Claude Opus·Sonnet 5.6）四处一致',
+  [aiHtml59, dsHtml59, aiShared59].every(t =>
+    t.includes('kimi-k3.2-flash') && t.includes('claude-opus-5-6') && t.includes('claude-sonnet-5-6')) &&
+  ieHtml59.includes("defaultModel: 'claude-sonnet-5-6'"),
+  'AI 页 / 桌面设置 / ai-shared / 图片编辑器默认模型同步更新');
+
+add('0.0.59⑤：GUI 重建同步上游（addSvg 执行器 + 扩展加载超时容错）+ 鸿蒙补丁保留',
+  guiIndex59.includes('__nwDecompressProjectJson') &&
+  guiIndex59.includes('const _nwwin=window.__nwDecompressProjectJson?window.__nwDecompressProjectJson(e):e') &&
+  guiIndex59.includes('__nwCollabStateCommitted') &&
+  guiIndex59.includes('__nwExtensionGuardInstalled') &&
+  guiIndex59.includes('Extension loading abandoned after timeout') &&
+  guiIndex59.includes('Extension loading timed out after') &&
+  guiIndex59.includes('addSvg'),
+  'webpack 生产构建来自上游 5420d7a；解压补丁与协作状态补丁保留');
+
+add('0.0.59⑥：桌面设置托盘开关在鸿蒙隐藏 + 仓库链接迁移 NeoWarpEditor',
+  dsShim59.includes('closeHomeToTraySupported: false') &&
+  dsShim59.includes('setCloseHomeToTray: function') &&
+  dsShim59.includes('NeoWarpEditor/NeoWarp') &&
+  !dsShim59.includes('Shiyuan-318') &&
+  dsHtml59.includes('closeHomeToTraySupported'),
+  '鸿蒙无系统托盘：开关行隐藏、setCloseHomeToTray 空实现');
+
+add('0.0.59⑦：鸿蒙定制回归（SOLO 页内舞台 / 会话键隔离 / 任务运行态 / 桥接注入）',
+  aiHtml59.includes('nw-solo-stage-modal') && aiHtml59.includes('__NW_AI_TASK_RUNNING') &&
+  aiHtml59.includes('AI_UNASSIGNED_STORAGE_KEY') && aiHtml59.includes('harmony-bridge.js') &&
+  aiHtml59.includes('remote-bridge.js') && aiHtml59.includes('Content-Security-Policy') &&
+  aiHtml59.includes('shims/ai-assistant.js') && aiHtml59.includes('viewport-fit=cover'),
+  '三方合并保留全部鸿蒙补丁：SOLO 舞台页内展开、AI/SOLO 会话键隔离、任务运行态导出');
+
+add('0.0.59⑧：资源清单哈希同步（AI/设置/图片编辑/ai-shared/GUI/nw-core）',
+  ['ai/ai-assistant.html', 'ai/Logo.png', 'desktop-settings/desktop-settings.html',
+    'extension-editor/ai-shared.js', 'image-editor/index.html', 'assets/shims/desktop-settings.js',
+    'assets/nw-core.js', 'gui/index.js'].every(f =>
+    manifest59.files[f] === crypto.createHash('sha256').update(fs.readFileSync(`${RW}/${f}`)).digest('hex')),
+  'asset-manifest.json 与磁盘文件 SHA-256 一致');
+
+/* ================= 0.0.60：AI 按钮按任务显隐 + 接续页 UI/过渡动画打磨 ================= */
+const swm60 = fs.readFileSync(`${PROJ}/entry/src/main/ets/window/SubWindowManager.ets`, 'utf8');
+const ns60 = fs.readFileSync(`${PROJ}/entry/src/main/ets/bridge/NativeServices.ets`, 'utf8');
+const aiHtml60 = fs.readFileSync(`${RW}/ai/ai-assistant.html`, 'utf8');
+const dlg60 = fs.readFileSync(`${RW}/assets/collab-dialog.js`, 'utf8');
+const bridge60 = fs.readFileSync(`${RW}/assets/harmony-bridge.js`, 'utf8');
+const handoff60 = fs.readFileSync(`${RW}/handoff/handoff.html`, 'utf8');
+const manifest60 = JSON.parse(fs.readFileSync(`${RW}/asset-manifest.json`, 'utf8'));
+
+add('0.0.60①：AI 任务运行状态上报（AI 页轮询 → 原生缓存，变化才上报）',
+  aiHtml60.includes("invoke('window', 'aiTaskRunning', { running: running })") &&
+  aiHtml60.includes('window.__NW_AI_TASK_RUNNING && window.__NW_AI_TASK_RUNNING()') &&
+  ns60.includes("case 'window.aiTaskRunning': return this.windowSetAiTaskRunning(this.parse<AiTaskRunningArgs>(argsJson));") &&
+  ns60.includes('interface AiTaskRunningArgs { running: boolean; }') &&
+  ns60.includes('isAiTaskRunning: () => boolean;') && ns60.includes('setAiTaskRunning: (running: boolean) => void;'),
+  'AI 页 1.5s 轮询生成状态，变化时经 window.aiTaskRunning 上报原生');
+
+add('0.0.60②：原生缓存并广播任务状态（SubWindowManager 销毁即复位）',
+  swm60.includes('setAiTaskRunning(running: boolean): void') &&
+  swm60.includes('isAiTaskRunning(): boolean') &&
+  swm60.includes('this.aiOverlayCreated && this.aiTaskRunning') &&
+  swm60.includes("window.NWHarmony.onAiTaskRunning(' + (running ? 'true' : 'false') + ');") &&
+  swm60.includes('this.aiTaskRunning = false;') &&
+  ns60.includes('"taskRunning":'),
+  '窗口销毁时 aiTaskRunning 复位；windowAiAlive 返回 alive+taskRunning；广播即时显隐');
+
+add('0.0.60③：编辑器「AI」按钮仅任务运行时显示（无任务后台保活不再亮按钮）',
+  dlg60.includes('var taskRunning = !!(res && res.taskRunning === true);') &&
+  dlg60.includes('setAiBtnVisible(alive && !foreground && taskRunning);') &&
+  dlg60.includes('global.NWHarmony.onAiTaskRunning = function (running)') &&
+  bridge60.includes('onAiTaskRunning: function () {}'),
+  'alive && !foreground && taskRunning 三条件同时成立才显示；广播到达即时同步');
+
+add('0.0.60④：接续页过渡动画（视图切换/卡片错峰/二维码浮现/日志平滑展开）',
+  handoff60.includes('@keyframes nwViewIn') && handoff60.includes('@keyframes nwCardIn') &&
+  handoff60.includes('@keyframes nwQrIn') && handoff60.includes('@keyframes nwShimmer') &&
+  handoff60.includes('grid-template-rows: 0fr') && handoff60.includes('#event-card.open .log-wrap { grid-template-rows: 1fr;') &&
+  handoff60.includes('row.style.animationDelay = Math.min(idx * 35, 280) + ') &&
+  handoff60.includes('@media (prefers-reduced-motion: reduce)') &&
+  handoff60.includes('class="tabs-inner"') && handoff60.includes('function syncReceiveUi (running, info)') &&
+  handoff60.includes("el('view-receive').classList.toggle('session-on', active)") &&
+  handoff60.includes('id="event-toggle"'),
+  '视图淡入上移、卡片错峰上浮、二维码弹性浮现、进度流光、日志 grid 平滑展开；多比例布局与既有标记不变');
+
+add('0.0.60⑤：资源清单哈希同步（本轮全部改动文件）',
+  ['ai/ai-assistant.html', 'assets/harmony-bridge.js', 'assets/collab-dialog.js',
+    'handoff/handoff.html', 'assets/nw-core.js', 'gui/index.js'].every(f =>
+    manifest60.files[f] === crypto.createHash('sha256').update(fs.readFileSync(`${RW}/${f}`)).digest('hex')),
+  'asset-manifest.json 与磁盘文件 SHA-256 一致');
+
+/* ================= 0.0.61：接续页对齐与稳定性修复 + 设置下载入口改桌面板 ================= */
+const handoff61 = fs.readFileSync(`${RW}/handoff/handoff.html`, 'utf8');
+const ds61 = fs.readFileSync(`${RW}/desktop-settings/desktop-settings.html`, 'utf8');
+const manifest61 = JSON.parse(fs.readFileSync(`${RW}/asset-manifest.json`, 'utf8'));
+
+add('0.0.61①：接续页统一对齐容器（tabs/main 与 header 同一 1220 外框）',
+  handoff61.includes('.tabs { width: 100%; max-width: 1220px; margin: 0 auto; padding: 10px 20px 8px; flex-shrink: 0; }') &&
+  handoff61.includes('main { flex: 1; min-height: 0; overflow-y: auto; max-width: 1220px; margin: 0 auto; width: 100%;'),
+  '分段标签、卡片与标题左边缘严格对齐，不再参差不齐');
+
+add('0.0.61②：扫码卡不再居中悬浮（与其他卡片同宽、顶部对齐）',
+  handoff61.includes('/* 扫码卡与其他卡片同宽对齐，不再单独缩窄居中悬浮 */') &&
+  handoff61.includes('#view-scan .card { width: 100%; }') &&
+  !handoff61.includes('#view-scan.active { margin: auto 0; }') &&
+  !handoff61.includes('#view-scan { max-width: 860px; margin: 0 auto; width: 100%; }') &&
+  !handoff61.includes('#view-scan .card { max-width: 680px;') &&
+  !handoff61.includes('#view-scan .card { max-width: 760px; }'),
+  '移除垂直居中悬浮与水平缩窄居中');
+
+add('0.0.61③：接收视图两状态共用同一网格（历史卡宽高不再跳变）',
+  handoff61.includes('#view-receive.active.session-on,\n      #view-receive.active:not(.session-on) {') &&
+  !handoff61.includes('grid-template-columns: minmax(280px, 34%) minmax(0, 1fr);') &&
+  (handoff61.match(/grid-template-areas: "start files" "qr files";/g) || []).length >= 2,
+  '开启会话只在左栏第二行出现二维码卡，接收历史卡尺寸恒定');
+
+add('0.0.61④：设置-更新「其他版本」第一入口改为桌面板（NeoWarp 主仓库 releases）',
+  ds61.includes('href="https://github.com/NeoWarpEditor/NeoWarp/releases"') &&
+  !ds61.includes('href="https://github.com/NeoWarpEditor/NeoWarp-for-HarmonyOS/releases"') &&
+  ds61.includes("strings['desktop-settings.other-versions-harmonyos'] || '桌面板'") &&
+  ds61.includes("strings['desktop-settings.other-versions-desc'] || '前往 GitHub 下载桌面板或安卓版'") &&
+  ds61.includes('<rect x="2.5" y="4" width="19" height="12.5" rx="2"></rect><path d="M8 20.5h8M12 16.5v4">'),
+  '鸿蒙版下载按钮改为桌面板（显示器图标），安卓版入口保留');
+
+add('0.0.61⑤：资源清单哈希同步（handoff / desktop-settings / nw-core）',
+  ['handoff/handoff.html', 'desktop-settings/desktop-settings.html', 'assets/nw-core.js'].every(f =>
+    manifest61.files[f] === crypto.createHash('sha256').update(fs.readFileSync(`${RW}/${f}`)).digest('hex')),
+  'asset-manifest.json 与磁盘文件 SHA-256 一致');
+
+/* ================= 0.0.62：上游三模块对齐 + 四项 Bug 修复 ================= */
+const ds62 = fs.readFileSync(`${RW}/desktop-settings/desktop-settings.html`, 'utf8');
+const dsShim62 = fs.readFileSync(`${RW}/assets/shims/desktop-settings.js`, 'utf8');
+const edShim62 = fs.readFileSync(`${RW}/assets/shims/editor.js`, 'utf8');
+const misc62 = fs.readFileSync(`${RW}/assets/shims/misc.js`, 'utf8');
+const contact62 = fs.readFileSync(`${RW}/contact/contact.html`, 'utf8');
+const detached62 = fs.readFileSync(`${RW}/detached-stage/index.html`, 'utf8');
+const manifest62 = JSON.parse(fs.readFileSync(`${RW}/asset-manifest.json`, 'utf8'));
+
+add('0.0.62①：设置左上角 logo 修复（getDefaultLogo 读 favicon.png 转 dataURL）',
+  dsShim62.includes("getDefaultLogo: function () {\n      return fetch('../app-icon.png')") &&
+  dsShim62.includes('readAsDataURL(blob)') &&
+  ds62.includes("if (appIconLogo && dataUrl) {\n          appIconLogo.src = dataUrl;\n          appIconLogo.hidden = false;"),
+  'shim 不再恒返回 null，侧栏 app-icon 实际渲染品牌图标');
+
+add('0.0.62②：更新检查器改查 NeoWarp-for-HarmonyOS 仓库',
+  dsShim62.includes("https://api.github.com/repos/NeoWarpEditor/NeoWarp-for-HarmonyOS/releases/latest") &&
+  dsShim62.includes("'https://github.com/NeoWarpEditor/NeoWarp-for-HarmonyOS/releases/latest'") &&
+  !dsShim62.includes('api.github.com/repos/NeoWarpEditor/NeoWarp/releases/latest'),
+  'API 与 releaseUrl 均指向鸿蒙版仓库');
+
+add('0.0.62③：设置删除「集成」「文件关联」页（导航/区块/标题映射移除 + JS 空指针守卫）',
+  !ds62.includes('data-page="integrations"') && !ds62.includes('data-page="associations"') &&
+  !ds62.includes('section-integrations') && !ds62.includes('section-associations') &&
+  ds62.includes('if (richPresence && richPresenceLabel && richPresenceMoreInformation) {') &&
+  ds62.includes('if (associationsNote && associationCheckboxes.length > 0) {'),
+  '导航项与区块移除，残留接线代码全部加守卫避免空指针');
+
+add('0.0.62④：分离舞台全链路（RGBA→JPEG 帧广播 + 尺寸/输入/就绪回传 + 关窗重附着）',
+  edShim62.includes("NW.host.emit('editor', 'stageFrame', {") &&
+  edShim62.includes("toDataURL('image/jpeg', 0.8)") &&
+  edShim62.includes('stageFrameSize: function (size)') &&
+  edShim62.includes('detachedStageInput: function (data)') &&
+  edShim62.includes('detachedStageReady: function ()') &&
+  edShim62.includes("key === 'detached-stage' && exists === false && callbacks.stageReattached") &&
+  misc62.includes("NW.rpc.on('editor', 'stageFrame', function (frame)") &&
+  misc62.includes("NW.rpc.call('editor', 'detachedStageReady', [])") &&
+  detached62.includes('if (frame && frame.dataUrl) {') &&
+  detached62.includes('ctx.drawImage(frameEl, 0, 0);'),
+  'GUI 帧 → editor shim 转 JPEG 广播 → 分离页绘制；输入与画布尺寸回传 VM');
+
+add('0.0.62⑤：上游三模块对齐（extension-editor / image-editor 与 HEAD 一致，contact 链接同步）',
+  contact62.includes('<a href="https://np.sy1.top" target="_blank" rel="noreferrer">np.sy1.top</a>') &&
+  !contact62.includes('http://e.np.sy1.top'),
+  '扩展编辑器与图片编辑器经哈希比对已与上游 5420d7a 一致；联系我们链接同步');
+
+add('0.0.62⑥：资源清单哈希同步（本轮全部改动文件）',
+  ['assets/shims/editor.js', 'assets/shims/misc.js', 'assets/shims/desktop-settings.js',
+    'desktop-settings/desktop-settings.html', 'detached-stage/index.html',
+    'contact/contact.html', 'assets/nw-core.js'].every(f =>
+    manifest62.files[f] === crypto.createHash('sha256').update(fs.readFileSync(`${RW}/${f}`)).digest('hex')),
+  'asset-manifest.json 与磁盘文件 SHA-256 一致');
+
+/* ================= 0.0.63：设置侧栏 logo 换用用户提供的透明版标志 ================= */
+const appIcon63 = fs.readFileSync(`${RW}/app-icon.png`);
+const appIconPng63 = appIcon63.slice(0, 8);
+const ds63 = fs.readFileSync(`${RW}/desktop-settings/desktop-settings.html`, 'utf8');
+const dsShim63 = fs.readFileSync(`${RW}/assets/shims/desktop-settings.js`, 'utf8');
+const manifest63 = JSON.parse(fs.readFileSync(`${RW}/asset-manifest.json`, 'utf8'));
+
+add('0.0.63①：设置侧栏 logo 换用透明版 N 标志（app-icon.png）',
+  appIconPng63.equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) &&
+  dsShim63.includes("fetch('../app-icon.png')") &&
+  !dsShim63.includes("fetch('../favicon.png')") &&
+  manifest63.files['app-icon.png'] === crypto.createHash('sha256').update(appIcon63).digest('hex'),
+  '用户提供的透明 PNG（RGBA、图案紧裁剪）作为 getDefaultLogo 数据源');
+
+add('0.0.63②：logo 裁切样式修正（移除 object-view-box，避免裁进图案）',
+  !ds63.includes('object-view-box: inset(20%)') &&
+  ds63.includes('/* logo 源图（app-icon.png）已按图案紧裁剪，无需再裁切 */'),
+  '源图已按不透明区域 +3% 边距紧裁剪为 512×512 透明 PNG');
+
+/* ================= 手机编程二维码局域网直连修复 ================= */
+const core64 = fs.readFileSync(`${RW}/assets/nw-core.js`, 'utf8');
+const aiHtml64 = fs.readFileSync(`${RW}/ai/ai-assistant.html`, 'utf8');
+const aiShim64 = fs.readFileSync(`${RW}/assets/shims/ai-assistant.js`, 'utf8');
+const phoneServer64 = fs.readFileSync(`${PROJ}/entry/src/main/ets/phone/PhonePageServer.ets`, 'utf8');
+const ns64 = fs.readFileSync(`${PROJ}/entry/src/main/ets/bridge/NativeServices.ets`, 'utf8');
+const swm64 = fs.readFileSync(`${PROJ}/entry/src/main/ets/window/SubWindowManager.ets`, 'utf8');
+const consts64 = fs.readFileSync(`${PROJ}/entry/src/main/ets/common/Constants.ets`, 'utf8');
+const manifest64 = JSON.parse(fs.readFileSync(`${RW}/asset-manifest.json`, 'utf8'));
+
+add('手机编程二维码：桥接白名单放行 ai.phonePageServer 与 window.aiTaskRunning',
+  consts64.includes("'ai.phonePageServer'") &&
+  consts64.includes("'window.aiTaskRunning'") &&
+  aiHtml64.includes("invoke('window', 'aiTaskRunning'"),
+  '根因：两个方法此前不在 ALLOWED_BRIDGE_METHODS，桥直接返回 not whitelisted，'
+  + '二维码静默回退 neowarp.local 死链、编辑器 AI 按钮状态上报失败');
+
+add('手机编程二维码：原生局域网远控服务（Network Kit socket.TCPSocketServer）',
+  phoneServer64.includes("socket.constructTCPSocketServerInstance()") &&
+  phoneServer64.includes("srv.listen(wildcard)") &&
+  phoneServer64.includes('getLocalAddress()') &&
+  phoneServer64.includes('PageServerStartResult') &&
+  phoneServer64.includes('PhoneLinkInfo') &&
+  phoneServer64.includes('getRawFileContent(RAWFILE_ROOT') &&
+  phoneServer64.includes("path.indexOf('..') >= 0") &&
+  ns64.includes("case 'ai.phonePageServer': return await this.aiPhonePageServer();") &&
+  ns64.includes('PhonePageServer.get().startLink(this.context)') &&
+  !ns64.includes('phonePageServerStart') &&
+  !swm64.includes('phonePageServerStart'),
+  '服务直连单例启动（不经 WindowHost）；listen 后 getLocalAddress 核对实际端口，'
+  + '防止端口被占时系统随机改派导致二维码端口失配');
+
+add('手机远控：完整复刻桌面版 phone-sync 协议（pair/Cookie/BOOT/SSE/cmd）',
+  phoneServer64.includes("'nw_token'") &&
+  phoneServer64.includes('PAIR_TTL_MS') &&
+  phoneServer64.includes('__NEOWARP_REMOTE_BOOT__') &&
+  phoneServer64.includes('window.__phoneGetSyncState') &&
+  phoneServer64.includes('text/event-stream') &&
+  phoneServer64.includes("'/api/cmd'") &&
+  phoneServer64.includes("'/api/events'") &&
+  phoneServer64.includes("'/api/state'") &&
+  phoneServer64.includes("'send', 'abort', 'newChat'") &&
+  phoneServer64.includes('shims/ai-assistant.js') &&
+  ns64.includes("case 'ai.phoneSyncPush':") &&
+  ns64.includes("case 'ai.phoneSetMaxClients':") &&
+  consts64.includes("'ai.phoneSyncPush'"),
+  '配对码一次性兑换 HttpOnly Cookie；伺服 AI 页面时剥离鸿蒙 shim 并内联首屏快照，'
+  + '手机端 remote-bridge 据此进入远程模式（SSE 收推送、/api/cmd 回投操作），'
+  + '大快照由原生 runJavaScriptExt 直接拉取不经 JS 桥（避开 2MB 分片限制）');
+
+add('手机命令：/api/cmd 排队即受理 + 页面轮询取件执行（绕开 UI 线程约束）',
+  phoneServer64.includes('{"ok":true,"accepted":true}') &&
+  phoneServer64.includes('pollPendingCommands(): string') &&
+  phoneServer64.includes('completeCommand(ok: boolean, error: string)') &&
+  phoneServer64.includes('CMD_QUEUE_TTL_MS') &&
+  (() => {
+    const s = phoneServer64.indexOf('private serveCmd(state: PageConnState)');
+    const seg = s >= 0 ? phoneServer64.slice(s, s + 2600) : '';
+    return seg.includes('accepted') && !seg.includes('runForResult');
+  })() &&
+  ns64.includes("case 'ai.phonePendingCommands':") &&
+  ns64.includes("case 'ai.phoneCommandResult':") &&
+  consts64.includes("'ai.phonePendingCommands'") &&
+  consts64.includes("'ai.phoneCommandResult'") &&
+  aiShim64.includes("nat.invoke('ai', 'phonePendingCommands'") &&
+  aiHtml64.includes('window.AIAssistantPreload.pollPhoneCommands') &&
+  aiHtml64.includes('res = handlePhoneCommand((entry && entry.payload) || {});'),
+  'socket 回调线程执行页面 JS 违反华为文档 UI 线程约束（runForResult 静默返回空，'
+  + '表现为「平板端 AI 窗口未就绪」）；命令入队即受理，平板页 500ms 轮询取件在'
+  + '自身上下文执行与本机点击同一函数，失败经 toast 事件回显手机端');
+
+add('模型选择器只列已添加的模型（平板与手机两端统一，未添加的目录条目隐藏）',
+  aiHtml64.includes('var seenB = {};') &&
+  aiHtml64.includes('var mid = cfg.model || cfg.customModelId;') &&
+  aiHtml64.includes("name: configModelDisplayName(cfg) || (cat && (modelNameDisplayName(cat) || cat.name)) || mid,") &&
+  !aiHtml64.includes("filter(function(m) { return !IS_REMOTE || m.configIdx >= 0; })"),
+  '内置渠道与自定义渠道同口径：按已添加配置逐条列出（含不在目录中的自定义 ID），'
+  + '目录里尚未添加的模型不再出现——"没添加却能选"在本机与远程端都会造成误解');
+
+add('SOLO 舞台弹层：分离舞台像素直抓流（高分辨率、像素 1:1）+ 图标/列对齐/无标题行',
+  (() => {
+    const a = aiHtml64.indexOf('鸿蒙版：舞台在 SOLO 页面内展开');
+    const b = aiHtml64.indexOf('function initSolo()', a);
+    const seg = a >= 0 && b > a ? aiHtml64.slice(a, b) : '';
+    const hasOldHardcoded = ['#1c1c1e', '#0d0d0f', '#f5f5f7', '#30d158', '#3a3a3c', '#0a84ff', 'nw-solo-stage-btn']
+      .some((s) => seg.includes(s));
+    const shim = editorShim45;
+    const bridge = bridgeSrc;
+    const gui = fs.readFileSync(`${PROJ}/entry/src/main/resources/rawfile/neowarp/gui/index.js`, 'utf8');
+    const hookNoRpc = (g) => {
+      const a = g.indexOf('EditorPreload.onSoloPixelStream(');
+      const b = g.indexOf('else{stop()}})', a);
+      return a >= 0 && b > a && g.slice(a, b).includes('sendStageFrame');
+    };
+    return seg.includes('nw-solo-stage-canvas') &&
+      seg.includes("setProperty('aspect-ratio'") &&
+      seg.includes("stageWrap.style.setProperty('width', cssW + 'px', 'important')") &&
+      seg.includes("window.innerWidth - 150") &&
+      seg.includes("window.innerHeight - 36") &&
+      seg.includes('Math.min(Math.max(window.devicePixelRatio || 1, 1), 2)') &&
+      seg.includes('ResizeObserver') &&
+      seg.includes('stagePixelStream') &&
+      seg.includes('reportedFrameSize') &&
+      seg.includes('stagePixelStream({ active: false })') &&
+      seg.includes('nw-solo-stage-rail') &&
+      seg.includes('nw-solo-stage-exit') &&
+      seg.includes('EXIT_FULL_SVG') && seg.includes('rotate(180.000000)') &&
+      seg.includes('width:1.75rem !important') &&
+      seg.includes('width:1.25rem !important') &&
+      seg.includes('viewBox="0 0 20 20"') &&
+      seg.includes('var(--surface)') && seg.includes('var(--text)') && seg.includes('var(--border)') &&
+      !seg.includes('nw-solo-stage-head') && !seg.includes('nw-solo-stage-close') &&
+      !seg.includes('image-rendering') && !hasOldHardcoded &&
+      shim.includes('soloPixelStream: function (opts)') &&
+      shim.includes('onSoloPixelStream: (cb)') &&
+      bridge.includes("editorRpc('soloPixelStream'") &&
+      bridge.includes("rpc.on('editor', 'stageFrame'") &&
+      gui.includes('EditorPreload.onSoloPixelStream(') &&
+      gui.includes('nat.invoke("stage","frameSubmit"') &&
+      gui.includes('JSON.stringify({jpeg:b64,w:w,h:h}),"")') &&
+      !hookNoRpc(gui) &&
+      seg.includes('/__nw-stage-frame/') &&
+      seg.includes('startStagePull') &&
+      seg.includes('stopStagePull') &&
+      !seg.includes('SoloPreload.onPixelFrame');
+  })(),
+  '弹层画面走分离舞台同源像素直抓（aW/sW → sendStageFrame）：显示尺寸 setProperty(important) 解除 480 锁定放大，' +
+      '像素尺寸按 min(dpr,2) 独立计算（上限 1024：RGBA 回读/翻转/编码全链路成本再降，显示尺寸不反压），画布按帧像素直接绘制；关闭停像素流；三图标统一 20×20 viewBox 居中，退出全屏用 unfullscreen 图标');
+
+add('SOLO 像素直抓节奏对齐分离舞台（跳帧 + 成本 EMA 限频，根治几秒一帧）',
+  (() => {
+    const gui = fs.readFileSync(`${PROJ}/entry/src/main/resources/rawfile/neowarp/gui/index.js`, 'utf8');
+    const a = gui.indexOf('EditorPreload.onSoloPixelStream(');
+    const b = gui.indexOf('else{stop()}})', a);
+    const hook = a >= 0 && b > a ? gui.slice(a, b) : '';
+    return hook.includes('uW!==c.last.draws||!0===r.dirty') &&
+      hook.includes('cW(r)') &&
+      hook.includes('Math.max(100,Math.round((c.ema>0?c.ema:60)*3.5))') &&
+      hook.includes('Math.min(250,') &&
+      hook.includes('r.dirty&&(r.dirty=!1)') &&
+      !hook.includes('r.draw();') &&
+      aiHtml64.includes('Math.max(devW, devH) > 1024') &&
+      aiHtml64.includes('1024 / Math.max(devW, devH)');
+  })(),
+  '0.0.80 钩子每轮主动 r.draw() 污染 draw 计数导致永不跳帧，且间隔公式在大成本时退化为 0ms 连续满负荷抓帧——' +
+      '跳帧与限频骨架与分离舞台 LW 一致（Chromium 实测静止仅 1 帧、运行 5.7fps）');
+
+add('SOLO 舞台供帧异步编码 + 多渲染进程隔离（解除主线程同步阻塞与跨窗口传染）',
+  (() => {
+    const gui = fs.readFileSync(`${PROJ}/entry/src/main/resources/rawfile/neowarp/gui/index.js`, 'utf8');
+    const ha = gui.indexOf('EditorPreload.onSoloPixelStream(');
+    const hb = gui.indexOf('else{stop()}})', ha);
+    const hook = ha >= 0 && hb > ha ? gui.slice(ha, hb) : '';
+    const ability = fs.readFileSync(`${PROJ}/entry/src/main/ets/entryability/EntryAbility.ets`, 'utf8');
+    return hook.includes('new OffscreenCanvas(') &&
+      hook.includes('oc.convertToBlob({type:"image/jpeg",quality:QUALITY})') &&
+      hook.includes('.then(b=>b.arrayBuffer())') &&
+      hook.includes('c.busy') &&
+      hook.includes('c.timer=setTimeout(step,60);return') &&
+      hook.includes('new ImageData(d.width,d.height)') &&
+      hook.includes('nat.invoke("stage","frameSubmit"') &&
+      !hook.includes('toDataURL("image/jpeg",0.85)') &&
+      ability.includes('webview.WebviewController.setRenderProcessMode(webview.RenderProcessMode.MULTIPLE)') &&
+      ability.includes('webview.WebviewController.initializeWebEngine();');
+  })(),
+  '编辑器主线程不再做同步 toDataURL JPEG 编码（改 OffscreenCanvas.convertToBlob 异步编码 + busy 防重入），' +
+      '编码引擎自愈（convertToBlob 失败 2 次回退同步路径；busy 超 1.5s 防死锁），固定抓帧上限 1024 / 质量 0.78（不自动降分辨率），' +
+      '抓帧上限 1280→1024 使 readPixels/翻转/base64 全链路降 36%；EntryAbility 启动时设 RenderProcessMode.MULTIPLE，' +
+      '各 Web 组件独立渲染子进程，编辑器主线程再忙也不冻结 SOLO 页（Chromium 实测异步编码链路 6/6 帧 JPEG 合法、间隔 205ms）');
+
+add('SOLO 舞台供帧固定 1024 分辨率（不自动降档）+ 编码引擎自愈',
+  (() => {
+    const gui = fs.readFileSync(`${PROJ}/entry/src/main/resources/rawfile/neowarp/gui/index.js`, 'utf8');
+    const ha = gui.indexOf('EditorPreload.onSoloPixelStream(');
+    const hb = gui.indexOf('else{stop()}})', ha);
+    const hook = ha >= 0 && hb > ha ? gui.slice(ha, hb) : '';
+    return hook.includes('MAX_SIDE=1024,QUALITY=0.78') &&
+      !hook.includes('TIERS=') &&
+      !hook.includes('c.tier') &&
+      !hook.includes('slowCount') &&
+      hook.includes('Date.now()-c.busyAt>1500') &&
+      hook.includes('if(c.encodeFails>=2)c.useSync=!0') &&
+      hook.includes('Math.max(gw,gh)>MAX_SIDE') &&
+      hook.includes('oc.convertToBlob({type:"image/jpeg",quality:QUALITY})');
+  })(),
+  '按用户要求撤销自动降分辨率档位（原 1024→768→640 自适应）：抓帧固定 1024 上限 / JPEG 0.78；' +
+      '保留编码引擎自愈（convertToBlob 连续失败 2 次回退同步 toDataURL；busy 超 1.5s 防死锁）与 100–250ms 节流');
+
+add('SOLO 舞台帧直供拉流架构（绕开 bus.publish / runJavaScript 总线，帧永不积压）',
+  (() => {
+    const store = fs.readFileSync(`${PROJ}/entry/src/main/ets/common/StageFrameStore.ets`, 'utf8');
+    const hb = fs.readFileSync(`${PROJ}/entry/src/main/ets/bridge/HarmonyBridge.ets`, 'utf8');
+    const ns = fs.readFileSync(`${PROJ}/entry/src/main/ets/bridge/NativeServices.ets`, 'utf8');
+    const cw = fs.readFileSync(`${PROJ}/entry/src/main/ets/common/Constants.ets`, 'utf8');
+    const gui = fs.readFileSync(`${PROJ}/entry/src/main/resources/rawfile/neowarp/gui/index.js`, 'utf8');
+    const ha = gui.indexOf('EditorPreload.onSoloPixelStream(');
+    const hb2 = gui.indexOf('else{stop()}})', ha);
+    const hook = ha >= 0 && hb2 > ha ? gui.slice(ha, hb2) : '';
+    return store.includes('new util.Base64Helper().decodeSync(jpegBase64)') &&
+      store.includes('this.seq++;') &&
+      cw.includes("'stage.frameSubmit'") &&
+      ns.includes("case 'stage.frameSubmit': return this.stageFrameSubmit(") &&
+      hb.includes("url.indexOf('/__nw-stage-frame/') >= 0") &&
+      hb.includes('this.respondStageFrame(url)') &&
+      hb.includes('response.setResponseData(snap.bytes)') &&
+      hb.includes('snap.seq !== since') &&
+      hb.includes('response.setResponseCode(204)') &&
+      hook.includes('nat.invoke("stage","frameSubmit"') &&
+      hook.includes(',"")') &&
+      !hook.includes('sendStageFrame') &&
+      aiHtml64.includes("fetch('/__nw-stage-frame/current.jpg?since=' + stageLastSeq") &&
+      aiHtml64.includes('window.createImageBitmap') &&
+      aiHtml64.includes('modalCtx.drawImage(bmp, 0, 0)') &&
+      aiHtml64.includes('stagePullTimer = setTimeout(step, gotFrame ? 0 : 40)') &&
+      aiHtml64.includes('var gotFrame = false;') &&
+      aiHtml64.includes('gotFrame = res.status === 200;') &&
+      !aiHtml64.includes('SoloPreload.onPixelFrame');
+  })(),
+  '上行：GUI 复用 canvas 编码 JPEG 后无回执（requestId 传空串）直推原生 StageFrameStore 内存，不经 RPC 总线；' +
+      '传输：同源 /__nw-stage-frame/ 拦截端点用 ArrayBuffer 直出最新字节（无新帧 204）；' +
+      '下行：弹层严格串行 fetch（上一张 createImageBitmap+drawImage 画完才取下一张），队列长度恒 ≤1（实测 peakInFlight=1）');
+
+add('SOLO 舞台拉取间隔看上一轮结果（204 空探测不再 0ms 连发）',
+  aiHtml64.includes('var gotFrame = false;') &&
+  aiHtml64.includes('gotFrame = res.status === 200;') &&
+  aiHtml64.includes('stagePullTimer = setTimeout(step, gotFrame ? 0 : 40)') &&
+  !aiHtml64.includes('setTimeout(step, delay)') &&
+  !aiHtml64.includes('stageLastSeq >= 0) ? 0 : 40'),
+  '0.0.82 用 stageLastSeq>=0 判断间隔：只要见过序号，204 空探测也 0ms 连发（实测 700ms 约 70 次请求），' +
+      '每次都过 onInterceptRequest UI 线程回调烧时间片。改为本轮 gotFrame 决定：200 → 0ms 立即取下一张' +
+      '（帧率自适应供给端），204/出错 → 40ms 再探（供给端最快 100ms 一帧，探测余量 2.5 倍起）');
+
+add('SOLO 舞台弹层：严格居中不偏上 + 外置左侧按钮列 + 鸿蒙标准曲线过渡动画',
+  (() => {
+    const a = aiHtml64.indexOf('鸿蒙版：舞台在 SOLO 页面内展开');
+    const b = aiHtml64.indexOf('function initSolo()', a);
+    const seg = a >= 0 && b > a ? aiHtml64.slice(a, b) : '';
+    return seg.includes('nw-solo-stage-modal.is-open') &&
+      seg.includes('openStageModal()') &&
+      seg.includes('closeStageTimer') &&
+      seg.includes('cubic-bezier(.2,0,0,1)') &&
+      seg.includes('prefers-reduced-motion: reduce') &&
+      seg.includes('padding:10px !important') &&
+      seg.includes('right:calc(100% + 12px) !important') &&
+      seg.includes('padding:0 !important;margin:0 !important') &&
+      seg.includes('card.appendChild(view);\n            card.appendChild(rail);') &&
+      !/transition:[^;']*!important[^;']*,/.test(seg) &&
+      !seg.includes('padding:0 12px 12px 0');
+  })(),
+  '卡片四边 10px 等距内边距使舞台在屏幕正中心（实测中心坐标与屏幕中心完全一致）；rail 绝对定位外置左侧' +
+      '垂直居中、同弹窗背景色且与舞台分离；入场 cubic-bezier(.2,0,0,1) 位移+缩放，退场加速曲线，遮罩伪元素独立淡变，' +
+      '多组 transition 仅末尾一个 !important（每组一个会被浏览器整条丢弃）');
+
+add('SOLO 舞台绿旗/停止桥：回调数组化修复 forEach 崩溃（绿旗真正送达 GUI）',
+  editorShim45.includes('soloStageControl: [],') &&
+  editorShim45.includes('callbacks.soloStageControl.push(cb)') &&
+  editorShim45.includes('sendSoloStageControl: (data) => { resolveRequest(data && data.requestId, (data && data.result) ? data.result : data); },') &&
+  editorShim45.includes('callbacks.soloStageControl || !callbacks.soloStageControl.length') &&
+  editorShim45.includes('soloStageAnswer: [],') &&
+  editorShim45.includes('callbacks.soloStageAnswer.push(cb)'),
+  'awaitCallback 以 list.forEach 调用回调，旧代码 onSoloStageControl 存成单函数导致 list.forEach 抛 TypeError，' +
+      '绿旗/停止从未到达 GUI（并非 renderer 问题）；改回数组并解包回执 data.result（与 handleCommand 消费一致）');
+
+add('SOLO 舞台帧流：手机远控断开不再停流（弹层画面不冻结）',
+  editorShim45.includes('帧流生命周期由 SOLO 页（ensureStageStream/弹层开关）自行管理') &&
+  !editorShim45.includes('callbacks.soloStageStream({active: false});') &&
+  fs.readFileSync(`${PROJ}/entry/src/main/resources/rawfile/neowarp/gui/index.js`, 'utf8').includes('MAX_FRAME_SIDE_PX:1920') &&
+  fs.readFileSync(`${PROJ}/entry/src/main/resources/rawfile/neowarp/gui/index.js`, 'utf8').includes('vW.toDataURL("image/jpeg",0.9)'),
+  '手机远控 clients 归零不再停 SOLO 帧循环；旧缩略图帧上限 1920、JPEG 0.9');
+
+add('SOLO 工程绑定防误清与等待 VM 加载（不再全变空白新项目）',
+  (() => {
+    const rc = aiHtml64.slice(aiHtml64.indexOf('function recordConversationProject(explicitClear)'), aiHtml64.indexOf('// ── 切换会话时按会话记录恢复工程'));
+    const s0 = editorShim45.indexOf('openProjectFromSolo: function (name, data)');
+    const seg = editorShim45.slice(s0, s0 + 2400);
+    return rc.includes('if (!snap && !explicitClear) return;') &&
+      seg.includes('loadNow(vm)') && !seg.includes('putPendingFile') && seg.includes('setInterval');
+  })() &&
+  bridgeSrc.includes('soloPersistChain') &&
+  bridgeSrc.includes('joined.length !== meta.size') &&
+  bridgeSrc.includes('head[0] !== 0x50'),
+  '根因：soloProject 未恢复（null）时 recordConversationProject 直接 delete conv.project 抹掉绑定；' +
+  '同时 VM 未就绪 pendingFile+reload 会开成空白新工程。修复：未恢复不删绑定、轮询等 VM 直接 loadProject、分片长度+PK 校验');
+
+add('SOLO 工程保存同步持久分片（重启后不丢内容）',
+  bridgeSrc.includes("persistSoloSb3(name, res.data);") &&
+  bridgeSrc.includes("sb3Cache[name] = res.data;") &&
+  bridgeSrc.includes("sb3Cache[name] = b64;") &&
+  bridgeSrc.includes("sb3Cache[next.name || next.path] = payload.data;"),
+  'saveProject 成功后与 sb3Cache 同步写持久分片；只更新内存的话重启后恢复的是创建时的空白初始版');
+
+add('SOLO 舞台弹层：GUI 侧 resize 动作落地（只更新帧区域，不破坏 renderer 运行）',
+  (() => {
+    const gui = fs.readFileSync(`${PROJ}/entry/src/main/resources/rawfile/neowarp/gui/index.js`, 'utf8');
+    return gui.includes('if("resize"===t){const w=Math.round(Number(n&&n.width)||0)') &&
+      !gui.includes('r.resize(cw,ch)') &&
+      gui.includes('yW.deviceArea={width:cw,height:ch}') &&
+      gui.includes('this.props.vm,e&&e.action,e&&e.params)');
+  })(),
+  'GUI 补丁新增 resize 动作只更新帧流区域（deviceArea）并立即重出帧；不调用 renderer.resize——' +
+  '后者会破坏 renderer 状态导致绿旗无法启动项目。抓帧按区域尺寸输出（上限 1600 边）');
+
+add('思考折叠头不再显示思考过程预览且标签不换行',
+  aiHtml64.includes("text = t('processThinking');") &&
+  aiHtml64.includes("previewText = '';") &&
+  aiHtml64.includes('.process-group-label {') &&
+  aiHtml64.includes('white-space: nowrap;') &&
+  aiHtml64.includes('flex-shrink: 0;'),
+  '折叠按钮上只保留「思考中」标签（思考过程只在展开区显示）；标签 nowrap + flex-shrink:0，'
+  + '不再被预览挤压成一字一行');
+
+add('SOLO 工程持久化（重启后不再失效，无需重新选择工程）',
+  bridgeSrc.includes('function persistSoloSb3 (name, b64)') &&
+  bridgeSrc.includes('function loadPersistedSoloSb3 (name)') &&
+  bridgeSrc.includes("return 'solo/sb3-' + encodeURIComponent(clean);") &&
+  bridgeSrc.includes("return loadPersistedSoloSb3(sb3Name).then(withCached);") &&
+  bridgeSrc.includes('persistSoloSb3(name, b64);') &&
+  ns64.includes("fs.mkdirSync(parent, true);") &&
+  ns64.includes("args.name.indexOf('..') >= 0") &&
+  consts64.includes("'fs.writeAsset'"),
+  '内存 sb3Cache 重启即空是「工程文件已失效」根因：sb3 按 1MB 分块持久到应用资产'
+  + '目录（meta 完成标记防半写），恢复会话时内存缺失自动从持久分片还原');
+
+add('手机远控：shim 走原生配对 URL 与事件推送通道',
+  aiShim64.includes("nat.invoke('ai', 'phonePageServer', {})") &&
+  aiShim64.includes("nat.invoke('ai', 'phoneSyncPush'") &&
+  aiShim64.includes("nat.invoke('ai', 'phoneSetMaxClients'") &&
+  aiShim64.includes("(res && res.error) || '局域网远控服务未启动'") &&
+  aiShim64.includes('__NEOWARP_REMOTE_BOOT__') &&
+  aiShim64.includes('__nwPhoneClients') &&
+  aiHtml64.includes('手机扫码后打开网页版 AI 助手（需可联网加载页面与信令）') &&
+  !core64.includes('neowarp.sy1.top'),
+  '二维码为 http://<局域网IP>:<端口>/ai/ai-assistant.html?pair=<配对码>；'
+  + 'history 大快照只过触发信号、stream/toast 直传；设备数变化双路通知');
+
+add('手机远控：手机页为纯远程模式（无鸿蒙桥依赖）',
+  phoneServer64.includes('AI_PAGE_PATH') &&
+  phoneServer64.includes('harmony-bridge.js') &&
+  phoneServer64.includes('shims/ai-assistant.js'),
+  '手机加载的 AI 页剥离 harmony-bridge 与鸿蒙 shim，preload 由 remote-bridge 替身提供');
+
+add('手机远控：AI 窗口关闭广播 bye（桌面版 phone-sync 同语义）',
+  fs.readFileSync(`${PROJ}/entry/src/main/ets/pages/SubWindow.ets`, 'utf8').includes('PhonePageServer.get().aiClosed()') &&
+  phoneServer64.includes('aiClosed()') &&
+  phoneServer64.includes("this.broadcast('bye'"),
+  'AI 窗口销毁时断开全部手机会话并作废配对码');
+
+add('手机远控：配对与页面同响应（规避重定向链 Cookie 兼容性）',
+  phoneServer64.includes('serveAiPage(state, grant)') &&
+  phoneServer64.includes('serveAiPageChecked') &&
+  phoneServer64.includes('sessionCookieHeader()') &&
+  !phoneServer64.includes('HTTP/1.1 303') &&
+  !phoneServer64.includes('SameSite=Strict'),
+  '部分手机浏览器对 303 重定向链上的 Set-Cookie 处理不可靠（兑换后跟随时不带 Cookie），' +
+  '扫码请求直接返回页面与会话 Cookie，一次请求完成配对，不依赖重定向时序');
+
+add('手机远控：SSE 响应头先于一切帧写入且单连接串行写',
+  (() => {
+    const s = phoneServer64.indexOf('private serveEvents(state: PageConnState)');
+    const seg = s >= 0 ? phoneServer64.slice(s, s + 1800) : '';
+    const iHead = seg.indexOf('this.enqueueSend(state, head)');
+    const iPush = seg.indexOf('this.phoneClients.push(client)');
+    return iHead > 0 && iPush > iHead &&
+      phoneServer64.includes('state.sendChain = state.sendChain.then(') &&
+      phoneServer64.includes('private enqueueBytes(');
+  })(),
+  'HTTP 200 头必须排在 clients 广播与 snapshot 之前；并发 send 经 Promise 链串行化不交错');
+
+add('手机远控：POST 按原始字节累积切片解码（中文跨包不挂起）',
+  phoneServer64.includes('state.raw = concatBytes(state.raw, new Uint8Array(value.message))') &&
+  phoneServer64.includes('state.raw.slice(state.headEnd, state.headEnd + state.contentLength)') &&
+  phoneServer64.includes('have < state.contentLength') &&
+  !phoneServer64.includes('state.buffer'),
+  'Content-Length 是字节数，JS 字符串 length 比对会让中文请求永久等不满');
+
+add('手机远控：快照分块回传 + 取值双路兜底（Ext 失效自动回退经典通道）',
+  phoneServer64.includes('window.__nwSnapText') &&
+  phoneServer64.includes('SNAP_CHUNK') &&
+  phoneServer64.includes('window.__nwSnapText.slice(') &&
+  (() => {
+    const wb = fs.readFileSync(`${PROJ}/entry/src/main/ets/common/WindowBus.ets`, 'utf8');
+    return wb.includes('evalViaExt(controller, script)') &&
+      wb.includes('evalViaClassic(controller, script)') &&
+      wb.includes('controller.runJavaScript(script)') &&
+      wb.includes('controller.runJavaScriptExt(script)');
+  })(),
+  '快照可达数 MB，单次回传大小无可靠保证：页面端缓存 JSON 文本、原生按块取回拼接；' +
+  'runJavaScriptExt 取不到值时回退经典 runJavaScript（真机 Ext 路径存在静默返回空的情况）');
+
+add('手机远控：快照分段容错 + 新设备接入主动补推',
+  aiHtml64.includes('function sf(fn, fallback)') &&
+  aiHtml64.includes('messages: sf(phoneSnapshotMessages, [])') &&
+  aiHtml64.includes('configs: sf(function() {') &&
+  aiHtml64.includes('if (n > phoneLastClients) phonePushHistory();'),
+  'phoneSnapshot 每段独立 try（单字段异常不再让整份快照为空）；' +
+  '设备数增加时由平板主动补推完整快照，首屏错过可自愈');
+
+add('手机远控：AI 覆盖层每次显示重新登记 WindowBus',
+  fs.readFileSync(`${PROJ}/entry/src/main/ets/pages/SubWindow.ets`, 'utf8')
+    .includes("WindowBus.get().register('ai-assistant', self.aiController);"),
+  '多实例场景（编辑器覆盖层/SOLO 覆盖层先后出现）下，取数与命令落到此刻可见的 AI 页面');
+
+add('手机远控：快照改为页面主动推送（snapChunk 协议，绕开原生→页面取值）',
+  aiHtml64.includes("kind: 'snapChunk'") &&
+  aiHtml64.includes('var CHUNK = 160000;') &&
+  aiHtml64.includes('nwScheduleSnapPush();') &&
+  phoneServer64.includes('ingestSnapshotChunk(dataJson)') &&
+  phoneServer64.includes('this.broadcast(\'snapshot\', joined)') &&
+  phoneServer64.includes('private cachedSnapshot(): string') &&
+  phoneServer64.includes("const cached: string = this.cachedSnapshot();"),
+  'runJavaScript/Ext 受 UI 线程与 loadUrl 时机约束（华为文档），快照改由页面经' +
+  'javaScriptProxy 分块上传（160K 字符/块，远低于 argsJson 2MB 硬限），原生组齐才广播');
+
+add('手机远控：snapChunk 组装安全（换代丢弃半成品 / 重复与非法块被拒）',
+  phoneServer64.includes('if (sid !== this.snapSid) {') &&
+  phoneServer64.includes('if (idx >= this.snapTotal || this.snapFilled[idx]) {') &&
+  phoneServer64.includes('text.length > SNAP_UP_CHUNK_MAX') &&
+  phoneServer64.includes('count > SNAP_UP_PARTS_MAX'),
+  '缺块永不广播，手机端不会见到半份快照；换 sid 即重置组装器');
+
+add('手机远控：扫码前上传的快照可供 BOOT / serveEvents / serveState / history 使用',
+  phoneServer64.includes('const cached: string = this.cachedSnapshot();') &&
+  phoneServer64.includes("if (k === 'stream') {") &&
+  (phoneServer64.match(/cachedSnapshot\(\)/g) || []).length >= 4,
+  'AI 页 init 即上传首份快照且每次会话变化重传；原生缓存是 BOOT 注入与 SSE 接入的唯一首选数据源');
+
+add('手机编程二维码：弹层失败可见化（显示原因而非死链）',
+  aiHtml64.includes('(info && info.error)') &&
+  aiHtml64.includes('renderPhoneUrls([]);'),
+  '服务未启动时二维码区显示「服务不可用 + 原因」，链接列表与设备状态清空');
+
+add('资源清单哈希同步（手机编程修复相关文件）',
+  ['assets/nw-core.js', 'ai/ai-assistant.html', 'assets/shims/ai-assistant.js'].every(f =>
+    manifest64.files[f] === crypto.createHash('sha256').update(fs.readFileSync(`${RW}/${f}`)).digest('hex')),
+  'asset-manifest.json 与磁盘文件 SHA-256 一致');
+
+/* ================= 自定义模型获取列表/测试连接修复 ================= */
+const manifest66 = JSON.parse(fs.readFileSync(`${RW}/asset-manifest.json`, 'utf8'));
+const settingsHtml66 = fs.readFileSync(`${RW}/desktop-settings/desktop-settings.html`, 'utf8');
+const proxyEts66 = fs.readFileSync(`${PROJ}/entry/src/main/ets/ai/AiHttpProxy.ets`, 'utf8');
+const ns66 = fs.readFileSync(`${PROJ}/entry/src/main/ets/bridge/NativeServices.ets`, 'utf8');
+const cst66 = fs.readFileSync(`${PROJ}/entry/src/main/ets/common/Constants.ets`, 'utf8');
+
+add('自定义模型：原生 HTTP 转发桥（Network Kit http，绕开虚拟域名源同源限制）',
+  proxyEts66.includes('http.createHttp()') &&
+  proxyEts66.includes('http.HttpDataType.STRING') &&
+  proxyEts66.includes('req.destroy()') &&
+  ns66.includes("case 'ai.httpProxy': return await this.aiHttpProxy(this.parse<AiHttpProxyArgs>(argsJson));") &&
+  ns66.includes('await AiHttpProxy.request(args)') &&
+  cst66.includes("'ai.httpProxy'"),
+  '设置页跑在 ArkWeb 虚拟域名源上，直连第三方端点被同源策略拦截（自建/中转端点普遍不返回跨域许可）；原生 http 转发无此限制，请求头与状态码原样透传');
+
+add('自定义模型：获取可用模型与测试连接经原生通道直连',
+  settingsHtml66.includes("nat.invoke('ai', 'httpProxy'") &&
+  settingsHtml66.includes('const directFetch = async (url, opt) =>') &&
+  settingsHtml66.includes('response = await directFetch(listEndpoint, options);') &&
+  settingsHtml66.includes('if (aiProxyBroken) return directFetch(url, options);') &&
+  settingsHtml66.includes('return directFetch(url, options);') &&
+  settingsHtml66.includes('return fetch(url, opt);'),
+  '原生桥存在时走 ai.httpProxy（DNS/超时等失败原因直接透出）；桌面版/纯网页无原生桥保持浏览器直连不变');
+
+add('自定义模型：修复相关文件资源清单哈希同步',
+  ['desktop-settings/desktop-settings.html', 'assets/nw-core.js'].every(f =>
+    manifest66.files[f] === crypto.createHash('sha256').update(fs.readFileSync(`${RW}/${f}`)).digest('hex')),
+  'asset-manifest.json 与磁盘文件 SHA-256 一致');
+
 const env = { ...process.env, PATH: `${CLI}/bin:${process.env.JAVA_HOME || ''}/bin:${process.env.PATH}` };
 const hvigorV = sh('hvigorw', ['-v']).trim().split('\n').slice(-1)[0];
 const ohpmV = sh('ohpm', ['-v']).trim().split('\n').slice(-1)[0];

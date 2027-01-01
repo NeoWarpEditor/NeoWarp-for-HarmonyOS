@@ -805,8 +805,8 @@
   refreshComposer();
 
   /* 嵌入弹窗模式：父页面点击右上角「关闭」仅收起聊天弹窗，
-     协作会话在原生侧继续运行；真正退出/结束协作请用聊天页内的
-     「退出协作 / 结束协作」按钮。 */
+ 协作会话在原生侧继续运行；真正退出/结束协作请用聊天页内的
+ 「退出协作 / 结束协作」按钮。 */
   if (window.__nwEmbedded) {
     window.addEventListener('message', function (event) {
       var d = event.data;

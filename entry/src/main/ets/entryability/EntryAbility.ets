@@ -1,12 +1,13 @@
 /**
+*
  * NeoWarp EntryAbility · HarmonyOS 7 / API 26 · Stage 模型
  *
  * 职责：
- *  - 预初始化 ArkWeb 引擎（冷启动优化）
- *  - 建立原生服务与偏好存储目录
- *  - 监听折叠状态 / 窗口尺寸 / 前后台 / 内存水位
- *  - 文件关联（.sb3 / .sb2 / .sb / .np1 / .npnp / .viewsb3）拉起
- *  - 折叠切换只更新 Runtime.snapshot，不重建任何 Web 组件
+ * - 预初始化 ArkWeb 引擎（冷启动优化）
+ * - 建立原生服务与偏好存储目录
+ * - 监听折叠状态 / 窗口尺寸 / 前后台 / 内存水位
+ * - 文件关联（.sb3 / .sb2 / .sb / .np1 / .npnp / .viewsb3）拉起
+ * - 折叠切换只更新 Runtime.snapshot，不重建任何 Web 组件
  */
 
 import { UIAbility, Want, AbilityConstant, Configuration } from '@kit.AbilityKit';
@@ -33,6 +34,12 @@ export default class EntryAbility extends UIAbility {
     // 再 prepareForPageLoad 对首页做预解析/预连接（第 2 参 true=预连接，
     // 第 3 参 numSockets 1~6）。首页为虚拟域名 + 本地 rawfile 拦截，预连接
     // 不会真实出网，但按文档完成内核级预热，缩短首次 onPageEnd 时延。
+    // 多渲染子进程模式（官方 RenderProcessMode.MULTIPLE）：移动设备默认单进程共享渲染，
+    // 编辑器窗口做舞台抓帧/编码时会连带冻住 SOLO 页；多进程后各 Web 组件独立渲染子进程，
+    // 编辑器主线程再忙也不会传染 SOLO 页（需在 Web 组件初始化前设置，全局生效）。
+    try {
+      webview.WebviewController.setRenderProcessMode(webview.RenderProcessMode.MULTIPLE);
+    } catch (_e) { /* 设备/版本不支持时保持默认模式 */ }
     try {
       webview.WebviewController.initializeWebEngine();
     } catch (_e) { /* 引擎已初始化 */ }
@@ -111,7 +118,7 @@ export default class EntryAbility extends UIAbility {
 
       // 接续管理器：应用版本随全局版本更新；UIContext 用于原生确认框
       const handoff: HandoffManager = HandoffManager.get();
-      handoff.attach(this.context as common.UIAbilityContext, win.getUIContext(), '0.0.6');
+      handoff.attach(this.context as common.UIAbilityContext, win.getUIContext(), '1.0.0');
 
       // 鸿蒙专属碰一碰/隔空传送：绑定主窗口 id 后立即常驻注册监听。
       // 用户无需进入任何页面或点击按钮，应用运行期间始终可触发分享。
@@ -149,10 +156,11 @@ export default class EntryAbility extends UIAbility {
     // 不向 Web 注入形态/主题事件，保持与 Windows 版一致的界面来源
   }
 
-  /**
-   * 系统深浅色变化（用户切系统主题 / 定时自动切换）：当应用颜色模式为跟随系统
-   * （COLOR_MODE_NOT_SET）时，把实际值广播给所有 ArkWeb，使「跟随系统」实时生效。
-   */
+/**
+  *
+ * 系统深浅色变化（用户切系统主题 / 定时自动切换）：当应用颜色模式为跟随系统
+ * （COLOR_MODE_NOT_SET）时，把实际值广播给所有 ArkWeb，使「跟随系统」实时生效。
+ */
   onConfigurationUpdate(config: Configuration): void {
     const services: NativeServices | null = this.runtime.services;
     if (services !== null) {

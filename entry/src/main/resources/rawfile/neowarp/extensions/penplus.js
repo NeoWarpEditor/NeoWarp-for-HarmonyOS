@@ -67,67 +67,67 @@ Other various small fixes
 
   const m4 = (function () {
     /*!
-     * 4x4 matrix operation code is from https://webglfundamentals.org/webgl/resources/m4.js
-     * We have made some changes:
-     *  - Fixed type errors
-     *  - Changed code formatting
-     *  - Removed unused functions
-     *
-     * Copyright 2021 GFXFundamentals.
-     * All rights reserved.
-     *
-     * Redistribution and use in source and binary forms, with or without
-     * modification, are permitted provided that the following conditions are
-     * met:
-     *
-     *     * Redistributions of source code must retain the above copyright
-     * notice, this list of conditions and the following disclaimer.
-     *     * Redistributions in binary form must reproduce the above
-     * copyright notice, this list of conditions and the following disclaimer
-     * in the documentation and/or other materials provided with the
-     * distribution.
-     *     * Neither the name of GFXFundamentals. nor the names of his
-     * contributors may be used to endorse or promote products derived from
-     * this software without specific prior written permission.
-     *
-     * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-     * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-     * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
-     * A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
-     * OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
-     * SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
-     * LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
-     * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
-     * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-     * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-     * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-     */
+ * 4x4 matrix operation code is from https://webglfundamentals.org/webgl/resources/m4.js
+ * We have made some changes:
+ * - Fixed type errors
+ * - Changed code formatting
+ * - Removed unused functions
+ *
+ * Copyright 2021 GFXFundamentals.
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are
+ * met:
+ *
+ * * Redistributions of source code must retain the above copyright
+ * notice, this list of conditions and the following disclaimer.
+ * * Redistributions in binary form must reproduce the above
+ * copyright notice, this list of conditions and the following disclaimer
+ * in the documentation and/or other materials provided with the
+ * distribution.
+ * * Neither the name of GFXFundamentals. nor the names of his
+ * contributors may be used to endorse or promote products derived from
+ * this software without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+ * A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+ * OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+ * SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+ * LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
 
     /**
-     * An array or typed array with 3 values.
-     * @typedef {number[]|Float32Array} Vector3
-     * @memberOf module:webgl-3d-math
-     */
+ * An array or typed array with 3 values.
+ * @typedef {number[]|Float32Array} Vector3
+ * @memberOf module:webgl-3d-math
+ */
 
     /**
-     * An array or typed array with 4 values.
-     * @typedef {number[]|Float32Array} Vector4
-     * @memberOf module:webgl-3d-math
-     */
+ * An array or typed array with 4 values.
+ * @typedef {number[]|Float32Array} Vector4
+ * @memberOf module:webgl-3d-math
+ */
 
     /**
-     * An array or typed array with 16 values.
-     * @typedef {number[]|Float32Array} Matrix4
-     * @memberOf module:webgl-3d-math
-     */
+ * An array or typed array with 16 values.
+ * @typedef {number[]|Float32Array} Matrix4
+ * @memberOf module:webgl-3d-math
+ */
 
     let MatType = Float32Array;
 
     /**
-     * Sets the type this library creates for a Mat4
-     * @param {Float32ArrayConstructor} Ctor the constructor for the type. Either `Float32Array` or `Array`
-     * @return {Float32ArrayConstructor} previous constructor for Mat4
-     */
+ * Sets the type this library creates for a Mat4
+ * @param {Float32ArrayConstructor} Ctor the constructor for the type. Either `Float32Array` or `Array`
+ * @return {Float32ArrayConstructor} previous constructor for Mat4
+ */
     function setDefaultType(Ctor) {
       const OldType = MatType;
       MatType = Ctor;
@@ -135,16 +135,16 @@ Other various small fixes
     }
 
     /**
-     * Takes two 4-by-4 matrices, a and b, and computes the product in the order
-     * that pre-composes b with a.  In other words, the matrix returned will
-     * transform by b first and then a.  Note this is subtly different from just
-     * multiplying the matrices together.  For given a and b, this function returns
-     * the same object in both row-major and column-major mode.
-     * @param {Matrix4} a A matrix.
-     * @param {Matrix4} b A matrix.
-     * @param {Matrix4} [dst] optional matrix to store result
-     * @return {Matrix4} dst or a new matrix if none provided
-     */
+ * Takes two 4-by-4 matrices, a and b, and computes the product in the order
+ * that pre-composes b with a. In other words, the matrix returned will
+ * transform by b first and then a. Note this is subtly different from just
+ * multiplying the matrices together. For given a and b, this function returns
+ * the same object in both row-major and column-major mode.
+ * @param {Matrix4} a A matrix.
+ * @param {Matrix4} b A matrix.
+ * @param {Matrix4} [dst] optional matrix to store result
+ * @return {Matrix4} dst or a new matrix if none provided
+ */
     function multiply(a, b, dst) {
       dst = dst || new MatType(16);
       var b00 = b[0 * 4 + 0];
@@ -199,13 +199,13 @@ Other various small fixes
     }
 
     /**
-     * adds 2 vectors3s
-     * @param {Vector3} a a
-     * @param {Vector3} b b
-     * @param {Vector3} [dst] optional vector3 to store result
-     * @return {Vector3} dst or new Vector3 if not provided
-     * @memberOf module:webgl-3d-math
-     */
+ * adds 2 vectors3s
+ * @param {Vector3} a a
+ * @param {Vector3} b b
+ * @param {Vector3} [dst] optional vector3 to store result
+ * @return {Vector3} dst or new Vector3 if not provided
+ * @memberOf module:webgl-3d-math
+ */
     function addVectors(a, b, dst) {
       dst = dst || new MatType(3);
       dst[0] = a[0] + b[0];
@@ -215,13 +215,13 @@ Other various small fixes
     }
 
     /**
-     * subtracts 2 vectors3s
-     * @param {Vector3} a a
-     * @param {Vector3} b b
-     * @param {Vector3} [dst] optional vector3 to store result
-     * @return {Vector3} dst or new Vector3 if not provided
-     * @memberOf module:webgl-3d-math
-     */
+ * subtracts 2 vectors3s
+ * @param {Vector3} a a
+ * @param {Vector3} b b
+ * @param {Vector3} [dst] optional vector3 to store result
+ * @return {Vector3} dst or new Vector3 if not provided
+ * @memberOf module:webgl-3d-math
+ */
     function subtractVectors(a, b, dst) {
       dst = dst || new MatType(3);
       dst[0] = a[0] - b[0];
@@ -231,13 +231,13 @@ Other various small fixes
     }
 
     /**
-     * scale vectors3
-     * @param {Vector3} v vector
-     * @param {Number} s scale
-     * @param {Vector3} [dst] optional vector3 to store result
-     * @return {Vector3} dst or new Vector3 if not provided
-     * @memberOf module:webgl-3d-math
-     */
+ * scale vectors3
+ * @param {Vector3} v vector
+ * @param {Number} s scale
+ * @param {Vector3} [dst] optional vector3 to store result
+ * @return {Vector3} dst or new Vector3 if not provided
+ * @memberOf module:webgl-3d-math
+ */
     function scaleVector(v, s, dst) {
       dst = dst || new MatType(3);
       dst[0] = v[0] * s;
@@ -247,12 +247,12 @@ Other various small fixes
     }
 
     /**
-     * normalizes a vector.
-     * @param {Vector3} v vector to normalize
-     * @param {Vector3} [dst] optional vector3 to store result
-     * @return {Vector3} dst or new Vector3 if not provided
-     * @memberOf module:webgl-3d-math
-     */
+ * normalizes a vector.
+ * @param {Vector3} v vector to normalize
+ * @param {Vector3} [dst] optional vector3 to store result
+ * @return {Vector3} dst or new Vector3 if not provided
+ * @memberOf module:webgl-3d-math
+ */
     function normalize(v, dst) {
       dst = dst || new MatType(3);
       var length = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
@@ -266,31 +266,31 @@ Other various small fixes
     }
 
     /**
-     * Computes the length of a vector
-     * @param {Vector3} v vector to take length of
-     * @return {number} length of vector
-     */
+ * Computes the length of a vector
+ * @param {Vector3} v vector to take length of
+ * @return {number} length of vector
+ */
     function length(v) {
       return Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
     }
 
     /**
-     * Computes the length squared of a vector
-     * @param {Vector3} v vector to take length of
-     * @return {number} length sqaured of vector
-     */
+ * Computes the length squared of a vector
+ * @param {Vector3} v vector to take length of
+ * @return {number} length sqaured of vector
+ */
     function lengthSq(v) {
       return v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
     }
 
     /**
-     * Computes the cross product of 2 vectors3s
-     * @param {Vector3} a a
-     * @param {Vector3} b b
-     * @param {Vector3} [dst] optional vector3 to store result
-     * @return {Vector3} dst or new Vector3 if not provided
-     * @memberOf module:webgl-3d-math
-     */
+ * Computes the cross product of 2 vectors3s
+ * @param {Vector3} a a
+ * @param {Vector3} b b
+ * @param {Vector3} [dst] optional vector3 to store result
+ * @return {Vector3} dst or new Vector3 if not provided
+ * @memberOf module:webgl-3d-math
+ */
     function cross(a, b, dst) {
       dst = dst || new MatType(3);
       dst[0] = a[1] * b[2] - a[2] * b[1];
@@ -300,23 +300,23 @@ Other various small fixes
     }
 
     /**
-     * Computes the dot product of two vectors; assumes both vectors have
-     * three entries.
-     * @param {Vector3} a Operand vector.
-     * @param {Vector3} b Operand vector.
-     * @return {number} dot product
-     * @memberOf module:webgl-3d-math
-     */
+ * Computes the dot product of two vectors; assumes both vectors have
+ * three entries.
+ * @param {Vector3} a Operand vector.
+ * @param {Vector3} b Operand vector.
+ * @return {number} dot product
+ * @memberOf module:webgl-3d-math
+ */
     function dot(a, b) {
       return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     }
 
     /**
-     * Computes the distance squared between 2 points
-     * @param {Vector3} a
-     * @param {Vector3} b
-     * @return {number} distance squared between a and b
-     */
+ * Computes the distance squared between 2 points
+ * @param {Vector3} a
+ * @param {Vector3} b
+ * @return {number} distance squared between a and b
+ */
     function distanceSq(a, b) {
       const dx = a[0] - b[0];
       const dy = a[1] - b[1];
@@ -325,21 +325,21 @@ Other various small fixes
     }
 
     /**
-     * Computes the distance between 2 points
-     * @param {Vector3} a
-     * @param {Vector3} b
-     * @return {number} distance between a and b
-     */
+ * Computes the distance between 2 points
+ * @param {Vector3} a
+ * @param {Vector3} b
+ * @return {number} distance between a and b
+ */
     function distance(a, b) {
       return Math.sqrt(distanceSq(a, b));
     }
 
     /**
-     * Makes an identity matrix.
-     * @param {Matrix4} [dst] optional matrix to store result
-     * @return {Matrix4} dst or a new matrix if none provided
-     * @memberOf module:webgl-3d-math
-     */
+ * Makes an identity matrix.
+ * @param {Matrix4} [dst] optional matrix to store result
+ * @return {Matrix4} dst or a new matrix if none provided
+ * @memberOf module:webgl-3d-math
+ */
     function identity(dst) {
       dst = dst || new MatType(16);
 
@@ -364,12 +364,12 @@ Other various small fixes
     }
 
     /**
-     * Transposes a matrix.
-     * @param {Matrix4} m matrix to transpose.
-     * @param {Matrix4} [dst] optional matrix to store result
-     * @return {Matrix4} dst or a new matrix if none provided
-     * @memberOf module:webgl-3d-math
-     */
+ * Transposes a matrix.
+ * @param {Matrix4} m matrix to transpose.
+ * @param {Matrix4} [dst] optional matrix to store result
+ * @return {Matrix4} dst or a new matrix if none provided
+ * @memberOf module:webgl-3d-math
+ */
     function transpose(m, dst) {
       dst = dst || new MatType(16);
 
@@ -394,17 +394,17 @@ Other various small fixes
     }
 
     /**
-     * Creates a lookAt matrix.
-     * This is a world matrix for a camera. In other words it will transform
-     * from the origin to a place and orientation in the world. For a view
-     * matrix take the inverse of this.
-     * @param {Vector3} cameraPosition position of the camera
-     * @param {Vector3} target position of the target
-     * @param {Vector3} up direction
-     * @param {Matrix4} [dst] optional matrix to store result
-     * @return {Matrix4} dst or a new matrix if none provided
-     * @memberOf module:webgl-3d-math
-     */
+ * Creates a lookAt matrix.
+ * This is a world matrix for a camera. In other words it will transform
+ * from the origin to a place and orientation in the world. For a view
+ * matrix take the inverse of this.
+ * @param {Vector3} cameraPosition position of the camera
+ * @param {Vector3} target position of the target
+ * @param {Vector3} up direction
+ * @param {Matrix4} [dst] optional matrix to store result
+ * @return {Matrix4} dst or a new matrix if none provided
+ * @memberOf module:webgl-3d-math
+ */
     function lookAt(cameraPosition, target, up, dst) {
       dst = dst || new MatType(16);
       var zAxis = normalize(subtractVectors(cameraPosition, target));
@@ -432,24 +432,24 @@ Other various small fixes
     }
 
     /**
-     * Computes a 4-by-4 perspective transformation matrix given the angular height
-     * of the frustum, the aspect ratio, and the near and far clipping planes.  The
-     * arguments define a frustum extending in the negative z direction.  The given
-     * angle is the vertical angle of the frustum, and the horizontal angle is
-     * determined to produce the given aspect ratio.  The arguments near and far are
-     * the distances to the near and far clipping planes.  Note that near and far
-     * are not z coordinates, but rather they are distances along the negative
-     * z-axis.  The matrix generated sends the viewing frustum to the unit box.
-     * We assume a unit box extending from -1 to 1 in the x and y dimensions and
-     * from -1 to 1 in the z dimension.
-     * @param {number} fieldOfViewInRadians field of view in y axis.
-     * @param {number} aspect aspect of viewport (width / height)
-     * @param {number} near near Z clipping plane
-     * @param {number} far far Z clipping plane
-     * @param {Matrix4} [dst] optional matrix to store result
-     * @return {Matrix4} dst or a new matrix if none provided
-     * @memberOf module:webgl-3d-math
-     */
+ * Computes a 4-by-4 perspective transformation matrix given the angular height
+ * of the frustum, the aspect ratio, and the near and far clipping planes. The
+ * arguments define a frustum extending in the negative z direction. The given
+ * angle is the vertical angle of the frustum, and the horizontal angle is
+ * determined to produce the given aspect ratio. The arguments near and far are
+ * the distances to the near and far clipping planes. Note that near and far
+ * are not z coordinates, but rather they are distances along the negative
+ * z-axis. The matrix generated sends the viewing frustum to the unit box.
+ * We assume a unit box extending from -1 to 1 in the x and y dimensions and
+ * from -1 to 1 in the z dimension.
+ * @param {number} fieldOfViewInRadians field of view in y axis.
+ * @param {number} aspect aspect of viewport (width / height)
+ * @param {number} near near Z clipping plane
+ * @param {number} far far Z clipping plane
+ * @param {Matrix4} [dst] optional matrix to store result
+ * @return {Matrix4} dst or a new matrix if none provided
+ * @memberOf module:webgl-3d-math
+ */
     function perspective(fieldOfViewInRadians, aspect, near, far, dst) {
       dst = dst || new MatType(16);
       var f = Math.tan(Math.PI * 0.5 - 0.5 * fieldOfViewInRadians);
@@ -476,23 +476,23 @@ Other various small fixes
     }
 
     /**
-     * Computes a 4-by-4 orthographic projection matrix given the coordinates of the
-     * planes defining the axis-aligned, box-shaped viewing volume.  The matrix
-     * generated sends that box to the unit box.  Note that although left and right
-     * are x coordinates and bottom and top are y coordinates, near and far
-     * are not z coordinates, but rather they are distances along the negative
-     * z-axis.  We assume a unit box extending from -1 to 1 in the x and y
-     * dimensions and from -1 to 1 in the z dimension.
-     * @param {number} left The x coordinate of the left plane of the box.
-     * @param {number} right The x coordinate of the right plane of the box.
-     * @param {number} bottom The y coordinate of the bottom plane of the box.
-     * @param {number} top The y coordinate of the right plane of the box.
-     * @param {number} near The negative z coordinate of the near plane of the box.
-     * @param {number} far The negative z coordinate of the far plane of the box.
-     * @param {Matrix4} [dst] optional matrix to store result
-     * @return {Matrix4} dst or a new matrix if none provided
-     * @memberOf module:webgl-3d-math
-     */
+ * Computes a 4-by-4 orthographic projection matrix given the coordinates of the
+ * planes defining the axis-aligned, box-shaped viewing volume. The matrix
+ * generated sends that box to the unit box. Note that although left and right
+ * are x coordinates and bottom and top are y coordinates, near and far
+ * are not z coordinates, but rather they are distances along the negative
+ * z-axis. We assume a unit box extending from -1 to 1 in the x and y
+ * dimensions and from -1 to 1 in the z dimension.
+ * @param {number} left The x coordinate of the left plane of the box.
+ * @param {number} right The x coordinate of the right plane of the box.
+ * @param {number} bottom The y coordinate of the bottom plane of the box.
+ * @param {number} top The y coordinate of the right plane of the box.
+ * @param {number} near The negative z coordinate of the near plane of the box.
+ * @param {number} far The negative z coordinate of the far plane of the box.
+ * @param {Matrix4} [dst] optional matrix to store result
+ * @return {Matrix4} dst or a new matrix if none provided
+ * @memberOf module:webgl-3d-math
+ */
     function orthographic(left, right, bottom, top, near, far, dst) {
       dst = dst || new MatType(16);
 
@@ -517,24 +517,24 @@ Other various small fixes
     }
 
     /**
-     * Computes a 4-by-4 perspective transformation matrix given the left, right,
-     * top, bottom, near and far clipping planes. The arguments define a frustum
-     * extending in the negative z direction. The arguments near and far are the
-     * distances to the near and far clipping planes. Note that near and far are not
-     * z coordinates, but rather they are distances along the negative z-axis. The
-     * matrix generated sends the viewing frustum to the unit box. We assume a unit
-     * box extending from -1 to 1 in the x and y dimensions and from -1 to 1 in the z
-     * dimension.
-     * @param {number} left The x coordinate of the left plane of the box.
-     * @param {number} right The x coordinate of the right plane of the box.
-     * @param {number} bottom The y coordinate of the bottom plane of the box.
-     * @param {number} top The y coordinate of the right plane of the box.
-     * @param {number} near The negative z coordinate of the near plane of the box.
-     * @param {number} far The negative z coordinate of the far plane of the box.
-     * @param {Matrix4} [dst] optional matrix to store result
-     * @return {Matrix4} dst or a new matrix if none provided
-     * @memberOf module:webgl-3d-math
-     */
+ * Computes a 4-by-4 perspective transformation matrix given the left, right,
+ * top, bottom, near and far clipping planes. The arguments define a frustum
+ * extending in the negative z direction. The arguments near and far are the
+ * distances to the near and far clipping planes. Note that near and far are not
+ * z coordinates, but rather they are distances along the negative z-axis. The
+ * matrix generated sends the viewing frustum to the unit box. We assume a unit
+ * box extending from -1 to 1 in the x and y dimensions and from -1 to 1 in the z
+ * dimension.
+ * @param {number} left The x coordinate of the left plane of the box.
+ * @param {number} right The x coordinate of the right plane of the box.
+ * @param {number} bottom The y coordinate of the bottom plane of the box.
+ * @param {number} top The y coordinate of the right plane of the box.
+ * @param {number} near The negative z coordinate of the near plane of the box.
+ * @param {number} far The negative z coordinate of the far plane of the box.
+ * @param {Matrix4} [dst] optional matrix to store result
+ * @return {Matrix4} dst or a new matrix if none provided
+ * @memberOf module:webgl-3d-math
+ */
     function frustum(left, right, bottom, top, near, far, dst) {
       dst = dst || new MatType(16);
 
@@ -563,14 +563,14 @@ Other various small fixes
     }
 
     /**
-     * Makes a translation matrix
-     * @param {number} tx x translation.
-     * @param {number} ty y translation.
-     * @param {number} tz z translation.
-     * @param {Matrix4} [dst] optional matrix to store result
-     * @return {Matrix4} dst or a new matrix if none provided
-     * @memberOf module:webgl-3d-math
-     */
+ * Makes a translation matrix
+ * @param {number} tx x translation.
+ * @param {number} ty y translation.
+ * @param {number} tz z translation.
+ * @param {Matrix4} [dst] optional matrix to store result
+ * @return {Matrix4} dst or a new matrix if none provided
+ * @memberOf module:webgl-3d-math
+ */
     function translation(tx, ty, tz, dst) {
       dst = dst || new MatType(16);
 
@@ -595,15 +595,15 @@ Other various small fixes
     }
 
     /**
-     * Multiply by translation matrix.
-     * @param {Matrix4} m matrix to multiply
-     * @param {number} tx x translation.
-     * @param {number} ty y translation.
-     * @param {number} tz z translation.
-     * @param {Matrix4} [dst] optional matrix to store result
-     * @return {Matrix4} dst or a new matrix if none provided
-     * @memberOf module:webgl-3d-math
-     */
+ * Multiply by translation matrix.
+ * @param {Matrix4} m matrix to multiply
+ * @param {number} tx x translation.
+ * @param {number} ty y translation.
+ * @param {number} tz z translation.
+ * @param {Matrix4} [dst] optional matrix to store result
+ * @return {Matrix4} dst or a new matrix if none provided
+ * @memberOf module:webgl-3d-math
+ */
     function translate(m, tx, ty, tz, dst) {
       // This is the optimized version of
       // return multiply(m, translation(tx, ty, tz), dst);
@@ -650,12 +650,12 @@ Other various small fixes
     }
 
     /**
-     * Makes an x rotation matrix
-     * @param {number} angleInRadians amount to rotate
-     * @param {Matrix4} [dst] optional matrix to store result
-     * @return {Matrix4} dst or a new matrix if none provided
-     * @memberOf module:webgl-3d-math
-     */
+ * Makes an x rotation matrix
+ * @param {number} angleInRadians amount to rotate
+ * @param {Matrix4} [dst] optional matrix to store result
+ * @return {Matrix4} dst or a new matrix if none provided
+ * @memberOf module:webgl-3d-math
+ */
     function xRotation(angleInRadians, dst) {
       dst = dst || new MatType(16);
       var c = Math.cos(angleInRadians);
@@ -682,13 +682,13 @@ Other various small fixes
     }
 
     /**
-     * Multiply by an x rotation matrix
-     * @param {Matrix4} m matrix to multiply
-     * @param {number} angleInRadians amount to rotate
-     * @param {Matrix4} [dst] optional matrix to store result
-     * @return {Matrix4} dst or a new matrix if none provided
-     * @memberOf module:webgl-3d-math
-     */
+ * Multiply by an x rotation matrix
+ * @param {Matrix4} m matrix to multiply
+ * @param {number} angleInRadians amount to rotate
+ * @param {Matrix4} [dst] optional matrix to store result
+ * @return {Matrix4} dst or a new matrix if none provided
+ * @memberOf module:webgl-3d-math
+ */
     function xRotate(m, angleInRadians, dst) {
       // this is the optimized version of
       // return multiply(m, xRotation(angleInRadians), dst);
@@ -729,12 +729,12 @@ Other various small fixes
     }
 
     /**
-     * Makes an y rotation matrix
-     * @param {number} angleInRadians amount to rotate
-     * @param {Matrix4} [dst] optional matrix to store result
-     * @return {Matrix4} dst or a new matrix if none provided
-     * @memberOf module:webgl-3d-math
-     */
+ * Makes an y rotation matrix
+ * @param {number} angleInRadians amount to rotate
+ * @param {Matrix4} [dst] optional matrix to store result
+ * @return {Matrix4} dst or a new matrix if none provided
+ * @memberOf module:webgl-3d-math
+ */
     function yRotation(angleInRadians, dst) {
       dst = dst || new MatType(16);
       var c = Math.cos(angleInRadians);
@@ -761,13 +761,13 @@ Other various small fixes
     }
 
     /**
-     * Multiply by an y rotation matrix
-     * @param {Matrix4} m matrix to multiply
-     * @param {number} angleInRadians amount to rotate
-     * @param {Matrix4} [dst] optional matrix to store result
-     * @return {Matrix4} dst or a new matrix if none provided
-     * @memberOf module:webgl-3d-math
-     */
+ * Multiply by an y rotation matrix
+ * @param {Matrix4} m matrix to multiply
+ * @param {number} angleInRadians amount to rotate
+ * @param {Matrix4} [dst] optional matrix to store result
+ * @return {Matrix4} dst or a new matrix if none provided
+ * @memberOf module:webgl-3d-math
+ */
     function yRotate(m, angleInRadians, dst) {
       // this is the optimized version of
       // return multiply(m, yRotation(angleInRadians), dst);
@@ -808,12 +808,12 @@ Other various small fixes
     }
 
     /**
-     * Makes an z rotation matrix
-     * @param {number} angleInRadians amount to rotate
-     * @param {Matrix4} [dst] optional matrix to store result
-     * @return {Matrix4} dst or a new matrix if none provided
-     * @memberOf module:webgl-3d-math
-     */
+ * Makes an z rotation matrix
+ * @param {number} angleInRadians amount to rotate
+ * @param {Matrix4} [dst] optional matrix to store result
+ * @return {Matrix4} dst or a new matrix if none provided
+ * @memberOf module:webgl-3d-math
+ */
     function zRotation(angleInRadians, dst) {
       dst = dst || new MatType(16);
       var c = Math.cos(angleInRadians);
@@ -840,13 +840,13 @@ Other various small fixes
     }
 
     /**
-     * Multiply by an z rotation matrix
-     * @param {Matrix4} m matrix to multiply
-     * @param {number} angleInRadians amount to rotate
-     * @param {Matrix4} [dst] optional matrix to store result
-     * @return {Matrix4} dst or a new matrix if none provided
-     * @memberOf module:webgl-3d-math
-     */
+ * Multiply by an z rotation matrix
+ * @param {Matrix4} m matrix to multiply
+ * @param {number} angleInRadians amount to rotate
+ * @param {Matrix4} [dst] optional matrix to store result
+ * @return {Matrix4} dst or a new matrix if none provided
+ * @memberOf module:webgl-3d-math
+ */
     function zRotate(m, angleInRadians, dst) {
       // This is the optimized version of
       // return multiply(m, zRotation(angleInRadians), dst);
@@ -887,13 +887,13 @@ Other various small fixes
     }
 
     /**
-     * Makes an rotation matrix around an arbitrary axis
-     * @param {Vector3} axis axis to rotate around
-     * @param {number} angleInRadians amount to rotate
-     * @param {Matrix4} [dst] optional matrix to store result
-     * @return {Matrix4} dst or a new matrix if none provided
-     * @memberOf module:webgl-3d-math
-     */
+ * Makes an rotation matrix around an arbitrary axis
+ * @param {Vector3} axis axis to rotate around
+ * @param {number} angleInRadians amount to rotate
+ * @param {Matrix4} [dst] optional matrix to store result
+ * @return {Matrix4} dst or a new matrix if none provided
+ * @memberOf module:webgl-3d-math
+ */
     function axisRotation(axis, angleInRadians, dst) {
       dst = dst || new MatType(16);
 
@@ -932,14 +932,14 @@ Other various small fixes
     }
 
     /**
-     * Multiply by an axis rotation matrix
-     * @param {Matrix4} m matrix to multiply
-     * @param {Vector3} axis axis to rotate around
-     * @param {number} angleInRadians amount to rotate
-     * @param {Matrix4} [dst] optional matrix to store result
-     * @return {Matrix4} dst or a new matrix if none provided
-     * @memberOf module:webgl-3d-math
-     */
+ * Multiply by an axis rotation matrix
+ * @param {Matrix4} m matrix to multiply
+ * @param {Vector3} axis axis to rotate around
+ * @param {number} angleInRadians amount to rotate
+ * @param {Matrix4} [dst] optional matrix to store result
+ * @return {Matrix4} dst or a new matrix if none provided
+ * @memberOf module:webgl-3d-math
+ */
     function axisRotate(m, axis, angleInRadians, dst) {
       // This is the optimized version of
       // return multiply(m, axisRotation(axis, angleInRadians), dst);
@@ -1006,14 +1006,14 @@ Other various small fixes
     }
 
     /**
-     * Makes a scale matrix
-     * @param {number} sx x scale.
-     * @param {number} sy y scale.
-     * @param {number} sz z scale.
-     * @param {Matrix4} [dst] optional matrix to store result
-     * @return {Matrix4} dst or a new matrix if none provided
-     * @memberOf module:webgl-3d-math
-     */
+ * Makes a scale matrix
+ * @param {number} sx x scale.
+ * @param {number} sy y scale.
+ * @param {number} sz z scale.
+ * @param {Matrix4} [dst] optional matrix to store result
+ * @return {Matrix4} dst or a new matrix if none provided
+ * @memberOf module:webgl-3d-math
+ */
     function scaling(sx, sy, sz, dst) {
       dst = dst || new MatType(16);
 
@@ -1038,15 +1038,15 @@ Other various small fixes
     }
 
     /**
-     * Multiply by a scaling matrix
-     * @param {Matrix4} m matrix to multiply
-     * @param {number} sx x scale.
-     * @param {number} sy y scale.
-     * @param {number} sz z scale.
-     * @param {Matrix4} [dst] optional matrix to store result
-     * @return {Matrix4} dst or a new matrix if none provided
-     * @memberOf module:webgl-3d-math
-     */
+ * Multiply by a scaling matrix
+ * @param {Matrix4} m matrix to multiply
+ * @param {number} sx x scale.
+ * @param {number} sy y scale.
+ * @param {number} sz z scale.
+ * @param {Matrix4} [dst] optional matrix to store result
+ * @return {Matrix4} dst or a new matrix if none provided
+ * @memberOf module:webgl-3d-math
+ */
     function scale(m, sx, sy, sz, dst) {
       // This is the optimized version of
       // return multiply(m, scaling(sx, sy, sz), dst);
@@ -1076,13 +1076,13 @@ Other various small fixes
     }
 
     /**
-     * creates a matrix from translation, quaternion, scale
-     * @param {Number[]} translation [x, y, z] translation
-     * @param {Number[]} quaternion [x, y, z, z] quaternion rotation
-     * @param {Number[]} scale [x, y, z] scale
-     * @param {Matrix4} [dst] optional matrix to store result
-     * @return {Matrix4} dst or a new matrix if none provided
-     */
+ * creates a matrix from translation, quaternion, scale
+ * @param {Number[]} translation [x, y, z] translation
+ * @param {Number[]} quaternion [x, y, z, z] quaternion rotation
+ * @param {Number[]} scale [x, y, z] scale
+ * @param {Matrix4} [dst] optional matrix to store result
+ * @return {Matrix4} dst or a new matrix if none provided
+ */
     function compose(translation, quaternion, scale, dst) {
       dst = dst || new MatType(16);
 
@@ -1273,12 +1273,12 @@ Other various small fixes
     }
 
     /**
-     * Computes the inverse of a matrix.
-     * @param {Matrix4} m matrix to compute inverse of
-     * @param {Matrix4} [dst] optional matrix to store result
-     * @return {Matrix4} dst or a new matrix if none provided
-     * @memberOf module:webgl-3d-math
-     */
+ * Computes the inverse of a matrix.
+ * @param {Matrix4} m matrix to compute inverse of
+ * @param {Matrix4} [dst] optional matrix to store result
+ * @return {Matrix4} dst or a new matrix if none provided
+ * @memberOf module:webgl-3d-math
+ */
     function inverse(m, dst) {
       dst = dst || new MatType(16);
       var m00 = m[0 * 4 + 0];
@@ -1426,14 +1426,14 @@ Other various small fixes
     }
 
     /**
-     * Takes a  matrix and a vector with 4 entries, transforms that vector by
-     * the matrix, and returns the result as a vector with 4 entries.
-     * @param {Matrix4} m The matrix.
-     * @param {Vector4} v The point in homogenous coordinates.
-     * @param {Vector4} dst optional vector4 to store result
-     * @return {Vector4} dst or new Vector4 if not provided
-     * @memberOf module:webgl-3d-math
-     */
+ * Takes a matrix and a vector with 4 entries, transforms that vector by
+ * the matrix, and returns the result as a vector with 4 entries.
+ * @param {Matrix4} m The matrix.
+ * @param {Vector4} v The point in homogenous coordinates.
+ * @param {Vector4} dst optional vector4 to store result
+ * @return {Vector4} dst or new Vector4 if not provided
+ * @memberOf module:webgl-3d-math
+ */
     function transformVector(m, v, dst) {
       dst = dst || new MatType(4);
       for (var i = 0; i < 4; ++i) {
@@ -1446,15 +1446,15 @@ Other various small fixes
     }
 
     /**
-     * Takes a 4-by-4 matrix and a vector with 3 entries,
-     * interprets the vector as a point, transforms that point by the matrix, and
-     * returns the result as a vector with 3 entries.
-     * @param {Matrix4} m The matrix.
-     * @param {Vector3} v The point.
-     * @param {Vector4} dst optional vector4 to store result
-     * @return {Vector4} dst or new Vector4 if not provided
-     * @memberOf module:webgl-3d-math
-     */
+ * Takes a 4-by-4 matrix and a vector with 3 entries,
+ * interprets the vector as a point, transforms that point by the matrix, and
+ * returns the result as a vector with 3 entries.
+ * @param {Matrix4} m The matrix.
+ * @param {Vector3} v The point.
+ * @param {Vector4} dst optional vector4 to store result
+ * @return {Vector4} dst or new Vector4 if not provided
+ * @memberOf module:webgl-3d-math
+ */
     function transformPoint(m, v, dst) {
       dst = dst || new MatType(3);
       var v0 = v[0];
@@ -1489,18 +1489,18 @@ Other various small fixes
     }
 
     /**
-     * Takes a 4-by-4 matrix and a vector with 3 entries, interprets the vector as a
-     * direction, transforms that direction by the matrix, and returns the result;
-     * assumes the transformation of 3-dimensional space represented by the matrix
-     * is parallel-preserving, i.e. any combination of rotation, scaling and
-     * translation, but not a perspective distortion. Returns a vector with 3
-     * entries.
-     * @param {Matrix4} m The matrix.
-     * @param {Vector3} v The direction.
-     * @param {Vector4} dst optional vector4 to store result
-     * @return {Vector4} dst or new Vector4 if not provided
-     * @memberOf module:webgl-3d-math
-     */
+ * Takes a 4-by-4 matrix and a vector with 3 entries, interprets the vector as a
+ * direction, transforms that direction by the matrix, and returns the result;
+ * assumes the transformation of 3-dimensional space represented by the matrix
+ * is parallel-preserving, i.e. any combination of rotation, scaling and
+ * translation, but not a perspective distortion. Returns a vector with 3
+ * entries.
+ * @param {Matrix4} m The matrix.
+ * @param {Vector3} v The direction.
+ * @param {Vector4} dst optional vector4 to store result
+ * @return {Vector4} dst or new Vector4 if not provided
+ * @memberOf module:webgl-3d-math
+ */
     function transformDirection(m, v, dst) {
       dst = dst || new MatType(3);
 
@@ -1516,20 +1516,20 @@ Other various small fixes
     }
 
     /**
-     * Takes a 4-by-4 matrix m and a vector v with 3 entries, interprets the vector
-     * as a normal to a surface, and computes a vector which is normal upon
-     * transforming that surface by the matrix. The effect of this function is the
-     * same as transforming v (as a direction) by the inverse-transpose of m.  This
-     * function assumes the transformation of 3-dimensional space represented by the
-     * matrix is parallel-preserving, i.e. any combination of rotation, scaling and
-     * translation, but not a perspective distortion.  Returns a vector with 3
-     * entries.
-     * @param {Matrix4} m The matrix.
-     * @param {Vector3} v The normal.
-     * @param {Vector3} [dst] The direction.
-     * @return {Vector3} The transformed direction.
-     * @memberOf module:webgl-3d-math
-     */
+ * Takes a 4-by-4 matrix m and a vector v with 3 entries, interprets the vector
+ * as a normal to a surface, and computes a vector which is normal upon
+ * transforming that surface by the matrix. The effect of this function is the
+ * same as transforming v (as a direction) by the inverse-transpose of m. This
+ * function assumes the transformation of 3-dimensional space represented by the
+ * matrix is parallel-preserving, i.e. any combination of rotation, scaling and
+ * translation, but not a perspective distortion. Returns a vector with 3
+ * entries.
+ * @param {Matrix4} m The matrix.
+ * @param {Vector3} v The normal.
+ * @param {Vector3} [dst] The direction.
+ * @return {Vector3} The transformed direction.
+ * @memberOf module:webgl-3d-math
+ */
     function transformNormal(m, v, dst) {
       dst = dst || new MatType(3);
       var mi = inverse(m);
@@ -1680,10 +1680,10 @@ Other various small fixes
   var triZBuffer = gl.createBuffer();
 
   /**
-   * @param {string} code
-   * @param {number} type
-   * @returns {WebGLShader}
-   */
+ * @param {string} code
+ * @param {number} type
+ * @returns {WebGLShader}
+ */
   const compileShader = (code, type) => {
     const shader = gl.createShader(type);
     gl.shaderSource(shader, code);
@@ -1696,10 +1696,10 @@ Other various small fixes
   };
 
   /**
-   * @param {WebGLShader} vertexShader
-   * @param {WebGLShader} fragmentShader
-   * @returns {WebGLProgram}
-   */
+ * @param {WebGLShader} vertexShader
+ * @param {WebGLShader} fragmentShader
+ * @returns {WebGLProgram}
+ */
   const createProgram = (vertexShader, fragmentShader) => {
     const program = gl.createProgram();
     gl.attachShader(program, vertexShader);
@@ -1734,9 +1734,9 @@ Other various small fixes
   //cool drawing functions
 
   /**
-   * @param {number} deg
-   * @returns {number}
-   */
+ * @param {number} deg
+ * @returns {number}
+ */
   function degreesToRadians(deg) {
     return deg * 0.0174533;
   }

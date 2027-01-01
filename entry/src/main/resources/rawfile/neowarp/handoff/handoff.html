@@ -65,7 +65,9 @@
     header .sub { color: var(--dim); font-size: 13px; margin-top: 3px; }
 
     /* ---------- 分段标签 ---------- */
-    .tabs { padding: 10px 20px 8px; flex-shrink: 0; }
+    /* tabs 与 header/main 共用同一对齐外框（1220 外框 + 20px 内边距 = 1180 内容），
+ 消除标签与标题/卡片左边缘参差不齐的问题 */
+    .tabs { width: 100%; max-width: 1220px; margin: 0 auto; padding: 10px 20px 8px; flex-shrink: 0; }
     .tabs-inner {
       max-width: 420px; margin: 0;
       display: flex; padding: 3px; border-radius: 12px;
@@ -86,7 +88,8 @@
     html[data-theme="light"] .tab.active { background: #ffffff; }
 
     /* ---------- 主区域 ---------- */
-    main { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 20px calc(20px + env(safe-area-inset-bottom, 0px)); }
+    /* main 同样收敛到 1220 外框，卡片与顶部标题、分段标签严格同边对齐 */
+    main { flex: 1; min-height: 0; overflow-y: auto; max-width: 1220px; margin: 0 auto; width: 100%; padding: 4px 20px calc(20px + env(safe-area-inset-bottom, 0px)); }
     .view { display: none; }
     .view.active { display: flex; flex-direction: column; gap: 12px; }
     .card {
@@ -179,13 +182,14 @@
     .scan-options .big-btn { margin-top: 0; }
     .scan-tips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
     .scan-tips span { font-size: 11.5px; color: var(--dim); background: var(--panel-2); border: 1px solid var(--border); padding: 4px 10px; border-radius: 999px; }
-    #view-scan .card { max-width: 680px; width: 100%; margin: 0 auto; }
+    /* 扫码卡与其他卡片同宽对齐，不再单独缩窄居中悬浮 */
+    #view-scan .card { width: 100%; }
     .scan-head { display: flex; align-items: center; gap: 14px; margin-bottom: 4px; }
     .scan-head-icon { width: 46px; height: 46px; border-radius: 14px; background: var(--accent-soft); color: var(--accent); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
     .scan-head-icon svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
     @media (min-height: 560px) and (min-width: 700px) {
       main { display: flex; flex-direction: column; }
-      #view-scan.active { margin: auto 0; }
+      /* 移除垂直居中悬浮（margin auto 0），扫码卡固定顶部与其他视图一致 */
       #view-scan .card { padding: 26px 28px; }
       #view-scan .scan-options .big-btn { padding: 16px 18px; }
     }
@@ -211,25 +215,21 @@
     /* ==================== 多比例适配 ==================== */
 
     /* 宽屏（平板竖屏 / 方屏折叠屏 / 宽窗口 ≥700px 且高度充足）：
-       未开启：左操作卡 + 右历史满高；已开启：左上停止卡、左下二维码、右侧历史满高 */
+ 未开启：左操作卡 + 右历史满高；已开启：左上停止卡、左下二维码、右侧历史满高 */
     @media (min-width: 600px) and (min-height: 520px) {
       header { padding: 18px 28px 4px; }
       header h1 { font-size: 26px; }
       .tabs { padding: 10px 28px 10px; }
       main { padding: 4px 28px 18px; }
-      #view-receive.active.session-on {
+      /* 两个状态共用同一网格：列宽/行高恒定，
+ 开启会话只在左栏第二行出现二维码卡，接收历史卡宽高不再跳变 */
+      #view-receive.active.session-on,
+      #view-receive.active:not(.session-on) {
         display: grid;
         grid-template-columns: minmax(240px, 36%) minmax(0, 1fr);
         grid-template-rows: auto minmax(0, 1fr);
         grid-template-areas: "start files" "qr files";
         gap: 14px;
-      }
-      #view-receive.active:not(.session-on) {
-        display: grid;
-        grid-template-columns: minmax(240px, 36%) minmax(0, 1fr);
-        grid-template-areas: "start files";
-        gap: 14px;
-        align-items: start;
       }
       #view-receive.active .qr-box { width: min(100%, 212px); }
       #receive-start-card { grid-area: start; margin: 0; }
@@ -261,7 +261,6 @@
       .file-row { padding: 8px 10px; }
       #event-card { margin-top: 6px; }
       #event-card.open .log { max-height: 88px; }
-      #view-scan .card { max-width: 760px; }
       .scan-options { grid-template-columns: 1fr 1fr; }
     }
 
@@ -269,7 +268,9 @@
     @media (orientation: landscape) and (min-width: 760px) {
       main { overflow: hidden; display: flex; flex-direction: column; }
       #view-receive.active { flex: 1; min-height: 0; }
-      #view-receive.active.session-on {
+      /* 宽横屏：两状态同一网格（38% 左栏恒定），消除历史卡宽度跳变 */
+      #view-receive.active.session-on,
+      #view-receive.active:not(.session-on) {
         display: grid;
         grid-template-columns: minmax(300px, 38%) minmax(0, 1fr);
         grid-template-rows: auto minmax(0, 1fr);
@@ -278,20 +279,14 @@
         width: 100%;
         margin: 0 auto;
       }
-      #view-receive.active:not(.session-on) {
-        display: grid;
-        grid-template-columns: minmax(280px, 34%) minmax(0, 1fr);
-        grid-template-areas: "start files";
-        gap: 12px;
-      }
       #receive-start-card { grid-area: start; margin: 0; }
       #receive-start-card .desc { display: none; }
       #receive-qr-card { grid-area: qr; min-height: 0; margin: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; overflow-y: auto; }
       #receive-files-card { grid-area: files; min-height: 0; margin: 0; display: flex; flex-direction: column; overflow: hidden; }
       #received-list { flex: 1; min-height: 0; overflow-y: auto; margin-top: 10px; padding-right: 2px; }
       .files-scroll { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-      #view-scan { max-width: 860px; margin: 0 auto; width: 100%; }
-      #view-scan .card { max-width: 860px; }
+      /* 宽横屏下扫码卡同样铺满对齐容器，不再缩窄居中 */
+      #view-scan { width: 100%; }
     }
 
     /* 中等横屏（640–759px）：左右比例两栏，避免固定 300px 挤压右栏 */
@@ -324,6 +319,98 @@
       .btn-icon { width: 28px; height: 28px; }
       .btn-sub { display: none; }
       #receive-qr-card h2 { display: none; }
+    }
+
+    /* ==================== 视觉与动效打磨 ====================
+ 保留原有多比例布局；此层只做：入场/切换过渡、微交互、环境光与
+ 无障碍（prefers-reduced-motion 全部放行动画）。 */
+
+    /* 环境光：页面两角柔和的品牌色光晕，增加层次而不干扰内容 */
+    body { position: relative; }
+    body::before {
+      content: ''; position: fixed; inset: 0; pointer-events: none; z-index: 0;
+      background:
+        radial-gradient(560px 320px at 86% -10%, rgba(10,132,255,0.13), transparent 62%),
+        radial-gradient(520px 300px at -12% 110%, rgba(48,209,88,0.07), transparent 62%);
+    }
+    header, nav, main { position: relative; z-index: 1; }
+
+    /* 标签页切换：视图淡入 + 上移归位 */
+    .view.active { animation: nwViewIn 0.3s cubic-bezier(0.22, 0.61, 0.36, 1) both; }
+    /* 卡片入场：依次上浮（错峰 50ms），列表页更有节奏 */
+    .view.active > .card { animation: nwCardIn 0.34s cubic-bezier(0.22, 0.61, 0.36, 1) both; }
+    .view.active > .card:nth-child(2) { animation-delay: 0.05s; }
+    .view.active > .card:nth-child(3) { animation-delay: 0.1s; }
+
+    /* 二维码：会话开启时弹性浮现 */
+    #receive-qr-card .qr-box { animation: nwQrIn 0.42s cubic-bezier(0.34, 1.3, 0.64, 1) both; }
+    #receive-qr-card .qr-wrap { animation: nwFadeSlideIn 0.32s ease both; }
+
+    /* 会话徽章：运行中呼吸光圈 */
+    header .badge.on::before { animation: nwPulse 1.8s ease-in-out infinite; }
+
+    /* 按钮 / 文件行微交互：悬停轻浮起 + 键盘焦点环 */
+    .big-btn {
+      transition: transform 0.14s cubic-bezier(0.22, 0.61, 0.36, 1), background 0.15s ease,
+        box-shadow 0.18s ease, opacity 0.12s ease, border-color 0.15s ease;
+    }
+    .big-btn:hover { transform: translateY(-1px); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14); }
+    .big-btn:active { transform: scale(0.985); }
+    .big-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .big-btn.primary { box-shadow: 0 6px 18px rgba(10, 132, 255, 0.26); }
+    .big-btn.primary:hover { transform: translateY(-1px); box-shadow: 0 8px 22px rgba(10, 132, 255, 0.34); }
+    .tab:focus-visible, .event-head:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 9px; }
+    .file-row-clickable { transition: background 0.15s ease, transform 0.14s cubic-bezier(0.22, 0.61, 0.36, 1), box-shadow 0.16s ease; }
+    .file-row-clickable:hover { transform: translateY(-1px); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12); }
+
+    /* 文件行入场（JS 逐行错峰） */
+    .file-row { animation: nwFileIn 0.28s cubic-bezier(0.22, 0.61, 0.36, 1) both; }
+
+    /* 进度条：更顺滑的宽度过渡 + 流动高光 */
+    .progress-wrap { animation: nwFadeSlideIn 0.26s ease both; }
+    .progress-fill { transition: width 0.3s cubic-bezier(0.25, 0.7, 0.4, 1); position: relative; overflow: hidden; }
+    .progress-fill::after {
+      content: ''; position: absolute; inset: 0;
+      background: linear-gradient(100deg, transparent 22%, rgba(255, 255, 255, 0.38) 50%, transparent 78%);
+      transform: translateX(-100%); animation: nwShimmer 1.6s linear infinite;
+    }
+
+    /* 运行日志：平滑展开 / 收起（grid 行高过渡，替代硬切 display） */
+    #event-card .log-wrap {
+      display: grid; grid-template-rows: 0fr; opacity: 0; padding: 0 14px; overflow: hidden;
+      transition: grid-template-rows 0.28s cubic-bezier(0.22, 0.61, 0.36, 1), opacity 0.2s ease, padding 0.28s ease;
+    }
+    #event-card.open .log-wrap { grid-template-rows: 1fr; opacity: 1; padding: 0 14px 12px; }
+    #event-card .log { min-height: 0; }
+
+    /* 滚动条统一 */
+    main::-webkit-scrollbar, .log::-webkit-scrollbar, #received-list::-webkit-scrollbar, .files-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
+    main::-webkit-scrollbar-thumb, .log::-webkit-scrollbar-thumb, #received-list::-webkit-scrollbar-thumb, .files-scroll::-webkit-scrollbar-thumb {
+      background: rgba(128, 128, 128, 0.26); border-radius: 999px;
+    }
+    main::-webkit-scrollbar-thumb:hover, .log::-webkit-scrollbar-thumb:hover { background: rgba(128, 128, 128, 0.4); }
+    main { scroll-behavior: smooth; }
+
+    @keyframes nwViewIn { from { opacity: 0; transform: translateY(10px) scale(0.995); } to { opacity: 1; transform: none; } }
+    @keyframes nwCardIn { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+    @keyframes nwQrIn { from { opacity: 0; transform: scale(0.9) rotate(-1.2deg); } to { opacity: 1; transform: none; } }
+    @keyframes nwFadeSlideIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+    @keyframes nwFileIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+    @keyframes nwShimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+    @keyframes nwPulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(48, 209, 88, 0.35); }
+      50% { box-shadow: 0 0 0 5px rgba(48, 209, 88, 0); }
+    }
+
+    /* 无障碍：用户偏好减少动效时全部放行 */
+    @media (prefers-reduced-motion: reduce) {
+      .view.active, .view.active > .card, #receive-qr-card .qr-box, #receive-qr-card .qr-wrap,
+      .progress-wrap, .file-row { animation: none !important; }
+      .progress-fill::after, header .badge.on::before { animation: none !important; }
+      .view.active > .card { animation-delay: 0s !important; }
+      #event-card .log-wrap { transition: none !important; }
+      .big-btn, .file-row-clickable { transition: none !important; }
+      main { scroll-behavior: auto; }
     }
   </style>
 </head>
@@ -583,11 +670,13 @@
         countEl.textContent = String(files.length);
         countEl.classList.toggle('hidden', files.length === 0);
         if (files.length === 0) { list.innerHTML = EMPTY_HTML; return; }
-        files.forEach(function (f) {
+        files.forEach(function (f, idx) {
           var row = document.createElement('div');
           row.className = 'file-row file-row-clickable';
           row.setAttribute('role', 'button');
           row.setAttribute('tabindex', '0');
+          /* ：逐行错峰入场动画（最多 280ms 封顶） */
+          row.style.animationDelay = Math.min(idx * 35, 280) + 'ms';
           var icon = document.createElement('span');
           icon.className = 'file-icon';
           icon.innerHTML = f.kind === 'extension'

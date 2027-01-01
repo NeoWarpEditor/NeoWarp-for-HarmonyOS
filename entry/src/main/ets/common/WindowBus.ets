@@ -1,4 +1,5 @@
 /**
+*
  * 跨窗口消息总线（原生侧）
  *
  * Windows 版各 BrowserWindow 通过主进程 IPC 互通；HarmonyOS 上每个子窗口是
@@ -8,6 +9,19 @@
  */
 
 import { webview } from '@kit.ArkWeb';
+
+/** ArkWeb 会把前端回传的 string 再包一层 JSON 编码（"false"→"\"false\""）；剥掉外层引号还原原始文本 */
+function unwrapQuotedJson(text: string): string {
+  if (text.length >= 2 && text.startsWith('"') && text.endsWith('"')) {
+    try {
+      const decoded: string = JSON.parse(text) as string;
+      return typeof decoded === 'string' ? decoded : text;
+    } catch (_e) {
+      return text;
+    }
+  }
+  return text;
+}
 
 export class WindowBus {
   private static instance: WindowBus = new WindowBus();
@@ -51,6 +65,56 @@ export class WindowBus {
     }
     controller.runJavaScript(script).catch((_e: Object): void => {
       // 页面尚未就绪时丢弃
+    });
+  }
+
+  /**
+   * 执行指定窗口的 JS 表达式并取回字符串结果；失败/无结果返回空串。
+   * 双路取值：runJavaScriptExt 失败或拿不到结果时回退经典 runJavaScript——
+   * 真机上 Ext 路径存在返回空的情况，而经典路径是全项目广播
+   * （broadcast/sendTo）一直在用的通道。配合页面端统一返回
+   * JSON.stringify(...) 的约定，调用方拿到的就是干净的 JSON 文本。
+   */
+  runForResult(id: string, script: string): Promise<string> {
+    const controller = this.controllers.get(id);
+    if (controller === undefined) {
+      return Promise.resolve('');
+    }
+    return this.evalViaExt(controller, script).then((value: string): Promise<string> => {
+      if (value.length > 0) {
+        return Promise.resolve(value);
+      }
+      return this.evalViaClassic(controller, script);
+    });
+  }
+
+  private evalViaExt(controller: webview.WebviewController, script: string): Promise<string> {
+    return controller.runJavaScriptExt(script).then((res: webview.JsMessageExt): string => {
+      const errDesc: string | null = res.getErrorDescription();
+      if (errDesc !== null && errDesc.length > 0) {
+        return '';
+      }
+      if (res.getType() !== webview.JsMessageType.STRING) {
+        return '';
+      }
+      return unwrapQuotedJson(res.getString());
+    }).catch((_e: Object): string => {
+      return '';
+    });
+  }
+
+  private evalViaClassic(controller: webview.WebviewController, script: string): Promise<string> {
+    return controller.runJavaScript(script).then((raw: string): string => {
+      if (raw === null || raw === undefined) {
+        return '';
+      }
+      const text: string = String(raw);
+      if (text.length === 0 || text === 'null' || text === 'undefined') {
+        return '';
+      }
+      return unwrapQuotedJson(text);
+    }).catch((_e: Object): string => {
+      return '';
     });
   }
 }

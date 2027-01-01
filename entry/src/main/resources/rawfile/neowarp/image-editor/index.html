@@ -6,10 +6,10 @@
     <title>图片编辑器</title>
     <style>
       /* =========================================================================
-         图片编辑器 —— Photoshop 风格分层编辑器
-         单文件实现（协议 CSP 只允许内联脚本/样式），无外部依赖。
-         布局：菜单栏 / 工具选项栏 / 左工具栏 / 画布(标尺) / 右侧面板 / 状态栏
-         ========================================================================= */
+ 图片编辑器 —— Photoshop 风格分层编辑器
+ 单文件实现（协议 CSP 只允许内联脚本/样式），无外部依赖。
+ 布局：菜单栏 / 工具选项栏 / 左工具栏 / 画布(标尺) / 右侧面板 / 状态栏
+ ========================================================================= */
       * { box-sizing: border-box; }
       html, body { margin: 0; padding: 0; height: 100%; }
       body {
@@ -852,36 +852,36 @@
 
     <script>
       /* ==========================================================================
-       * 图片编辑器 —— 交互逻辑
-       * 章节：
-       *   1  i18n / 主题 / IPC
-       *   2  常量（工具 / 形状 / 混合模式 / 滤镜 / 色板）
-       *   3  DOM 引用与全局状态
-       *   4  通用工具（画布 / 颜色 / 数值）
-       *   5  文档与图层模型
-       *   6  历史记录
-       *   7  合成渲染
-       *   8  视图（缩放 / 平移 / 标尺 / 网格）
-       *   9  叠加层绘制（选区 / 定界框 / 裁剪 / 画笔光标 / 尺寸提示）
-       *  10  文字排版引擎（折行 / 基线 / 绘制 / 光标定位）
-       *  11  工具框架（指针事件 / 拖动会话 / 光标）
-       *  12  移动与自由变换（定界框手柄 / 对齐 / 翻转 / 旋转）
-       *  13  文字工具（在画布上直接输入）
-       *  14  选区工具（矩形 / 椭圆选框 / 套索 / 魔棒）
-       *  15  选区操作
-       *  16  裁剪工具
-       *  17  画笔 / 橡皮擦 / 油漆桶 / 渐变
-       *  18  形状 / 缩放 / 吸管
-       *  19  面板（颜色 / 图层 / 历史 / 调整 / 滤镜 / 属性）
-       *  20  工具选项栏
-       *  21  菜单与命令
-       *  22  弹窗系统
-       *  23  键盘快捷键
-       *  24  打开 / 导出
-       *  25  导出到已打开的 Scratch 项目
-       *  26  AI 助手
-       *  27  初始化
-       * ========================================================================== */
+ * 图片编辑器 —— 交互逻辑
+ * 章节：
+ * 1 i18n / 主题 / IPC
+ * 2 常量（工具 / 形状 / 混合模式 / 滤镜 / 色板）
+ * 3 DOM 引用与全局状态
+ * 4 通用工具（画布 / 颜色 / 数值）
+ * 5 文档与图层模型
+ * 6 历史记录
+ * 7 合成渲染
+ * 8 视图（缩放 / 平移 / 标尺 / 网格）
+ * 9 叠加层绘制（选区 / 定界框 / 裁剪 / 画笔光标 / 尺寸提示）
+ * 10 文字排版引擎（折行 / 基线 / 绘制 / 光标定位）
+ * 11 工具框架（指针事件 / 拖动会话 / 光标）
+ * 12 移动与自由变换（定界框手柄 / 对齐 / 翻转 / 旋转）
+ * 13 文字工具（在画布上直接输入）
+ * 14 选区工具（矩形 / 椭圆选框 / 套索 / 魔棒）
+ * 15 选区操作
+ * 16 裁剪工具
+ * 17 画笔 / 橡皮擦 / 油漆桶 / 渐变
+ * 18 形状 / 缩放 / 吸管
+ * 19 面板（颜色 / 图层 / 历史 / 调整 / 滤镜 / 属性）
+ * 20 工具选项栏
+ * 21 菜单与命令
+ * 22 弹窗系统
+ * 23 键盘快捷键
+ * 24 打开 / 导出
+ * 25 导出到已打开的 Scratch 项目
+ * 26 AI 助手
+ * 27 初始化
+ * ========================================================================== */
 
       // ---------- 1. i18n ----------
       var IS_ZH = (navigator.language || 'en').toLowerCase().indexOf('zh') === 0;
@@ -1767,11 +1767,11 @@
         return !!(l && l.type !== 'adjustment');
       }
       /**
-       * 计算一个框与画布 / 其他图层的边缘、中心线的吸附偏移。
-       * @param {{x:number,y:number,w:number,h:number}} box 候选包围盒（文档坐标）
-       * @param {object} moving 正在移动的图层（不参与目标比较）
-       * @returns {{x:number, y:number}} 吸附后的左上角
-       */
+ * 计算一个框与画布 / 其他图层的边缘、中心线的吸附偏移。
+ * @param {{x:number,y:number,w:number,h:number}} box 候选包围盒（文档坐标）
+ * @param {object} moving 正在移动的图层（不参与目标比较）
+ * @returns {{x:number, y:number}} 吸附后的左上角
+ */
       function computeSnapBox (box, moving) {
         var anchorsX = [box.x, box.x + box.w / 2, box.x + box.w];
         var anchorsY = [box.y, box.y + box.h / 2, box.y + box.h];
@@ -1805,10 +1805,10 @@
         return { x: box.x + (bestX ? bestX.offset : 0), y: box.y + (bestY ? bestY.offset : 0) };
       }
       /**
-       * 栅格图层内容（非透明像素）的包围盒。逐像素精确扫描，
-       * 先定位上下边界再把左右边界的扫描限制在内容行范围内。
-       * @returns {{x:number,y:number,w:number,h:number}|null}
-       */
+ * 栅格图层内容（非透明像素）的包围盒。逐像素精确扫描，
+ * 先定位上下边界再把左右边界的扫描限制在内容行范围内。
+ * @returns {{x:number,y:number,w:number,h:number}|null}
+ */
       function rasterContentBounds (layerCanvas) {
         var w = layerCanvas.width, h = layerCanvas.height, data;
         if (!w || !h) return null;
@@ -1870,10 +1870,10 @@
         return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
       }
       /**
-       * 由蒙版生成选区轮廓（沿像素边界走一圈），魔棒、羽化、加减选得到的选区因此也有蚂蚁线。
-       * 蒙版很大时按 step 降采样，轮廓误差不超过 step 个像素。
-       * @returns {Path2D|null}
-       */
+ * 由蒙版生成选区轮廓（沿像素边界走一圈），魔棒、羽化、加减选得到的选区因此也有蚂蚁线。
+ * 蒙版很大时按 step 降采样，轮廓误差不超过 step 个像素。
+ * @returns {Path2D|null}
+ */
       function maskOutline (mask, bounds) {
         var mw = mask.width, mh = mask.height;
         var bx = clamp(Math.floor(bounds.x), 0, mw - 1), by = clamp(Math.floor(bounds.y), 0, mh - 1);
@@ -2135,11 +2135,11 @@
         return w - ls;
       }
       /**
-       * 把一段文字折成不超过 maxWidth 的若干行。
-       * 中文逐字可断，英文等按单词断；行尾空白不计入宽度；单个词本身就超宽时按字符硬断。
-       * @param {function(string):number} measure
-       * @returns {string[]}
-       */
+ * 把一段文字折成不超过 maxWidth 的若干行。
+ * 中文逐字可断，英文等按单词断；行尾空白不计入宽度；单个词本身就超宽时按字符硬断。
+ * @param {function(string):number} measure
+ * @returns {string[]}
+ */
       function wrapText (text, maxWidth, measure) {
         if (!text) return [''];
         if (measure(text) <= maxWidth) return [text];
@@ -2187,11 +2187,11 @@
         return align === 'right' ? b.x + lo.width - line.width : b.x;
       }
       /**
-       * 排版一个文字图层。
-       * @returns {{sig:string,font:string,size:number,lh:number,ls:number,align:string,
-       *            lines:Array<{text:string,start:number,width:number}>,width:number,height:number,baseline:number}}
-       *   start 为该行首字符在 layer.text 中的偏移（UTF-16 单元，与输入框的光标偏移一致）
-       */
+ * 排版一个文字图层。
+ * @returns {{sig:string,font:string,size:number,lh:number,ls:number,align:string,
+ * lines:Array<{text:string,start:number,width:number}>,width:number,height:number,baseline:number}}
+ * start 为该行首字符在 layer.text 中的偏移（UTF-16 单元，与输入框的光标偏移一致）
+ */
       function layoutText (layer) {
         var b = layer.box;
         var size = Math.max(1, layer.size), lh = size * (layer.lineHeight || 1.25), ls = layer.letterSpacing || 0;
@@ -2227,9 +2227,9 @@
         return layout;
       }
       /**
-       * 重新排版并让文字框贴合内容。
-       * 自动宽度的文字以对齐锚点为基准横向生长：居中对齐的文字越打越向两侧展开，而不是整体向右漂移。
-       */
+ * 重新排版并让文字框贴合内容。
+ * 自动宽度的文字以对齐锚点为基准横向生长：居中对齐的文字越打越向两侧展开，而不是整体向右漂移。
+ */
       function measureTextLayer (layer) {
         var b = layer.box, align = layer.align, anchor = align === 'center' ? b.x + b.w / 2 : (align === 'right' ? b.x + b.w : b.x);
         var lo = layoutText(layer);
@@ -2351,12 +2351,12 @@
 
       // ---------- 11. 工具框架 ----------
       // 每个工具在 TOOL_IMPL 中登记钩子：
-      //   down(p, e)          指针按下，返回一个「会话」对象（null 表示这次按下不产生拖动）
-      //   move(s, p, e)       会话期间的指针移动
-      //   up(s, p, e)         松开：落盘并提交历史
-      //   cancel(s)           中途取消（Esc、指针被系统收回）
-      //   draw(u, px)         未按下时需要跟随指针的叠加层图形（套索橡皮筋等）
-      //   cursor(p)           悬停在某处时应有的光标
+      // down(p, e) 指针按下，返回一个「会话」对象（null 表示这次按下不产生拖动）
+      // move(s, p, e) 会话期间的指针移动
+      // up(s, p, e) 松开：落盘并提交历史
+      // cancel(s) 中途取消（Esc、指针被系统收回）
+      // draw(u, px) 未按下时需要跟随指针的叠加层图形（套索橡皮筋等）
+      // cursor(p) 悬停在某处时应有的光标
       // p 为文档坐标；u = 1 个 CSS 像素的文档长度，px = 1 个设备像素的文档长度。
       var TOOL_IMPL = {};
       var IS_MAC = /Mac|iPhone|iPad|iPod/.test(navigator.platform || '');
@@ -2921,9 +2921,9 @@
         syncAll();
       }
       /**
-       * 把当前图层对齐到画布。ax / ay 取 -1（左 / 上）、0（居中）、1（右 / 下）、null（该方向不动）。
-       * 已旋转的图层按旋转后的实际占位对齐。
-       */
+ * 把当前图层对齐到画布。ax / ay 取 -1（左 / 上）、0（居中）、1（右 / 下）、null（该方向不动）。
+ * 已旋转的图层按旋转后的实际占位对齐。
+ */
       /** 计算把图层对齐到画布所需的位移。ax / ay 取 -1（左 / 上）、0（居中）、1（右 / 下）、null（该方向不动） */
       function alignLayerOffset (layer, ax, ay) {
         if (!layer || layer.type === 'adjustment') return null;
@@ -3023,9 +3023,9 @@
         measureTextLayer(layer);
       }
       /**
-       * 选项栏上修改文字样式：先记为下一个文字的默认样式；当前选中的是文字图层时同时改它。
-       * @param {boolean} commit false = 拖动滑块的途中（只实时预览），true = 操作结束（记入历史并刷新选项栏）
-       */
+ * 选项栏上修改文字样式：先记为下一个文字的默认样式；当前选中的是文字图层时同时改它。
+ * @param {boolean} commit false = 拖动滑块的途中（只实时预览），true = 操作结束（记入历史并刷新选项栏）
+ */
       function setTextStyle (key, value, commit) {
         opt.text[key] = value;
         var layer = activeLayer();
@@ -3188,9 +3188,9 @@
         return [a, b];
       }
       /**
-       * 文字编辑期间画布上的按下。
-       * @returns {boolean} true = 已由编辑器处理（定位光标 / 划选 / 拖动边框）；false = 点在了文字外面（已结束编辑）
-       */
+ * 文字编辑期间画布上的按下。
+ * @returns {boolean} true = 已由编辑器处理（定位光标 / 划选 / 拖动边框）；false = 点在了文字外面（已结束编辑）
+ */
       function textEditPointerDown (e, p) {
         var layer = textEditingLayer();
         if (!layer) return false;
@@ -3418,9 +3418,9 @@
         refreshSelUI();
       }
       /**
-       * 把一块新蒙版按模式并入当前选区。
-       * @param {'new'|'add'|'sub'} mode
-       */
+ * 把一块新蒙版按模式并入当前选区。
+ * @param {'new'|'add'|'sub'} mode
+ */
       function mergeSelection (mask, bounds, outline, mode) {
         if (mode !== 'new' && sel) {
           var merged = makeCanvas(doc.width, doc.height), c = merged.getContext('2d');
@@ -4062,11 +4062,11 @@
       // 再只把本次改动的小块区域转换成带透明度的颜色，大图上长笔画也不卡。
       var lastPaintPoint = { brush: null, eraser: null };
       /**
-       * 预热画笔会用到的几种绘制操作。
-       * 浏览器在页面里第一次执行某类绘制（特殊混合模式、像素回读等）之前要先做准备，
-       * 页面打开后的第一笔会因此停顿一下。首帧显示之后，在空闲时用几块 16×16 的小画布
-       * 把这些操作各执行一次，把这项开销提前消化掉。
-       */
+ * 预热画笔会用到的几种绘制操作。
+ * 浏览器在页面里第一次执行某类绘制（特殊混合模式、像素回读等）之前要先做准备，
+ * 页面打开后的第一笔会因此停顿一下。首帧显示之后，在空闲时用几块 16×16 的小画布
+ * 把这些操作各执行一次，把这项开销提前消化掉。
+ */
       function warmUpCanvasPainting () {
         try {
           var mk = function (opts) { return makeCanvas(16, 16).getContext('2d', opts); };
@@ -4085,11 +4085,11 @@
       }
 
       /**
-       * 找到可以落笔的栅格图层。
-       * 当前是文字 / 形状 / 调整图层时：画笔、油漆桶、渐变会自动在它上方新建一个栅格图层；
-       * 橡皮擦则会把文字 / 形状图层自动栅格化。
-       * @returns {object|null} 图层对象；不能绘制时已给出提示并返回 null
-       */
+ * 找到可以落笔的栅格图层。
+ * 当前是文字 / 形状 / 调整图层时：画笔、油漆桶、渐变会自动在它上方新建一个栅格图层；
+ * 橡皮擦则会把文字 / 形状图层自动栅格化。
+ * @returns {object|null} 图层对象；不能绘制时已给出提示并返回 null
+ */
       function paintTarget (kind) {
         var layer = activeLayer();
         if (layer && layer.locked) { toast(L.layerLocked); return null; }
@@ -4220,10 +4220,10 @@
         queueRender(); // 绘制途中实时显示笔迹：下一帧把这一段画到画面上
       }
       /**
-       * 指针停住不动时，让笔迹末端继续追上指针。
-       * 平滑会让笔迹略微落后于指针；没有新的指针事件时它就会停在那里，直到再次移动或松手。
-       * 每一渲染帧调用一次，笔迹在几帧内追平。
-       */
+ * 指针停住不动时，让笔迹末端继续追上指针。
+ * 平滑会让笔迹略微落后于指针；没有新的指针事件时它就会停在那里，直到再次移动或松手。
+ * 每一渲染帧调用一次，笔迹在几帧内追平。
+ */
       /** 每一步向指针靠近的比例：开启了「平滑」的鼠标画笔取 0.6，其余情况直接落到指针处 */
       function paintSmoothing (s) {
         return (s.mode === 'brush' && opt.brushSmoothing && !s.pressure) ? PAINT_SMOOTHING : 1;
@@ -4259,7 +4259,7 @@
         return s;
       }
       /** 绘制过程中的实时预览：图层内容 + 当前这一笔（橡皮擦为减去这一笔），并受选区限制。
-       *  给出了 rect 时只更新这一块（其余部分用不到），每帧的工作量只与笔迹新扫过的面积有关 */
+ * 给出了 rect 时只更新这一块（其余部分用不到），每帧的工作量只与笔迹新扫过的面积有关 */
       function paintPreview (s, layer, rect) {
         var w = doc.width, h = doc.height;
         var work = s.work || (s.work = makeCanvas(w, h));
@@ -4344,10 +4344,10 @@
       TOOL_IMPL.brush = paintTool('brush');
       TOOL_IMPL.eraser = paintTool('eraser');
       /**
-       * 油漆桶的核心：从 (x, y) 出发，把与它颜色相近的区域填成 color（手动工具与 AI 共用）。
-       * 有选区时只填充选区之内的部分。这里不记录历史，由调用方决定。
-       * @returns {{bounds:object, pixels:number}|null} 被填充的范围与像素数；无法填充时返回 null
-       */
+ * 油漆桶的核心：从 (x, y) 出发，把与它颜色相近的区域填成 color（手动工具与 AI 共用）。
+ * 有选区时只填充选区之内的部分。这里不记录历史，由调用方决定。
+ * @returns {{bounds:object, pixels:number}|null} 被填充的范围与像素数；无法填充时返回 null
+ */
       function fillByColor (layer, x, y, color, tolerance, contiguous, sampleAll, opacity) {
         var w = doc.width, h = doc.height;
         if (x < 0 || y < 0 || x >= w || y >= h) return null;
@@ -4664,9 +4664,9 @@
         return sec;
       }
       /**
-       * 带高度过渡的面板折叠。max-height 必须量取真实内容高度，
-       * 展开完成后再清空内联值，避免面板内列表增删时高度被锁死。
-       */
+ * 带高度过渡的面板折叠。max-height 必须量取真实内容高度，
+ * 展开完成后再清空内联值，避免面板内列表增删时高度被锁死。
+ */
       function togglePanelSection (sec) {
         var body = sec.querySelector('.panel-body');
         if (!body) { sec.classList.toggle('collapsed'); return; }
@@ -4816,9 +4816,9 @@
         syncColorPanel(); applyColorToTool(true);
       }
       /**
-       * 前景色变化后同步到工具。文字工具下把当前文字图层改成这个颜色，形状工具下作为新形状的填充色。
-       * @param {boolean} commit false = 正在拖动取色（只实时预览），true = 操作结束（记入历史）
-       */
+ * 前景色变化后同步到工具。文字工具下把当前文字图层改成这个颜色，形状工具下作为新形状的填充色。
+ * @param {boolean} commit false = 正在拖动取色（只实时预览），true = 操作结束（记入历史）
+ */
       function applyColorToTool (commit) {
         if (tool === 'text') {
           var l = activeLayer();
@@ -5379,9 +5379,9 @@
         return g;
       }
       /**
-       * 数值输入框。onInput：每敲一个数字就生效（实时预览）；onChange：回车或失焦时提交（记入历史）。
-       * o.live：联动键，拖动画布上的对象时该输入框的数值会跟着变。
-       */
+ * 数值输入框。onInput：每敲一个数字就生效（实时预览）；onChange：回车或失焦时提交（记入历史）。
+ * o.live：联动键，拖动画布上的对象时该输入框的数值会跟着变。
+ */
       function numField (label, value, o) {
         o = o || {};
         var g = document.createElement('div');
@@ -6298,12 +6298,12 @@
         pushHistory(name); renderLayerList(); render();
       }
       /**
-       * 高斯模糊的近似：横、竖两个方向各做一次盒式均值，重复 3 遍。
-       * 每一趟都从上一趟的结果（a）读取、写入另一个缓冲区（b），两个缓冲区互不覆盖，
-       * 累加值不会因为窗口跨过颜色交界而漂移。
-       * @param {{width:number, height:number, data:Uint8ClampedArray}} img
-       * @param {number} radius
-       */
+ * 高斯模糊的近似：横、竖两个方向各做一次盒式均值，重复 3 遍。
+ * 每一趟都从上一趟的结果（a）读取、写入另一个缓冲区（b），两个缓冲区互不覆盖，
+ * 累加值不会因为窗口跨过颜色交界而漂移。
+ * @param {{width:number, height:number, data:Uint8ClampedArray}} img
+ * @param {number} radius
+ */
       function boxBlur (img, radius) {
         var w = img.width, h = img.height, r = Math.max(1, Math.round(radius));
         var a = new Float64Array(img.data), b = new Float64Array(a.length);
@@ -7142,11 +7142,11 @@
       // 不依赖模型是否声明 tools 能力。
       //
       // 能力一览：
-      //   看图  支持视觉的模型会在每次请求里收到画布截图，也可以用 inspect_region 放大查看某个区域
-      //   编辑  三十余种工具覆盖图层、文字、形状、调色、像素效果、整体变换、按颜色填充与换色
-      //   生图  配置生图模型后，可以按文字描述生成图片并放入画布（实验性）
-      //   可靠  断线 / 限流自动重试；调用格式写错时把原因反馈给模型；AI 不能改动被锁定的图层
-      //   可撤  每一轮 AI 修改都可以一键整体撤销，或重新生成
+      // 看图 支持视觉的模型会在每次请求里收到画布截图，也可以用 inspect_region 放大查看某个区域
+      // 编辑 三十余种工具覆盖图层、文字、形状、调色、像素效果、整体变换、按颜色填充与换色
+      // 生图 配置生图模型后，可以按文字描述生成图片并放入画布（实验性）
+      // 可靠 断线 / 限流自动重试；调用格式写错时把原因反馈给模型；AI 不能改动被锁定的图层
+      // 可撤 每一轮 AI 修改都可以一键整体撤销，或重新生成
       //
       // 支持视觉的判断与 ai-assistant.html 的模型目录保持一致：先看用户在设置里对这条配置的显式声明，
       // 再看服务商默认值与个别模型的例外。
@@ -7158,7 +7158,7 @@
         gemini: { endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', defaultModel: 'gemini-4-carbon', supportsVision: true },
         huaweipangu: { endpoint: 'https://api.modelarts-maas.com/v2/chat/completions', defaultModel: 'openpangu-2.1-pro', supportsVision: false },
         qwen: { endpoint: 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions', defaultModel: 'qwen4-max' },
-        anthropic: { endpoint: 'https://api.anthropic.com/v1/messages', apiFormat: 'anthropic', defaultModel: 'claude-sonnet-5-5', supportsVision: true },
+        anthropic: { endpoint: 'https://api.anthropic.com/v1/messages', apiFormat: 'anthropic', defaultModel: 'claude-sonnet-5-6', supportsVision: true },
         ollama: { endpoint: 'http://localhost:11434/api/chat', apiFormat: 'ollama', defaultModel: 'qwen3.8', supportsVision: false },
         custom: { isCustom: true }
       };
@@ -7271,9 +7271,9 @@
         return provider.isCustom ? (cfg.customModelId || cfg.model) : (cfg.model || provider.defaultModel || '');
       }
       /**
-       * 这条配置的模型能否看图。设置里的显式声明优先；其次是服务商默认值（个别不支持看图的模型除外）；
-       * 自定义模型只能根据模型名里的 vl / vision / omni 等字样推测。
-       */
+ * 这条配置的模型能否看图。设置里的显式声明优先；其次是服务商默认值（个别不支持看图的模型除外）；
+ * 自定义模型只能根据模型名里的 vl / vision / omni 等字样推测。
+ */
       function aiModelSupportsVision (cfg) {
         if (!cfg) return false;
         if (typeof cfg.supportsVision === 'boolean') return cfg.supportsVision;
@@ -7509,9 +7509,9 @@
         return AI_DEFAULT_IMAGE_MODELS[cfg.provider] || '';
       }
       /**
-       * 解析生图目标：优先使用模型菜单「生图模型」里已开启的扩散模型配置；
-       * 没有任何扩散模型配置时，兼容旧版“跟随当前对话模型填写生图模型”的方式。
-       */
+ * 解析生图目标：优先使用模型菜单「生图模型」里已开启的扩散模型配置；
+ * 没有任何扩散模型配置时，兼容旧版“跟随当前对话模型填写生图模型”的方式。
+ */
       function aiResolveImageTarget () {
         var configs = ai.imageConfigs || [];
         var enabled = configs.filter(function (cfg) { return cfg && cfg.enabled !== false; });
@@ -7965,9 +7965,9 @@
         return scored.slice(0, 3).map(function (s) { return s.tool; });
       }
       /**
-       * 从一段模型输出里取出全部工具调用。
-       * 无法解析的块记为 parseError，工具名不存在的记为 unknown，由调用方把原因返回给模型。
-       */
+ * 从一段模型输出里取出全部工具调用。
+ * 无法解析的块记为 parseError，工具名不存在的记为 unknown，由调用方把原因返回给模型。
+ */
       function aiParseToolCalls (text) {
         var calls = [];
         // 结束标签缺失（输出被截断）时，取到文末
@@ -8237,9 +8237,9 @@
           return Object.assign({ ok: true }, aiLayerRef(copy));
         },
         /**
-         * 修改已有图层。通用属性对所有图层生效；文字、形状图层另有各自的样式参数。
-         * 栅格图层的缩放、旋转按内容进行，位置与尺寸都指内容的范围。
-         */
+ * 修改已有图层。通用属性对所有图层生效；文字、形状图层另有各自的样式参数。
+ * 栅格图层的缩放、旋转按内容进行，位置与尺寸都指内容的范围。
+ */
         set_layer: function (args) {
           args = args || {};
           var l = aiTargetLayer(args);
@@ -8566,10 +8566,10 @@
         }
       }
       /**
-       * 换色的核心：把接近 from 的像素改成 to，并按「该像素相对于 from 的明暗比例」调整 to 的深浅，
-       * 这样阴影、高光和纹理都保留下来。相近程度用容差内的权重平滑过渡，边缘不会出现锯齿。
-       * @returns {number} 受影响的像素数
-       */
+ * 换色的核心：把接近 from 的像素改成 to，并按「该像素相对于 from 的明暗比例」调整 to 的深浅，
+ * 这样阴影、高光和纹理都保留下来。相近程度用容差内的权重平滑过渡，边缘不会出现锯齿。
+ * @returns {number} 受影响的像素数
+ */
       function aiReplaceColor (data, from, to, tolerance, strength) {
         var count = 0;
         var lumFrom = 0.299 * from.r + 0.587 * from.g + 0.114 * from.b;
@@ -8930,10 +8930,10 @@
           return { ok: true, width: doc.width, height: doc.height };
         },
         /**
-         * 按文字描述生成图片并放入画布（实验性）。使用模型菜单「生图模型」里
-         * 已开启的扩散模型配置（OpenAI 兼容 images/generations 接口）；只有接口直接
-         * 返回图片数据（base64）时才能稳定可用，只返回图片链接的接口还需要该链接允许跨域读取。
-         */
+ * 按文字描述生成图片并放入画布（实验性）。使用模型菜单「生图模型」里
+ * 已开启的扩散模型配置（OpenAI 兼容 images/generations 接口）；只有接口直接
+ * 返回图片数据（base64）时才能稳定可用，只返回图片链接的接口还需要该链接允许跨域读取。
+ */
         generate_image: function (args) {
           args = args || {};
           var prompt = String(args.prompt || '').trim();
@@ -9367,11 +9367,11 @@
         return out;
       }
       /**
-       * 把 HTTP 状态码翻译成用户能看懂、知道该怎么处理的原因。
-       * @param {number} status
-       * @param {string} detail 服务端返回的说明
-       * @param {boolean} [isImage] 是否为生图接口（400 的原因说明不同）
-       */
+ * 把 HTTP 状态码翻译成用户能看懂、知道该怎么处理的原因。
+ * @param {number} status
+ * @param {string} detail 服务端返回的说明
+ * @param {boolean} [isImage] 是否为生图接口（400 的原因说明不同）
+ */
       function aiHttpMessage (status, detail, isImage) {
         var zh = IS_ZH, s;
         if (status === 401 || status === 403) s = zh ? 'API Key 无效或没有权限（' + status + '），请到「设置 → AI 模型」检查' : 'Invalid API key or permission denied (' + status + '). Check Settings → AI Models';
@@ -9566,9 +9566,9 @@
         return el;
       }
       /**
-       * 一轮用户请求的容器：任务执行过程（可折叠）、最终总结，以及底部的操作条
-       * （本轮有修改时提供「撤销这批修改」「重新生成」）。
-       */
+ * 一轮用户请求的容器：任务执行过程（可折叠）、最终总结，以及底部的操作条
+ * （本轮有修改时提供「撤销这批修改」「重新生成」）。
+ */
       function aiCreateTurn () {
         var el = document.createElement('div');
         el.className = 'ai-turn';
@@ -9644,9 +9644,9 @@
         return index === -1 ? null : index;
       }
       /**
-       * 本轮的修改能否整体撤销：开始时的记录还在，并且之后没有更新的修改
-       * （否则一键撤销会把用户后来的修改一并去掉）。
-       */
+ * 本轮的修改能否整体撤销：开始时的记录还在，并且之后没有更新的修改
+ * （否则一键撤销会把用户后来的修改一并去掉）。
+ */
       function aiCanRevert (turn) {
         if (!turn || !turn.changes || turn.reverted) return false;
         var start = aiRevertIndex(turn);
@@ -9993,9 +9993,9 @@
         aiScrollBottom();
       }
       /**
-       * 处理一条用户请求：反复「请求模型 → 执行它给出的工具调用」，直到模型不再调用工具为止。
-       * 每一轮都把文档的最新状态随提示词发给模型，所以后一轮能看到前一轮工具执行后的结果。
-       */
+ * 处理一条用户请求：反复「请求模型 → 执行它给出的工具调用」，直到模型不再调用工具为止。
+ * 每一轮都把文档的最新状态随提示词发给模型，所以后一轮能看到前一轮工具执行后的结果。
+ */
       async function aiRunAgent (target) {
         var turn = aiStartTurn();
         var failures = {}; // 同一个调用（工具名 + 参数）失败的次数

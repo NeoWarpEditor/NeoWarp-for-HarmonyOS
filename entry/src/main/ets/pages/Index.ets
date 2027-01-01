@@ -1,4 +1,5 @@
 /**
+*
  * 主窗口 · 纯 ArkWeb 全屏容器
  *
  * 界面 100% 由离线 Web 站点渲染，与 Windows 版完全一致。
@@ -8,12 +9,25 @@
 
 import { webview } from '@kit.ArkWeb';
 import { common } from '@kit.AbilityKit';
+import { promptAction } from '@kit.ArkUI';
 import { HarmonyBridge } from '../bridge/HarmonyBridge';
 import { NativeServices } from '../bridge/NativeServices';
 import { Runtime } from '../common/Runtime';
 import { WindowBus } from '../common/WindowBus';
 import { BRIDGE_OBJECT_NAME, VIRTUAL_ORIGIN } from '../common/Constants';
 import { HandoffManager } from '../handoff/HandoffManager';
+
+/**
+*
+ * 网页 alert/confirm/prompt 事件载荷：与 Web 组件 onAlert/onConfirm/onPrompt
+ * 回调参数形状一致（url / message / prompt 的 value / 通知内核的 JsResult）。
+ */
+interface WebDialogEvent {
+  url?: string;
+  message?: string;
+  value?: string;
+  result?: JsResult;
+}
 
 @Entry
 @Component
@@ -45,6 +59,70 @@ struct Index {
   aboutToDisappear(): void {
     WindowBus.get().unregister('main', this.controller);
     this.runtime.webReady = false;
+  }
+
+/**
+  *
+ * 承接网页 alert/confirm。
+ * 华为开发者文档明确：ArkWeb 不提供默认网页对话框，页面调用 alert/confirm/prompt 时
+ * 必须由应用侧 onAlert/onConfirm/onPrompt 自行弹窗并回传 JsResult；否则内核按
+ * 「用户取消」处理——window.confirm 恒为 false。主页若不承接，主页脚本里的
+ * confirm 同样会被静默取消。弹窗必须经 UIContext.getPromptAction（全局 API 在
+ * Web 回调链中无法追踪 UIContext）。弹窗失败时按「取消」处理。
+ */
+  private showWebDialog(message: string, cancelText: string, okText: string): Promise<number> {
+    const cancel: promptAction.Button = { text: cancelText, color: '#8e8e93' };
+    const ok: promptAction.Button = { text: okText, color: '#0a84ff' };
+    const options: promptAction.ShowDialogOptions = {
+      message: message.length > 0 ? message : ' ',
+      buttons: cancelText.length > 0 ? [cancel, ok] : [ok]
+    };
+    return this.getUIContext().getPromptAction().showDialog(options)
+      .then((response: promptAction.ShowDialogSuccessResponse): number => response.index)
+      .catch((_e: Object): number => -1);
+  }
+
+  /** 网页 alert：仅需用户知晓；确认或关闭都视为已处理 */
+  private handleWebAlert(event: WebDialogEvent | null | undefined): boolean {
+    if (event && event.result) {
+      const result: JsResult = event.result;
+      this.showWebDialog(event.message ? event.message : '', '', '确定').then((): void => {
+        try { result.handleConfirm(); } catch (_e) { /* 已关闭 */ }
+      });
+      return true;
+    }
+    return false;
+  }
+
+  /** 网页 confirm：按用户所选按钮回传 true/false */
+  private handleWebConfirm(event: WebDialogEvent | null | undefined): boolean {
+    if (event && event.result) {
+      const result: JsResult = event.result;
+      this.showWebDialog(event.message ? event.message : '', '取消', '确定').then((index: number): void => {
+        try {
+          if (index === 1) {
+            result.handleConfirm();
+          } else {
+            result.handleCancel();
+          }
+        } catch (_e) { /* 已关闭 */ }
+      });
+      return true;
+    }
+    return false;
+  }
+
+/**
+  *
+ * 网页 prompt：ArkUI 内置 showDialog 不带输入框，这里直接回传默认值，
+ * 保证调用方拿到字符串而不是挂起。
+ */
+  private handleWebPrompt(event: WebDialogEvent | null | undefined): boolean {
+    if (event && event.result) {
+      try { event.result.handlePromptConfirm(event.value ? event.value : ''); } catch (_e) { /* 已关闭 */ }
+      return true;
+    }
+    return false;
   }
 
   build() {
@@ -93,6 +171,10 @@ struct Index {
           }
           return null;
         })
+        // 网页 alert/confirm/prompt 由原生弹窗承接（详见 handleWebAlert）
+        .onAlert((event: WebDialogEvent | undefined): boolean => this.handleWebAlert(event))
+        .onConfirm((event: WebDialogEvent | undefined): boolean => this.handleWebConfirm(event))
+        .onPrompt((event: WebDialogEvent | undefined): boolean => this.handleWebPrompt(event))
         .onPageBegin(() => {
           this.runtime.webReady = false;
         })

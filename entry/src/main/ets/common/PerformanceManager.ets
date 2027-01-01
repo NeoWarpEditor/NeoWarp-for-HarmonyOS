@@ -1,4 +1,5 @@
 /**
+*
  * 鸿蒙设备性能调度
  *
  * - 按设备形态分档（PC 高性能 / 平板均衡 / 折叠合盖省电）
@@ -107,10 +108,11 @@ export class PerformanceManager {
     this.spriteStats = stats;
   }
 
-  /**
-   * 采样系统状态。CPU 采用进程累计 CPU 时间的差分估算，
-   * 与桌面版 os.cpus() 差分算法等价（task-manager.js:69-91）。
-   */
+/**
+  *
+ * 采样系统状态。CPU 采用进程累计 CPU 时间的差分估算，
+ * 与桌面版 os.cpus 差分算法等价（task-manager.js:69-91）。
+ */
   sample(): TaskStats {
     const now: number = Date.now();
     let cpuPercent: number = 0;
@@ -120,11 +122,11 @@ export class PerformanceManager {
 
     try {
       // 鸿蒙系统专属 API（PerformanceAnalysisKit · HiDebug，起始版本 12 / API 26 可用）：
-      //  - getSystemCpuUsage() 返回系统级 CPU 使用率（比例，0.2879 表示 28.79%）。
-      //    旧实现误用 getCpuUsage()（应用进程级），导致 CPU 常年接近 0。
-      //  - getSystemMemInfo() 返回系统内存（KB）：totalMem / freeMem / availableMem。
-      //    旧实现用 totalMem-freeMem 且只报进程量级，任务管理器显示 RAM 25MB 明显偏小；
-      //    改用 availableMem 计算「已用 = 总量 - 可用」，与系统设置里的内存口径一致。
+      // - getSystemCpuUsage 返回系统级 CPU 使用率（比例，0.2879 表示 28.79%）。
+      // 旧实现误用 getCpuUsage（应用进程级），导致 CPU 常年接近 0。
+      // - getSystemMemInfo 返回系统内存（KB）：totalMem / freeMem / availableMem。
+      // 旧实现用 totalMem-freeMem 且只报进程量级，任务管理器显示 RAM 25MB 明显偏小；
+      // 改用 availableMem 计算「已用 = 总量 - 可用」，与系统设置里的内存口径一致。
       // 两个接口涉及跨进程通信，采样间隔已在策略里限制（≥1s），不在高频路径。
       cpuPercent = hidebug.getSystemCpuUsage() * 100;
       const mem = hidebug.getSystemMemInfo();
@@ -133,7 +135,7 @@ export class PerformanceManager {
         ? Number(mem.availableMem) : Number(mem.freeMem);
       totalMB = Math.floor(totalKB / 1024);
       usedMB = Math.floor((totalKB - availableKB) / 1024);
-      // 应用线程数：getAppThreadCpuUsage() 返回所有线程，取其长度即进程线程数。
+      // 应用线程数：getAppThreadCpuUsage 返回所有线程，取其长度即进程线程数。
       // 该接口同样为鸿蒙专属；不可用时保守取 1，不影响系统级指标。
       try {
         const appThreads = hidebug.getAppThreadCpuUsage();

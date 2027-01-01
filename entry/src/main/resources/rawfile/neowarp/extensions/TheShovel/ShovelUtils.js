@@ -357,10 +357,10 @@
     }
 
     /**
-     * Calculate brightness value by RGB or HEX color.
-     * @param color (String) The color value in RGB or HEX (for example: #000000 || #000 || rgb(0,0,0) || rgba(0,0,0,0))
-     * @returns (Number) The brightness value (dark) 0 ... 255 (light)
-     */
+ * Calculate brightness value by RGB or HEX color.
+ * @param color (String) The color value in RGB or HEX (for example: #000000 || #000 || rgb(0,0,0) || rgba(0,0,0,0))
+ * @returns (Number) The brightness value (dark) 0 ... 255 (light)
+ */
     brightnessByColor({ color }) {
       // https://www.w3.org/TR/AERT/#color-contrast
       const { r, g, b } = Scratch.Cast.toRgbColorObject(color);

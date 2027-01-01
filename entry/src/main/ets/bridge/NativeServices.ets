@@ -1,13 +1,14 @@
 /**
+*
  * ArkTS 原生能力服务
  *
  * 这是桌面版 Electron 主进程职责在 HarmonyOS 上的等价实现：
- *   fs / crypto / system / theme / window / media / perf / package / distributed / device
+ * fs / crypto / system / theme / window / media / perf / package / distributed / device
  *
  * 设计约束：
- *   - 显式 switch 分派，零反射、零 any 动态调用（热路径编译期可检查）
- *   - 所有跨边界数据 JSON 字符串进出，错误统一为 BridgeEnvelope
- *   - 不申请 INTERNET：任何试图出网的调用直接返回 BRIDGE_ERR_OFFLINE
+ * - 显式 switch 分派，零反射、零 any 动态调用（热路径编译期可检查）
+ * - 所有跨边界数据 JSON 字符串进出，错误统一为 BridgeEnvelope
+ * - 不申请 INTERNET：任何试图出网的调用直接返回 BRIDGE_ERR_OFFLINE
  */
 
 import { common, ConfigurationConstant, Configuration } from '@kit.AbilityKit';
@@ -25,6 +26,9 @@ import { PerformanceManager } from '../common/PerformanceManager';
 import { WindowBus } from '../common/WindowBus';
 import { CollabServer, CollabStartOptions, CollabCallbacks, getLanIPv4 } from '../collab/CollabServer';
 import { scanLanRooms, DiscoveredRoom } from '../collab/CollabDiscovery';
+import { PhonePageServer, PhoneLinkInfo } from '../phone/PhonePageServer';
+import { AiHttpProxy, AiHttpProxyArgs, AiHttpProxyResult } from '../ai/AiHttpProxy';
+import { StageFrameStore, StageFramePayload } from '../common/StageFrameStore';
 import { CollabClient, CollabJoinOptions, CollabClientCallbacks } from '../collab/CollabClient';
 import {
   HandoffManager, HandoffSessionInfo
@@ -82,6 +86,7 @@ interface VisibilityArgs { visible: boolean; }
 interface SpriteStatsArgs { sprites: SpriteStat[]; }
 interface PermissionArgs { name: string; }
 interface BusPublishArgs { data: string; }
+interface AiTaskRunningArgs { running: boolean; }
 interface OpenExternalArgs { url: string; }
 interface TopColorArgs { key: string; color: string; }
 interface HandoffOpenArgs { name: string; kind: string; }
@@ -98,6 +103,10 @@ interface HandoffCancelArgs { cancelled: boolean; }
 interface AiWorkflowDocArgs { folder: string; file: string; content: string; }
 interface AiExportJsonlArgs { defaultName: string; contentBase64: string; }
 interface AiWorkflowSettingsArgs { workflow: string; docsDir: string; }
+interface AiPhoneSyncPushArgs { kind?: string; data?: Object; }
+interface AiPhoneSetMaxClientsArgs { max?: number; }
+
+interface AiPhoneCommandResultArgs { id?: number; ok?: boolean; error?: string; }
 
 /** 由 UI 层实现的窗口/设备宿主能力，避免服务层反向依赖 ArkUI 组件 */
 export interface WindowHost {
@@ -113,6 +122,8 @@ export interface WindowHost {
   openExternal: (url: string) => Promise<boolean>;
   setTopColor: (key: string, color: string) => void;
   isAiAlive: () => boolean;
+  isAiTaskRunning: () => boolean;
+  setAiTaskRunning: (running: boolean) => void;
 }
 
 export class NativeServices {
@@ -198,6 +209,7 @@ export class NativeServices {
       case 'window.fullscreen': return this.windowFullscreen(this.parse<FullscreenArgs>(argsJson));
       case 'window.has': return this.windowHas(this.parse<WindowKeyArgs>(argsJson));
       case 'window.aiAlive': return this.windowAiAlive();
+      case 'window.aiTaskRunning': return this.windowSetAiTaskRunning(this.parse<AiTaskRunningArgs>(argsJson));
       case 'window.topColor': return this.windowTopColor(this.parse<TopColorArgs>(argsJson));
       case 'bus.publish': return this.busPublish(this.parse<BusPublishArgs>(argsJson));
       case 'collab.startHost': return await this.collabStartHost(this.parse<CollabHostArgs>(argsJson));
@@ -237,6 +249,14 @@ export class NativeServices {
       case 'ai.pickWorkflowDocsDir': return await this.aiPickWorkflowDocsDir();
       case 'ai.saveWorkflowDoc': return await this.aiSaveWorkflowDoc(this.parse<AiWorkflowDocArgs>(argsJson));
       case 'ai.exportConversationJsonl': return await this.aiExportConversationJsonl(this.parse<AiExportJsonlArgs>(argsJson));
+      case 'ai.phonePageServer': return await this.aiPhonePageServer();
+      case 'ai.phoneSyncPush': return this.aiPhoneSyncPush(this.parse<AiPhoneSyncPushArgs>(argsJson));
+      case 'ai.phoneSetMaxClients': return this.aiPhoneSetMaxClients(this.parse<AiPhoneSetMaxClientsArgs>(argsJson));
+      case 'ai.phonePendingCommands': return okEnvelope(PhonePageServer.get().pollPendingCommands());
+      case 'ai.phoneCommandResult':
+        return this.aiPhoneCommandResult(this.parse<AiPhoneCommandResultArgs>(argsJson));
+      case 'ai.httpProxy': return await this.aiHttpProxy(this.parse<AiHttpProxyArgs>(argsJson));
+      case 'stage.frameSubmit': return this.stageFrameSubmit(this.parse<StageFramePayload>(argsJson));
       case 'ai.getWorkflowSettings': return await this.aiGetWorkflowSettings();
       case 'ai.saveWorkflowSettings': return await this.aiSaveWorkflowSettings(this.parse<AiWorkflowSettingsArgs>(argsJson));
       case 'system.openExternal': return await this.openExternal(this.parse<OpenExternalArgs>(argsJson));
@@ -332,10 +352,10 @@ export class NativeServices {
       return errEnvelope(BRIDGE_ERR_IO, 'save as failed');
     }
   }
-
-  /** 临时文件 + rename，保证断电/崩溃不会留下写一半的项目。
-   *  注意：DocumentViewPicker 返回的 file://docs 授权 URI 只允许写该精确 URI，
-   *  绝不可拼 .tmp 另建文件或 renameSync 到 URI——URI 直接打开写入。 */
+/*
+  * 临时文件 + rename，保证断电/崩溃不会留下写一半的项目。
+ * 注意：DocumentViewPicker 返回的 file://docs 授权 URI 只允许写该精确 URI，
+ * 绝不可拼 .tmp 另建文件或 renameSync 到 URI——URI 直接打开写入。 */
   private async atomicWrite(dest: string, data: string): Promise<BridgeEnvelope> {
     const isUri: boolean = dest.indexOf('://') >= 0;
     const target: string = isUri ? dest : dest + '.tmp';
@@ -544,14 +564,15 @@ export class NativeServices {
     } catch (_e) { /* 最近列表是非关键路径，失败不影响主流程 */ }
   }
 
-  /**
-   * 扩展编辑器「接续」发送候选同步。
-   * 扩展编辑器保存 .js 走浏览器 File System Access polyfill（vfs/用户目录，
-   * 不经过 fs.saveProject/saveAs），原生 currentFilePath 与 projects 目录都拿不到它，
-   * 导致点「发送到手机」时 listSendCandidates 为空、反复提示"请先保存"。
-   * 这里在扩展编辑器每次保存成功后调用，把内容同步一份到沙箱 projects 目录并置为
-   * currentFilePath，使接续总是能立即找到刚编辑的扩展文件。
-   */
+/**
+  *
+ * 扩展编辑器「接续」发送候选同步。
+ * 扩展编辑器保存 .js 走浏览器 File System Access polyfill（vfs/用户目录，
+ * 不经过 fs.saveProject/saveAs），原生 currentFilePath 与 projects 目录都拿不到它，
+ * 导致点「发送到手机」时 listSendCandidates 为空、反复提示"请先保存"。
+ * 这里在扩展编辑器每次保存成功后调用，把内容同步一份到沙箱 projects 目录并置为
+ * currentFilePath，使接续总是能立即找到刚编辑的扩展文件。
+ */
   private async cacheSendFile(args: CacheSendFileArgs): Promise<BridgeEnvelope> {
     if (!args.name || args.data === undefined) {
       return errEnvelope(BRIDGE_ERR_BAD_ARGS, 'name/data required');
@@ -570,7 +591,7 @@ export class NativeServices {
   }
 
   private async readAsset(args: ReadAssetArgs): Promise<BridgeEnvelope> {
-    if (!args.name) return errEnvelope(BRIDGE_ERR_BAD_ARGS, 'name required');
+    if (!args.name || args.name.indexOf('..') >= 0) return errEnvelope(BRIDGE_ERR_BAD_ARGS, 'invalid asset name');
     const path: string = this.sandbox + '/' + ASSET_DIR + '/' + args.name;
     try {
       const file = fs.openSync(path, fs.OpenMode.READ_ONLY);
@@ -585,10 +606,21 @@ export class NativeServices {
   }
 
   private async writeAsset(args: WriteAssetArgs): Promise<BridgeEnvelope> {
-    if (!args.name || args.data === undefined) {
-      return errEnvelope(BRIDGE_ERR_BAD_ARGS, 'name/data required');
+    if (!args.name || args.name.indexOf('..') >= 0 || args.name.startsWith('/')) {
+      return errEnvelope(BRIDGE_ERR_BAD_ARGS, 'invalid asset name');
     }
-    return await this.atomicWrite(this.sandbox + '/' + ASSET_DIR + '/' + args.name, args.data);
+    // SOLO 工程持久化用子目录分块存放：写入前确保父目录存在（原子写不建目录）
+    const dir: string = this.sandbox + '/' + ASSET_DIR;
+    const slash: number = args.name.lastIndexOf('/');
+    if (slash > 0) {
+      const parent: string = dir + '/' + args.name.substring(0, slash);
+      try {
+        fs.mkdirSync(parent, true);
+      } catch (_e) {
+        // 已存在或并发创建：忽略
+      }
+    }
+    return await this.atomicWrite(dir + '/' + args.name, args.data);
   }
 
   // ── crypto / system / theme ──────────────────────────────────────────
@@ -607,7 +639,7 @@ export class NativeServices {
   }
 
   private systemStats(): BridgeEnvelope {
-    // sample() 本身即返回 { system, sprites }，sprites 来自编辑器 VM 定时推送的缓存，
+    // sample 本身即返回 { system, sprites }，sprites 来自编辑器 VM 定时推送的缓存，
     // 供独立子窗口（任务管理器）直连读取，避免跨窗口 RPC 竞态导致「获取角色数据中」一直转圈。
     const sample = this.perf.sample();
     return okEnvelope(JSON.stringify(sample));
@@ -631,13 +663,14 @@ export class NativeServices {
     }));
   }
 
-  /**
-   * AI 模型配置：应用级共享存储。
-   * 各 ArkWeb 子窗口（设置页 / AI 助手 / 扩展编辑器）localStorage 互相隔离，
-   * 因此统一存原生 preferences，任何窗口读到的都是同一份。
-   * 数据形状与 Web 侧 storage.getAiModelConfigs 保持一致：
-   * {configs, activeId, initialized, imageConfigs}。
-   */
+/**
+  *
+ * AI 模型配置：应用级共享存储。
+ * 各 ArkWeb 子窗口（设置页 / AI 助手 / 扩展编辑器）localStorage 互相隔离，
+ * 因此统一存原生 preferences，任何窗口读到的都是同一份。
+ * 数据形状与 Web 侧 storage.getAiModelConfigs 保持一致：
+ * {configs, activeId, initialized, imageConfigs}。
+ */
   private async getAiModelConfigs(): Promise<BridgeEnvelope> {
     const fallback: string =
       JSON.stringify({ configs: [], activeId: null, initialized: true, imageConfigs: [] });
@@ -719,14 +752,15 @@ export class NativeServices {
     }
   }
 
-  /**
-   * 把主题选择应用到 HarmonyOS 应用级颜色模式（真正的「跟随系统」实现）。
-   * - light  → COLOR_MODE_LIGHT
-   * - dark   → COLOR_MODE_DARK
-   * - system → COLOR_MODE_NOT_SET（应用跟随系统深浅色）
-   * 应用色模式改变后，context.config.colorMode 会变成实际值，ArkWeb 的
-   * matchMedia('(prefers-color-scheme: dark)') 也会据此返回正确结果。
-   */
+/**
+  *
+ * 把主题选择应用到 HarmonyOS 应用级颜色模式（真正的「跟随系统」实现）。
+ * - light → COLOR_MODE_LIGHT
+ * - dark → COLOR_MODE_DARK
+ * - system → COLOR_MODE_NOT_SET（应用跟随系统深浅色）
+ * 应用色模式改变后，context.config.colorMode 会变成实际值，ArkWeb 的
+ * matchMedia('(prefers-color-scheme: dark)') 也会据此返回正确结果。
+ */
   private applyColorMode(args: ThemeSetArgs): BridgeEnvelope {
     if (!args.theme) return errEnvelope(BRIDGE_ERR_BAD_ARGS, 'theme required');
     const applied: string = this.applyColorModeCore(args.theme);
@@ -743,11 +777,12 @@ export class NativeServices {
     return theme;
   }
 
-  /**
-   * 读取系统当前深浅色（跟随系统时的真实值）。
-   * config.colorMode 在 NOT_SET 时会反映系统当前值；若仍为 NOT_SET，
-   * 回退按 light 处理，Web 侧再以 matchMedia 兜底。
-   */
+/**
+  *
+ * 读取系统当前深浅色（跟随系统时的真实值）。
+ * config.colorMode 在 NOT_SET 时会反映系统当前值；若仍为 NOT_SET，
+ * 回退按 light 处理，Web 侧再以 matchMedia 兜底。
+ */
   private getSystemColor(): BridgeEnvelope {
     let theme: string = 'light';
     try {
@@ -816,10 +851,89 @@ export class NativeServices {
     return okEnvelope(exists ? '{"exists":true}' : '{"exists":false}');
   }
 
-  /** NeoWarp AI 会话是否仍在后台保持（编辑器「AI」按钮据此显示） */
+/**
+  *
+ * AI/SOLO 手机编程二维码：启动局域网远控服务并返回本次的配对 URL。
+ * urls 为 http://<局域网IP>:<端口>/ai/ai-assistant.html?pair=<配对码>，
+ * 手机扫码兑换会话 Cookie 后进入与平板一致的 AI 页面（remote-bridge
+ * 远程模式）；clients/maxClients 供弹层展示当前设备数。
+ */
+  private async aiPhonePageServer(): Promise<BridgeEnvelope> {
+    if (this.context === null) {
+      return okEnvelope('{"ok":false,"urls":[],"clients":0,"maxClients":0,"error":"应用上下文未就绪"}');
+    }
+    const link: PhoneLinkInfo = await PhonePageServer.get().startLink(this.context);
+    interface PhoneLinkPayload {
+      ok: boolean;
+      urls: string[];
+      clients: number;
+      maxClients: number;
+      error: string;
+    }
+    const payload: PhoneLinkPayload =
+      { ok: link.ok, urls: link.urls, clients: link.clients, maxClients: link.maxClients, error: link.error };
+    return okEnvelope(JSON.stringify(payload));
+  }
+
+  /** AI 页面 → 手机的事件推送：history 只过触发信号（大快照由原生拉取），其余直传 */
+  private aiPhoneSyncPush(args: AiPhoneSyncPushArgs): BridgeEnvelope {
+    const kind: string = typeof args.kind === 'string' ? args.kind : '';
+    if (kind.length === 0) {
+      return okEnvelope('{"ok":false}');
+    }
+    const dataJson: string = args.data !== undefined ? JSON.stringify(args.data) : '{}';
+    PhonePageServer.get().pushEvent(kind, dataJson);
+    return okEnvelope('{"ok":true}');
+  }
+
+  /** 设置扫码连接数上限（0 = 不限） */
+  private aiPhoneSetMaxClients(args: AiPhoneSetMaxClientsArgs): BridgeEnvelope {
+    const max: number = PhonePageServer.get().setMaxClients(args.max !== undefined && args.max > 0 ? args.max : 0);
+    return okEnvelope(`{"ok":true,"maxClients":${max}}`);
+  }
+
+  /** 页面回报手机命令执行结果：失败转 toast 事件回显手机端 */
+  private aiPhoneCommandResult(args: AiPhoneCommandResultArgs): BridgeEnvelope {
+    PhonePageServer.get().completeCommand(args.ok !== false, typeof args.error === 'string' ? args.error : '');
+    return okEnvelope('{"ok":true}');
+  }
+
+  /**
+ * AI 模型管理的 HTTP 转发：设置页「获取可用模型 / 测试连接」出网用。
+ * 页面源是 ArkWeb 虚拟域名，直连第三方端点会被同源策略拦截（自建/中转
+ * 端点普遍不返回跨域许可）；经 Network Kit http 原生转发绕开，请求头
+ * 与状态码原样透传，网络层失败的原因带回页面展示。
+ */
+  /**
+   * 舞台帧直推原生内存（fire-and-forget）：调用方不带 requestId，
+   * HarmonyBridge 不会执行 __nwBridgeResolve 回执脚本，编辑器侧零跨窗口广播。
+   */
+  private stageFrameSubmit(args: StageFramePayload): BridgeEnvelope {
+    const jpeg: string = typeof args.jpeg === 'string' ? args.jpeg : '';
+    const w: number = typeof args.w === 'number' ? args.w : 0;
+    const h: number = typeof args.h === 'number' ? args.h : 0;
+    const seq: number = StageFrameStore.get().submit(jpeg, w, h);
+    return okEnvelope(`{"seq":${seq}}`);
+  }
+
+  private async aiHttpProxy(args: AiHttpProxyArgs): Promise<BridgeEnvelope> {
+    const result: AiHttpProxyResult = await AiHttpProxy.request(args);
+    return okEnvelope(JSON.stringify(result));
+  }
+
+  /** NeoWarp AI 会话是否仍在后台保持 + 是否有任务运行（编辑器「AI」按钮据此显隐） */
   private windowAiAlive(): BridgeEnvelope {
     const alive: boolean = this.host !== null && this.host.isAiAlive();
-    return okEnvelope(alive ? '{"alive":true}' : '{"alive":false}');
+    const running: boolean = this.host !== null && this.host.isAiTaskRunning();
+    return okEnvelope('{"alive":' + (alive ? 'true' : 'false') +
+      ',"taskRunning":' + (running ? 'true' : 'false') + '}');
+  }
+
+  /** AI 页面上报任务运行状态：原生缓存并广播，编辑器按钮即时显隐 */
+  private windowSetAiTaskRunning(args: AiTaskRunningArgs): BridgeEnvelope {
+    if (this.host === null) return okEnvelope('{"saved":false}');
+    this.host.setAiTaskRunning(args.running === true);
+    return okEnvelope('{"saved":true}');
   }
 
   /** 平板返回条颜色跟随当页顶部：Web 上报实际渲染的顶部背景色 */
@@ -1163,11 +1277,12 @@ export class NativeServices {
     return errEnvelope(BRIDGE_ERR_IO, 'not joined');
   }
 
-  /**
-   * 编辑器 NW.rpc 监听就绪后通知原生（对齐安卓 BridgeHub inv('collabEditorSubscribed')）：
-   * 先立即补发会话基线状态（host-started / joined，含最新人数与成员列表），
-   * 延迟 150ms（等编辑器 React setState 提交 isCollaborating）再补发缓存的 project-update 与 project-request。
-   */
+/**
+  *
+ * 编辑器 NW.rpc 监听就绪后通知原生（对齐安卓 BridgeHub inv('collabEditorSubscribed')）：
+ * 先立即补发会话基线状态（host-started / joined，含最新人数与成员列表），
+ * 延迟 150ms（等编辑器 React setState 提交 isCollaborating）再补发缓存的 project-update 与 project-request。
+ */
   private collabEditorSubscribed(): BridgeEnvelope {
     if (this.collabBaselineData === null || this.collabBaselineEvent.length === 0) {
       return okEnvelope('{"subscribed":true}');
@@ -1317,7 +1432,7 @@ export class NativeServices {
     return okEnvelope('{"success":true}');
   }
 
-  /** 【0.0.15】编辑器「接续」：原生弹方向选择并执行，绕开 Web 弹窗遮挡问题 */
+  /** 编辑器「接续」：原生弹方向选择并执行，绕开 Web 弹窗遮挡问题 */
   private handoffEditorHandoff(): Promise<BridgeEnvelope> {
     return HandoffManager.get().editorHandoff().then((result: Record<string, Object>) => {
       return okEnvelope(JSON.stringify(result));
@@ -1397,7 +1512,7 @@ export class NativeServices {
     return okEnvelope(JSON.stringify(NearShareManager.get().select(name)));
   }
 
-  /* --------------- AI 工作流文档与对话导出（同步上游 2.5.0） --------------- */
+  /* --------------- AI 工作流文档与对话导出（同步上游） --------------- */
 
   /** 工作流文档根目录：应用沙箱 files/ai-workflow-docs/<任务名>/plan|spec|tasks|checklist.md */
   private workflowDocsDir(): string {
@@ -1555,10 +1670,11 @@ export class NativeServices {
     }));
   }
 
-  /**
-   * 用系统浏览器打开受信任外链（主页 GitHub 等）。
-   * 仅允许 http(s)，离线站点内容本身不依赖网络；这只是把链接交给系统。
-   */
+/**
+  *
+ * 用系统浏览器打开受信任外链（主页 GitHub 等）。
+ * 仅允许 http(s)，离线站点内容本身不依赖网络；这只是把链接交给系统。
+ */
   private async openExternal(args: OpenExternalArgs): Promise<BridgeEnvelope> {
     const url: string = args && args.url ? args.url : '';
     if (!/^https?:\/\//i.test(url)) {

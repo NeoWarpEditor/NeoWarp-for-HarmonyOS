@@ -49,11 +49,11 @@
   };
 
   /**
-   * @param {unknown} seconds
-   * @param {unknown} andWait
-   * @param {() => void} callback
-   * @returns {Promise<void>|void}
-   */
+ * @param {unknown} seconds
+ * @param {unknown} andWait
+ * @param {() => void} callback
+ * @returns {Promise<void>|void}
+ */
   const doLater = (seconds, andWait, callback) => {
     const ms = Scratch.Cast.toNumber(seconds) * 1000;
 

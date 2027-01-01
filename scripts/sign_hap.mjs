@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
-const PROJ = '/workspace/NeoWarpHarmony';
+const PROJ = '/workspace/NeoWarp/NeoWarp-for-HarmonyOS-main';
 const CLI = '/opt/harmony/command-line-tools';
 const LIB = `${CLI}/sdk/default/openharmony/toolchains/lib`;
 const JAVA_HOME = process.env.JAVA_HOME || '/root/.sdkman/candidates/java/current';

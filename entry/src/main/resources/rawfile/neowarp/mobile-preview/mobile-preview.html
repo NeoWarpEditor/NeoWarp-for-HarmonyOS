@@ -252,7 +252,7 @@
   }
   .link[hidden] { display: none; }
   /* 地址和 ?token=... 是同一段文字，查询串只是整体换行（inline-block），
-     这样手动选中复制出来的链接中间不会多出换行符 */
+ 这样手动选中复制出来的链接中间不会多出换行符 */
   .link-box {
     flex: 1 1 260px;
     min-width: 0;
@@ -597,11 +597,11 @@
   };
 
   /**
-   * 二维码白底里的占位内容：加载中是转圈，失败是感叹号图标加原因
-   * @param {'loading'|'error'} mode
-   * @param {string} text
-   * @param {string} [detail]
-   */
+ * 二维码白底里的占位内容：加载中是转圈，失败是感叹号图标加原因
+ * @param {'loading'|'error'} mode
+ * @param {string} text
+ * @param {string} [detail]
+ */
   var showQRPlaceholder = function (mode, text, detail) {
     qrEl.textContent = '';
     if (mode === 'loading') {

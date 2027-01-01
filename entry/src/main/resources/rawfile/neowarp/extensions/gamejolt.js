@@ -9,13 +9,13 @@
 
   const md5 = (() => {
     /*!
-     * A JavaScript implementation of the RSA Data Security, Inc. MD5 Message
-     * Digest Algorithm, as defined in RFC 1321.
-     * Version 2.2 Copyright (C) Paul Johnston 1999 - 2009
-     * Other contributors: Greg Holt, Andrew Kepert, Ydnar, Lostinet
-     * Distributed under the BSD License
-     * See http://pajhome.org.uk/crypt/md5 for more info.
-     */
+ * A JavaScript implementation of the RSA Data Security, Inc. MD5 Message
+ * Digest Algorithm, as defined in RFC 1321.
+ * Version 2.2 Copyright (C) Paul Johnston 1999 - 2009
+ * Other contributors: Greg Holt, Andrew Kepert, Ydnar, Lostinet
+ * Distributed under the BSD License
+ * See http://pajhome.org.uk/crypt/md5 for more info.
+ */
 
     var hexcase = 0;
     function hex_md5(a) {
@@ -229,8 +229,8 @@
 
   const GameJolt = (() => {
     /*!
-     * This is a modified version of https://github.com/MausGames/game-jolt-api-js-library (Public Domain)
-     */
+ * This is a modified version of https://github.com/MausGames/game-jolt-api-js-library (Public Domain)
+ */
     var GJAPI = {};
 
     GJAPI.err = {
@@ -239,8 +239,8 @@
       noFetch: "Fetch request not supported.",
 
       /**
-       * @param {string} code
-       */
+ * @param {string} code
+ */
       get: (code) => {
         return {
           success: false,
@@ -285,9 +285,9 @@
       : false;
 
     /**
-     * Log message and stack trace
-     * @param {string} sMessage
-     */
+ * Log message and stack trace
+ * @param {string} sMessage
+ */
     GJAPI.LogTrace = (sMessage) => {
       // prevent flooding
       if (!GJAPI.iLogStack) return;
@@ -303,22 +303,22 @@
     GJAPI.SEND_GENERAL = false;
 
     /**
-     * @param {string} sURL
-     * @param {boolean} bSendUser
-     * @param {function} pCallback
-     */
+ * @param {string} sURL
+ * @param {boolean} bSendUser
+ * @param {function} pCallback
+ */
     GJAPI.SendRequest = (sURL, bSendUser, pCallback) => {
       // forward call to extended function
       GJAPI.SendRequestEx(sURL, bSendUser, "json", "", pCallback);
     };
 
     /**
-     * @param {string} sURL
-     * @param {boolean} bSendUser
-     * @param {string} sFormat
-     * @param {string} sBodyData
-     * @param {function} pCallback
-     */
+ * @param {string} sURL
+ * @param {boolean} bSendUser
+ * @param {string} sFormat
+ * @param {string} sBodyData
+ * @param {function} pCallback
+ */
     GJAPI.SendRequestEx = (sURL, bSendUser, sFormat, sBodyData, pCallback) => {
       // add main URL, game ID and format type
       sURL =
@@ -405,8 +405,8 @@
     GJAPI.bSessionActive = true;
 
     /**
-     * @param {function} pCallback
-     */
+ * @param {function} pCallback
+ */
     GJAPI.SessionOpen = (pCallback) => {
       if (!GJAPI.bLoggedIn) {
         GJAPI.LogTrace("SessionOpen() failed: no user logged in");
@@ -434,9 +434,9 @@
     };
 
     /**
-     * Send ping-session request
-     * @param {function} pCallback
-     */
+ * Send ping-session request
+ * @param {function} pCallback
+ */
     GJAPI.SessionPing = (pCallback) => {
       if (!GJAPI.bLoggedIn) {
         GJAPI.LogTrace("SessionPing() failed: no user logged in");
@@ -452,9 +452,9 @@
     };
 
     /**
-     * Send close-session request
-     * @param {function} pCallback
-     */
+ * Send close-session request
+ * @param {function} pCallback
+ */
     GJAPI.SessionClose = (pCallback) => {
       if (!GJAPI.bLoggedIn) {
         GJAPI.LogTrace("SessionClose() failed: no user logged in");
@@ -480,11 +480,11 @@
     // User functions
 
     /**
-     * Send authentification request
-     * @param {string} sUserName
-     * @param {string} sUserToken
-     * @param {function} pCallback
-     */
+ * Send authentification request
+ * @param {string} sUserName
+ * @param {string} sUserToken
+ * @param {function} pCallback
+ */
     GJAPI.UserLoginManual = (sUserName, sUserToken, pCallback) => {
       if (GJAPI.bLoggedIn) {
         GJAPI.LogTrace(
@@ -522,8 +522,8 @@
     };
 
     /**
-     * @param {function} pCallback
-     */
+ * @param {function} pCallback
+ */
     GJAPI.UserLogout = (pCallback) => {
       if (!GJAPI.bLoggedIn) {
         GJAPI.LogTrace("UserLogout() failed: no user logged in");
@@ -545,10 +545,10 @@
     };
 
     /**
-     * Send fetch-user request
-     * @param {number} iUserID
-     * @param {function} pCallback
-     */
+ * Send fetch-user request
+ * @param {number} iUserID
+ * @param {function} pCallback
+ */
     GJAPI.UserFetchID = (iUserID, pCallback) => {
       GJAPI.SendRequest(
         "/users/?user_id=" + iUserID,
@@ -558,10 +558,10 @@
     };
 
     /**
-     * Send fetch-ser request
-     * @param {string} sUserName
-     * @param {function} pCallback
-     */
+ * Send fetch-ser request
+ * @param {string} sUserName
+ * @param {function} pCallback
+ */
     GJAPI.UserFetchName = (sUserName, pCallback) => {
       GJAPI.SendRequest(
         "/users/?username=" + sUserName,
@@ -571,9 +571,9 @@
     };
 
     /**
-     * Send fetch-user request
-     * @param {function} pCallback
-     */
+ * Send fetch-user request
+ * @param {function} pCallback
+ */
     GJAPI.UserFetchCurrent = (pCallback) => {
       if (!GJAPI.bLoggedIn) {
         GJAPI.LogTrace("UserFetchCurrent() failed: no user logged in");
@@ -593,10 +593,10 @@
     GJAPI.TROPHY_ALL = 0;
 
     /**
-     * Send achieve-trophy request
-     * @param {number} iTrophyID
-     * @param {function} pCallback
-     */
+ * Send achieve-trophy request
+ * @param {number} iTrophyID
+ * @param {function} pCallback
+ */
     GJAPI.TrophyAchieve = (iTrophyID, pCallback) => {
       if (!GJAPI.bLoggedIn) {
         GJAPI.LogTrace(
@@ -629,10 +629,10 @@
     };
 
     /**
-     * Send fetch-trophy request
-     * @param {number} iAchieved
-     * @param {function} pCallback
-     */
+ * Send fetch-trophy request
+ * @param {number} iAchieved
+ * @param {function} pCallback
+ */
     GJAPI.TrophyFetch = (iAchieved, pCallback) => {
       if (!GJAPI.bLoggedIn) {
         GJAPI.LogTrace(
@@ -657,10 +657,10 @@
     };
 
     /**
-     * Send fetch-trophy request
-     * @param {number} iTrophyID
-     * @param {function} pCallback
-     */
+ * Send fetch-trophy request
+ * @param {number} iTrophyID
+ * @param {function} pCallback
+ */
     GJAPI.TrophyFetchSingle = (iTrophyID, pCallback) => {
       if (!GJAPI.bLoggedIn) {
         GJAPI.LogTrace(
@@ -683,13 +683,13 @@
     GJAPI.SCORE_ALL = false;
 
     /**
-     * Send add-score request
-     * @param {number} iScoreTableID
-     * @param {number} iScoreValue
-     * @param {string} sScoreText
-     * @param {string} sExtraData
-     * @param {function} pCallback
-     */
+ * Send add-score request
+ * @param {number} iScoreTableID
+ * @param {number} iScoreValue
+ * @param {string} sScoreText
+ * @param {string} sExtraData
+ * @param {function} pCallback
+ */
     GJAPI.ScoreAdd = (
       iScoreTableID,
       iScoreValue,
@@ -722,14 +722,14 @@
     };
 
     /**
-     * Send add-score request
-     * @param {number} iScoreTableID
-     * @param {number} iScoreValue
-     * @param {string} sScoreText
-     * @param {string} sGuestName
-     * @param {string} sExtraData
-     * @param {function} pCallback
-     */
+ * Send add-score request
+ * @param {number} iScoreTableID
+ * @param {number} iScoreValue
+ * @param {string} sScoreText
+ * @param {string} sGuestName
+ * @param {string} sExtraData
+ * @param {function} pCallback
+ */
     GJAPI.ScoreAddGuest = (
       iScoreTableID,
       iScoreValue,
@@ -755,12 +755,12 @@
     };
 
     /**
-     * Send fetch-score request
-     * @param {number} iScoreTableID
-     * @param {boolean} bOnlyUser
-     * @param {number} iLimit
-     * @param {function} pCallback
-     */
+ * Send fetch-score request
+ * @param {number} iScoreTableID
+ * @param {boolean} bOnlyUser
+ * @param {number} iLimit
+ * @param {function} pCallback
+ */
     GJAPI.ScoreFetch = (iScoreTableID, bOnlyUser, iLimit, pCallback) => {
       if (!GJAPI.bLoggedIn && bOnlyUser) {
         GJAPI.LogTrace(
@@ -794,12 +794,12 @@
     GJAPI.DATA_STORE_GLOBAL = false;
 
     /**
-     * Send set-data request
-     * @param {number} iStore
-     * @param {string} sKey
-     * @param {string} sData
-     * @param {function} pCallback
-     */
+ * Send set-data request
+ * @param {number} iStore
+ * @param {string} sKey
+ * @param {string} sData
+ * @param {function} pCallback
+ */
     GJAPI.DataStoreSet = (iStore, sKey, sData, pCallback) => {
       GJAPI.SendRequest(
         "/data-store/set/?key=" + sKey + "&data=" + sData,
@@ -809,23 +809,23 @@
     };
 
     /**
-     * Send fetch-data request
-     * @param {number} iStore
-     * @param {string} sKey
-     * @param {function} pCallback
-     */
+ * Send fetch-data request
+ * @param {number} iStore
+ * @param {string} sKey
+ * @param {function} pCallback
+ */
     GJAPI.DataStoreFetch = (iStore, sKey, pCallback) => {
       GJAPI.SendRequest("/data-store/?key=" + sKey, iStore, pCallback);
     };
 
     /**
-     * Send update-data request
-     * @param {number} iStore
-     * @param {string} sKey
-     * @param {string} sOperation
-     * @param {string} sValue
-     * @param {function} pCallback
-     */
+ * Send update-data request
+ * @param {number} iStore
+ * @param {string} sKey
+ * @param {string} sOperation
+ * @param {string} sValue
+ * @param {function} pCallback
+ */
     GJAPI.DataStoreUpdate = (iStore, sKey, sOperation, sValue, pCallback) => {
       GJAPI.SendRequest(
         "/data-store/update/?key=" +
@@ -840,31 +840,31 @@
     };
 
     /**
-     * Send remove-data request
-     * @param {number} iStore
-     * @param {string} sKey
-     * @param {function} pCallback
-     */
+ * Send remove-data request
+ * @param {number} iStore
+ * @param {string} sKey
+ * @param {function} pCallback
+ */
     GJAPI.DataStoreRemove = (iStore, sKey, pCallback) => {
       // send remove-data request
       GJAPI.SendRequest("/data-store/remove/?key=" + sKey, iStore, pCallback);
     };
 
     /**
-     * Send get-keys request
-     * @param {number} iStore
-     * @param {function} pCallback
-     */
+ * Send get-keys request
+ * @param {number} iStore
+ * @param {function} pCallback
+ */
     GJAPI.DataStoreGetKeys = (iStore, pCallback) => {
       GJAPI.SendRequest("/data-store/get-keys/", iStore, pCallback);
     };
 
     /**
-     * Create asynchronous request
-     * @param {string} sUrl
-     * @param {string} sBodyData
-     * @param {function} pCallback
-     */
+ * Create asynchronous request
+ * @param {string} sUrl
+ * @param {string} sBodyData
+ * @param {function} pCallback
+ */
     function __CreateAjax(sUrl, sBodyData, pCallback) {
       if (typeof sBodyData !== "string") sBodyData = "";
 
@@ -906,8 +906,8 @@
     GJAPI.FETCH_SINGLE = false;
 
     /**
-     * @param {function} pCallback
-     */
+ * @param {function} pCallback
+ */
     GJAPI.TimeFetch = (pCallback) => {
       GJAPI.SendRequest(
         "/time/?game_id=" + GJAPI.iGameID,
@@ -916,8 +916,8 @@
       );
     };
     /**
-     * @param {function} pCallback
-     */
+ * @param {function} pCallback
+ */
     GJAPI.FriendsFetch = (pCallback) => {
       if (!GJAPI.bLoggedIn) {
         GJAPI.LogTrace("FriendsFetch() failed: no user logged in");
@@ -936,9 +936,9 @@
       );
     };
     /**
-     * @param {number} iTrophyID
-     * @param {function} pCallback
-     */
+ * @param {number} iTrophyID
+ * @param {function} pCallback
+ */
     GJAPI.TrophyRemove = (iTrophyID, pCallback) => {
       if (!GJAPI.bLoggedIn) {
         GJAPI.LogTrace(
@@ -975,10 +975,10 @@
     };
 
     /**
-     * @param {number} iScoreTableID
-     * @param {number} iScoreValue
-     * @param {function} pCallback
-     */
+ * @param {number} iScoreTableID
+ * @param {number} iScoreValue
+ * @param {function} pCallback
+ */
     GJAPI.ScoreGetRank = (iScoreTableID, iScoreValue, pCallback) => {
       GJAPI.SendRequest(
         "/scores/get-rank/?game_id=" +
@@ -993,8 +993,8 @@
     };
 
     /**
-     * @param {function} pCallback
-     */
+ * @param {function} pCallback
+ */
     GJAPI.ScoreGetTables = (pCallback) => {
       GJAPI.SendRequest(
         "/scores/tables/?game_id=" + GJAPI.iGameID,
@@ -1004,8 +1004,8 @@
     };
 
     /**
-     * @param {function} pCallback
-     */
+ * @param {function} pCallback
+ */
     GJAPI.SessionCheck = (pCallback) => {
       GJAPI.SendRequest(
         "/sessions/check/?game_id=" +
@@ -1020,10 +1020,10 @@
     };
 
     /**
-     * SessionOpen and SessionClose combined
-     * @param {boolean} bIsOpen
-     * @param {function} pCallback
-     */
+ * SessionOpen and SessionClose combined
+ * @param {boolean} bIsOpen
+ * @param {function} pCallback
+ */
     GJAPI.SessionSetStatus = (bIsOpen, pCallback) => {
       if (!GJAPI.bLoggedIn) {
         GJAPI.LogTrace(
@@ -1067,12 +1067,12 @@
     };
 
     /**
-     * UserFetchName and UserFetchID combined
-     * Use GJAPI.FETCH_USERNAME and GJAPI.FETCH_ID for better code readability
-     * @param {boolean} bIsUsername
-     * @param {string} sValue
-     * @param {function} pCallback
-     */
+ * UserFetchName and UserFetchID combined
+ * Use GJAPI.FETCH_USERNAME and GJAPI.FETCH_ID for better code readability
+ * @param {boolean} bIsUsername
+ * @param {string} sValue
+ * @param {function} pCallback
+ */
     GJAPI.UserFetchComb = (bIsUsername, sValue, pCallback) => {
       GJAPI.SendRequest(
         "/users/" + (bIsUsername ? "?username=" : "?user_id=") + sValue,
@@ -1082,16 +1082,16 @@
     };
 
     /**
-     * ScoreFetch but with better_than and worse_than parameters
-     * Use GJAPI.BETTER_THAN and GJAPI.WORSE_THAN for better code readability
-     * If value is set to 0 it will work like riginal ScoreFetch
-     * @param {number} iScoreTableID
-     * @param {boolean} bOnlyUser
-     * @param {number} iLimit
-     * @param {boolean} bBetterOrWorse
-     * @param {number} iValue
-     * @param {function} pCallback
-     */
+ * ScoreFetch but with better_than and worse_than parameters
+ * Use GJAPI.BETTER_THAN and GJAPI.WORSE_THAN for better code readability
+ * If value is set to 0 it will work like riginal ScoreFetch
+ * @param {number} iScoreTableID
+ * @param {boolean} bOnlyUser
+ * @param {number} iLimit
+ * @param {boolean} bBetterOrWorse
+ * @param {number} iValue
+ * @param {function} pCallback
+ */
     GJAPI.ScoreFetchEx = (
       iScoreTableID,
       bOnlyUser,
@@ -1131,12 +1131,12 @@
     };
 
     /**
-     * Unused in the extension because of ScoreFetchGuestEx
-     * @param {number} iScoreTableID
-     * @param {string} sName
-     * @param {number} iLimit
-     * @param {function} pCallback
-     */
+ * Unused in the extension because of ScoreFetchGuestEx
+ * @param {number} iScoreTableID
+ * @param {string} sName
+ * @param {number} iLimit
+ * @param {function} pCallback
+ */
     GJAPI.ScoreFetchGuest = (iScoreTableID, sName, iLimit, pCallback) => {
       GJAPI.SendRequest(
         "/scores/?limit=" +
@@ -1150,16 +1150,16 @@
     };
 
     /**
-     * ScoreFetchGuest but with better_than and worse_than parameters
-     * Use GJAPI.BETTER_THAN and GJAPI.WORSE_THAN for better code readability
-     * If value is set to 0 it will work like original ScoreFetchGuest
-     * @param {number} iScoreTableID
-     * @param {string} sName
-     * @param {number} iLimit
-     * @param {boolean} bBetterOrWorse
-     * @param {number} iValue
-     * @param {function} pCallback
-     */
+ * ScoreFetchGuest but with better_than and worse_than parameters
+ * Use GJAPI.BETTER_THAN and GJAPI.WORSE_THAN for better code readability
+ * If value is set to 0 it will work like original ScoreFetchGuest
+ * @param {number} iScoreTableID
+ * @param {string} sName
+ * @param {number} iLimit
+ * @param {boolean} bBetterOrWorse
+ * @param {number} iValue
+ * @param {function} pCallback
+ */
     GJAPI.ScoreFetchGuestEx = (
       iScoreTableID,
       sName,
@@ -1182,12 +1182,12 @@
     };
 
     /**
-     * TrophyFetch and TrophyFetchSingle combined
-     * Use GJAPI.FETCH_ALL and GJAPI.FETCH_SINGLE for better code readability
-     * @param {boolean} bIsAll
-     * @param {number} iValue
-     * @param {function} pCallback
-     */
+ * TrophyFetch and TrophyFetchSingle combined
+ * Use GJAPI.FETCH_ALL and GJAPI.FETCH_SINGLE for better code readability
+ * @param {boolean} bIsAll
+ * @param {number} iValue
+ * @param {function} pCallback
+ */
     GJAPI.TrophyFetchComb = (bIsAll, iValue, pCallback) => {
       if (!GJAPI.bLoggedIn) {
         GJAPI.LogTrace(
@@ -1221,9 +1221,9 @@
     };
 
     /**
-     * Modified UserLoginManual to login users automatically if their username and token are detected
-     * @param {function} pCallback
-     */
+ * Modified UserLoginManual to login users automatically if their username and token are detected
+ * @param {function} pCallback
+ */
     GJAPI.UserLoginAuto = (pCallback) => {
       if (!GJAPI.bOnGJ) {
         GJAPI.LogTrace("UserLoginAuto() failed: No username or token detected");
@@ -1261,12 +1261,12 @@
     };
 
     /**
-     * DataStoreGetKeys but with a pattern parameter
-     * The placeholder character for patterns is *
-     * @param {number} iStore
-     * @param {string} sPattern
-     * @param {function} pCallback
-     */
+ * DataStoreGetKeys but with a pattern parameter
+ * The placeholder character for patterns is *
+ * @param {number} iStore
+ * @param {string} sPattern
+ * @param {function} pCallback
+ */
     GJAPI.DataStoreGetKeysEx = (iStore, sPattern, pCallback) => {
       GJAPI.SendRequest(
         "/data-store/get-keys/?pattern=" + sPattern,
@@ -1280,10 +1280,10 @@
     GJAPI.PARALLEL = "parallel";
 
     /**
-     * @param {string[]} sRequests
-     * @param {string} sParam
-     * @param {function} pCallback
-     */
+ * @param {string[]} sRequests
+ * @param {string} sParam
+ * @param {function} pCallback
+ */
     GJAPI.SendBatchRequest = (sRequests, sParam, pCallback) => {
       if (!sRequests) {
         pCallback(GJAPI.err.get("No requests found."));
@@ -1323,8 +1323,8 @@
   })();
 
   /**
-   * Used for storing API error messages
-   */
+ * Used for storing API error messages
+ */
   let err = {
     debug: true,
 
@@ -1333,9 +1333,9 @@
     noIndex: "Data at such index not found.",
 
     /**
-     * Used for returning a standartized error message
-     * @param {string} code
-     */
+ * Used for returning a standartized error message
+ * @param {string} code
+ */
     get: (code) =>
       err.debug
         ? err[code]
@@ -1344,28 +1344,28 @@
         : "",
 
     /**
-     * Used for returning a standartized error message
-     * @param {string} text
-     */
+ * Used for returning a standartized error message
+ * @param {string} text
+ */
     show: (text) => (err.debug ? "Error: " + text : ""),
   };
 
   /**
-   * Used for storing API response objects
-   */
+ * Used for storing API response objects
+ */
   let data = {};
 
   /**
-   * The API response object's success property is a string and not a boolean
-   * So there is stuff like "pResponse.success == trueStr"
-   */
+ * The API response object's success property is a string and not a boolean
+ * So there is stuff like "pResponse.success == trueStr"
+ */
   const trueStr = "true";
 
   /*!
-   * GameJolt icon by GameJolt
-   * Other icons by softed
-   * Can be used outside of this extension
-   */
+ * GameJolt icon by GameJolt
+ * Other icons by softed
+ * Can be used outside of this extension
+ */
   const icons = {
     debug:
       "data:image/png;base64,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",
@@ -1387,9 +1387,9 @@
   const docs = "https://extensions.turbowarp.org/gamejolt";
 
   /**
-   * Mostly visual stuff for Scratch GUI
-   * The loader only uses getInfo().id and other methods
-   */
+ * Mostly visual stuff for Scratch GUI
+ * The loader only uses getInfo().id and other methods
+ */
   class GameJoltAPI {
     getInfo() {
       return {
@@ -1445,10 +1445,10 @@
                 menu: "openOrClose",
 
                 /**
-                 * Default value also has to be a string
-                 * Or else it wouldn't display the menu item correctly
-                 * Even if values match
-                 */
+ * Default value also has to be a string
+ * Or else it wouldn't display the menu item correctly
+ * Even if values match
+ */
                 defaultValue: "true",
               },
             },
@@ -2444,8 +2444,8 @@
     }
 
     /**
-     * Not necessary since the library handles pinging for you
-     */
+ * Not necessary since the library handles pinging for you
+ */
     sessionPing() {
       return new Promise((resolve) =>
         GameJolt.SessionPing((pResponse) => {
@@ -2466,8 +2466,8 @@
     }
 
     /**
-     * Not necessary since the library handles logging in for you
-     */
+ * Not necessary since the library handles logging in for you
+ */
     loginManual({ username, token }) {
       return new Promise((resolve) =>
         GameJolt.UserLoginManual(username, token, (pResponse) => {
@@ -2479,8 +2479,8 @@
     }
 
     /**
-     * Not necessary since the library handles logging in for you
-     */
+ * Not necessary since the library handles logging in for you
+ */
     loginAuto() {
       return new Promise((resolve) =>
         GameJolt.UserLoginAuto((pResponse) => {

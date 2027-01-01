@@ -7,13 +7,13 @@
   'use strict';
 
   /* ---------- TurboWarp 压缩 project.json 解压（LZString 全格式） ----------
-     TurboWarp / NeoWarp 为绕开 Scratch 的 5MB project.json 限制，会把 zip 内的
-     project.json 用 LZString 压缩。真机从手机接续过来的 sb3 里，内容以 "+wN..."
-     开头（compressToUTF16 的首字符恰为 '+'），也可能是 base64 / URI / 原始格式。
-     0.0.5 只在 fixZip 里解压，但「接续自动打开」走 scratch-parser → fixJSON 路径，
-     直接 JSON.parse 压缩串，导致 "Unexpected token '+'" / "Unexpected end of JSON input"。
-     这里尝试 LZString 全部解压方法，逐一用 JSON.parse 校验，返回第一个合法结果。
-     实现由 vendor/lz-string.min.js 提供，fixZip 与 fixJSON 两处都会调用本函数。 */
+ TurboWarp / NeoWarp 为绕开 Scratch 的 5MB project.json 限制，会把 zip 内的
+ project.json 用 LZString 压缩。真机从手机接续过来的 sb3 里，内容以 "+wN..."
+ 开头（compressToUTF16 的首字符恰为 '+'），也可能是 base64 / URI / 原始格式。
+ 只在 fixZip 里解压，但「接续自动打开」走 scratch-parser → fixJSON 路径，
+ 直接 JSON.parse 压缩串，导致 "Unexpected token '+'" / "Unexpected end of JSON input"。
+ 这里尝试 LZString 全部解压方法，逐一用 JSON.parse 校验，返回第一个合法结果。
+ 实现由 vendor/lz-string.min.js 提供，fixZip 与 fixJSON 两处都会调用本函数。 */
   function looksLikeProjectJson (text) {
     return typeof text === 'string' && /^\s*[\[{]/.test(text);
   }
@@ -58,14 +58,14 @@
   var storage = NW.storage;
 
   /* ------------------------ .npnp 加密项目读写 ------------------------
-     与桌面版 NeoWarp（src-main/windows/editor.js）的 encryptNpnp / decryptNpnp
-     完全一致：
-       magic   = "NPNP\x01"（5 字节）
-       salt    = 16 字节，iv = 12 字节，authTag = 16 字节
-       key     = PBKDF2-HMAC-SHA512(password_utf8, salt, 100000, 32)
-       cipher  = AES-256-GCM(key, iv, 明文)
-       文件布局 = magic | salt | iv | authTag | 密文
-     优先使用 WebCrypto（crypto.subtle）；不可用时回退内置纯 JS 实现。 */
+ 与桌面版 NeoWarp（src-main/windows/editor.js）的 encryptNpnp / decryptNpnp
+ 完全一致：
+ magic = "NPNP\x01"（5 字节）
+ salt = 16 字节，iv = 12 字节，authTag = 16 字节
+ key = PBKDF2-HMAC-SHA512(password_utf8, salt, 100000, 32)
+ cipher = AES-256-GCM(key, iv, 明文)
+ 文件布局 = magic | salt | iv | authTag | 密文
+ 优先使用 WebCrypto（crypto.subtle）；不可用时回退内置纯 JS 实现。 */
   var NPNP_MAGIC = [0x4E, 0x50, 0x4E, 0x50, 0x01];
   var NPNP_SALT_LENGTH = 16;
   var NPNP_IV_LENGTH = 12;
@@ -799,11 +799,11 @@
     { description: '所有文件', accept: { '*/*': ['*'] } }
   ];
 
-  /* 【0.0.49 根因修复】GUI 的 WrappedFileHandle.createWritable() 返回 WrappedFileWritable，
-     它只发 window.postMessage({ipcStartWriteStream: id}) + MessageChannel port2，
-     并不会调 EditorPreload.startWriteStream——旧实现只查 writableMap 永远 miss，
-     回 {error:'No writable stream'} 导致「保存」必弹「作品未能保存」。
-     现在收到消息时按需同步创建可写流，并用内部 Promise 链串行化写入顺序。 */
+  /* 根因修复GUI 的 WrappedFileHandle.createWritable() 返回 WrappedFileWritable，
+ 它只发 window.postMessage({ipcStartWriteStream: id}) + MessageChannel port2，
+ 并不会调 EditorPreload.startWriteStream——旧实现只查 writableMap 永远 miss，
+ 回 {error:'No writable stream'} 导致「保存」必弹「作品未能保存」。
+ 现在收到消息时按需同步创建可写流，并用内部 Promise 链串行化写入顺序。 */
   function getOrCreateWritable (id) {
     if (writableMap.has(id)) return writableMap.get(id);
     var info = handleMap.get(id) || {};
@@ -1040,6 +1040,7 @@
     stageReattached: null,
     detachedStageInput: null,
     stageFrameSize: null,
+    soloPixelStream: null,
     requestProjectJSON: [],
     applyProject: [],
     applySprite: [],
@@ -1052,8 +1053,8 @@
     myExtensionsUpsert: [],
     soloExportProject: [],
     soloStageStream: null,
-    soloStageAnswer: null,
-    soloStageControl: null,
+    soloStageAnswer: [],
+    soloStageControl: [],
     collaborationStateChange: [],
     collaborationChatMessage: [],
     collaborationEnded: [],
@@ -1063,6 +1064,28 @@
   // 暴露给 assets/collab-lan.js 直接触发 GUI 注册的 EditorPreload 回调
   // （此前 collab-lan.js 读 NW.editorCallbacks 恒为 undefined，导致状态/工程回调全部断链）
   NW.editorCallbacks = callbacks;
+
+  /* SOLO 放大舞台的抓帧尺寸覆盖：弹层把画布像素尺寸报过来后记在这里，
+     每次帧流激活（startSoloStageStream）都随消息带给 GUI（onSoloStageStream
+     的 size 字段会写进帧流区域），避免激活瞬间把已设尺寸抹掉退回 480×360。
+     同时落 localStorage，编辑器页面重载后依然生效。 */
+  var soloStageSizeOverride = null;
+  try {
+    var savedStageSize = global.localStorage && global.localStorage.getItem('nw:soloStageSize');
+    if (savedStageSize) {
+      var parsedSize = JSON.parse(savedStageSize);
+      if (parsedSize && parsedSize.width >= 2 && parsedSize.height >= 2) soloStageSizeOverride = parsedSize;
+    }
+  } catch (_e) { /* no-op */ }
+
+  function rememberSoloStageSize (size) {
+    if (size && size.width >= 2 && size.height >= 2) {
+      soloStageSizeOverride = { width: Math.round(size.width), height: Math.round(size.height) };
+      try {
+        global.localStorage.setItem('nw:soloStageSize', JSON.stringify(soloStageSizeOverride));
+      } catch (_e) { /* no-op */ }
+    }
+  }
 
   var rpcPending = new Map();
 
@@ -1117,10 +1140,10 @@
   })();
 
   /* --------------------------- 接续方向选择 --------------------------- */
-  /* 【0.0.20】上游 GUI 的「更多 → 接续」处理器 handleHandoff 未被 autobind
-     且 props 未透传，原生方向选择框在编辑器里也受 WebView 上下文影响。
-     这里在编辑器自身 DOM 顶层插入一个高 z-index 的方向选择框，
-     用户点选后直接调原生桥，不依赖上游 props / 原生 promptAction。 */
+  /* 上游 GUI 的「更多 → 接续」处理器 handleHandoff 未被 autobind
+ 且 props 未透传，原生方向选择框在编辑器里也受 WebView 上下文影响。
+ 这里在编辑器自身 DOM 顶层插入一个高 z-index 的方向选择框，
+ 用户点选后直接调原生桥，不依赖上游 props / 原生 promptAction。 */
   function chooseHandoffTarget () {
     return new Promise(function (resolve) {
       if (!global.document || !global.document.body) return resolve(-1);
@@ -1249,6 +1272,23 @@
     }, options || {}));
   }
 
+  /* 分离窗口关闭（页面栈返回 / 销毁）→ 通知 GUI 停止出帧并重新附着舞台。
+ harmony-bridge 在本 shim 之后加载，这里延迟等待其出现后再包装 onWindowState。 */
+  function installDetachedStageCloseWatcher () {
+    if (!(global.NWHarmony && typeof global.NWHarmony.onWindowState !== 'undefined')) {
+      global.setTimeout(installDetachedStageCloseWatcher, 150);
+      return;
+    }
+    var prevOnWindowState = global.NWHarmony.onWindowState;
+    global.NWHarmony.onWindowState = function (key, exists) {
+      if (typeof prevOnWindowState === 'function') prevOnWindowState(key, exists);
+      if (key === 'detached-stage' && exists === false && callbacks.stageReattached) {
+        try { callbacks.stageReattached(); } catch (_e) { /* 忽略 */ }
+      }
+    };
+  }
+  installDetachedStageCloseWatcher();
+
   /* ------------------------------ 契约实现 ------------------------------ */
   var nativeAlert = typeof global.alert === 'function' ? global.alert.bind(global) : function () {};
   var nativeConfirm = typeof global.confirm === 'function' ? global.confirm.bind(global) : function () { return false; };
@@ -1270,8 +1310,8 @@
   }
 
   /* 项目分析缓存写入（分片）：projectJSON 可能是数 MB，直接过桥会撞 2MB 限制。
-     每片原始 1MB（base64 后约 1.33MB），逐片写原生沙箱文件；分析窗口经
-     /analysis-cache/current-project.json 一次性读取。失败静默，不影响主链路。 */
+ 每片原始 1MB（base64 后约 1.33MB），逐片写原生沙箱文件；分析窗口经
+ /analysis-cache/current-project.json 一次性读取。失败静默，不影响主链路。 */
   function cacheAnalysisProject (projectJSON) {
     try {
       if (typeof projectJSON !== 'string' || !projectJSON) return;
@@ -1314,9 +1354,9 @@
         },
         onClose: function () {
           self.clients = Math.max(0, self.clients - 1);
-          if (self.clients === 0 && callbacks.soloStageStream) {
-            callbacks.soloStageStream({active: false});
-          }
+          /* 手机观看断开时不再停用 SOLO 舞台帧流：SOLO 页的放大舞台弹层
+             依赖这条流持续出帧，断流会让弹层画面冻结、绿旗后看似没有运行。
+             帧流生命周期由 SOLO 页（ensureStageStream/弹层开关）自行管理。 */
         },
         onData: function (link, obj) { self.handleCommand(link, obj); }
       });
@@ -1345,8 +1385,8 @@
     },
     pushFrame: function (dataURL) {
       /* 鸿蒙版 SOLO 页内舞台：编辑器 GUI 的帧循环产出 dataURL 后，经跨窗口
-         总线广播给 SOLO 页面（不经 WebRTC 房间，也不跳另一个窗口）。
-         节流到约 5fps，避免大 base64 串占满 ArkWeb 原生桥。 */
+ 总线广播给 SOLO 页面（不经 WebRTC 房间，也不跳另一个窗口）。
+ 节流到约 5fps，避免大 base64 串占满 ArkWeb 原生桥。 */
       if (dataURL) {
         var nowTs = Date.now();
         if (nowTs - (stageShare._lastSoloBroadcast || 0) >= 200) {
@@ -1396,7 +1436,7 @@
   }
 
   /** 从 VM 收集全部素材（md5ext → base64），随项目一并传给协作对端，
-   *  解决「素材不互通」：项目 JSON 里的 md5 引用对端无法从官方 CDN 拉到 */
+ * 解决「素材不互通」：项目 JSON 里的 md5 引用对端无法从官方 CDN 拉到 */
   function collectVmAssets () {
     var out = [];
     var vm = global.vm;
@@ -1467,7 +1507,7 @@
   }
 
   /** 请求 GUI 导出当前项目（含全部素材）并推送给指定成员。
-   *  直接调用 GUI 注册的回调，避免 awaitCallback 无人 resolve 造成 60s 后误报。 */
+ * 直接调用 GUI 注册的回调，避免 awaitCallback 无人 resolve 造成 60s 后误报。 */
   function requestProjectFromGui (targetName) {
     var list = callbacks.collabRequestProjectJSON;
     if (!list || !list.length) return;
@@ -1791,13 +1831,13 @@
   NW.collab = collab;
 
   /* -------------------- 局域网协作：项目数据桥（协议 v3） --------------------
-     collab-lan.js 已把 collab 的建连/发送方法换成 LAN RPC；这里补上"接收侧"：
-     房主收到项目请求 → 让 GUI 导出当前项目（走被覆盖的 deliverProjectJSON 推送）；
-     任一端收到已验签的 project-update → 仅在协作中应用；主机收到带 from 的参与者
-     更新时先做二次权限校验（v3 6.3），拒绝则丢弃并提示。
-     对齐安卓 BridgeHub：原生事件可能早于 GUI React 回调注册/状态提交到达，
-     因此本地保留最新一帧 project-update 与未处理的 project-request，待 GUI 就绪后补投，
-     并用原生 seq 去重，保证首个工程不丢、不重复应用。 */
+ collab-lan.js 已把 collab 的建连/发送方法换成 LAN RPC；这里补上"接收侧"：
+ 房主收到项目请求 → 让 GUI 导出当前项目（走被覆盖的 deliverProjectJSON 推送）；
+ 任一端收到已验签的 project-update → 仅在协作中应用；主机收到带 from 的参与者
+ 更新时先做二次权限校验（v3 6.3），拒绝则丢弃并提示。
+ 对齐安卓 BridgeHub：原生事件可能早于 GUI React 回调注册/状态提交到达，
+ 因此本地保留最新一帧 project-update 与未处理的 project-request，待 GUI 就绪后补投，
+ 并用原生 seq 去重，保证首个工程不丢、不重复应用。 */
   var collabLanGuiHooks = {
     onStateCallbackRegistered: function () {},
     onProjectCallbackRegistered: function () {},
@@ -2101,7 +2141,7 @@
   })();
 
   /* GUI 的加密保存 / 打开密码框从 EditorPreload.setLocale(locale).strings 取文案，
-     空对象会把弹窗默认文案覆盖成 undefined，这里补齐中英文（对应桌面版 l10n）。 */
+ 空对象会把弹窗默认文案覆盖成 undefined，这里补齐中英文（对应桌面版 l10n）。 */
   var EDITOR_LOCALE_STRINGS = {
     zh: {
       'prompt.ok': '确定',
@@ -2142,7 +2182,7 @@
       if (!pending || !pending.buffer) return null;
       // .npnp 加密项目由 GUI 密码框 + EditorPreload.decryptNpnpFile 解密后加载，
       // 这里照常返回 id，不再拦截。
-      // 0.0.7 校验：接收历史里可能残留 0B / 损坏的 sb3（传输中断留下）。
+      // 校验：接收历史里可能残留 0B / 损坏的 sb3（传输中断留下）。
       // 空 zip 里没有 project.json，GUI 的 fixJSON 会对空串 JSON.parse('') 抛
       // "Unexpected end of JSON input"。这里在喂给 vm.loadProject 前拦截：
       // sb3/np1/viewsb3 必须是 zip（PK 头）且至少要有完整 zip 结构（>22 字节 EOCD）。
@@ -2193,12 +2233,12 @@
       return { strings: strings };
     },
     /* 未保存更改标记：gui 每次工程状态变化时调用；保存成功由桥接层清除。
-       平板端返回条据此弹出「未保存更改」确认框 */
+ 平板端返回条据此弹出「未保存更改」确认框 */
     setChanged: (changed) => {
       global.__NW_DIRTY = changed !== false;
     },
     /* 上游 GUI 工程编号回调（分配/载入项目编号、新建项目置 null 时触发）：
-       记录编号并通过跨窗口总线广播，供 NeoWarp AI 窗口实时切换会话存储分区 */
+ 记录编号并通过跨窗口总线广播，供 NeoWarp AI 窗口实时切换会话存储分区 */
     reportNeoWarpAIProjectId: (id) => {
       lastAiProjectId = id || null;
       try {
@@ -2275,9 +2315,9 @@
     },
 
     /**
-     * 本地扩展库（Expands）。桌面版扫描 Expands/ 目录；网页版从虚拟文件系统
-     * 读取扩展编辑器保存过的 .js，生成等价的库条目。
-     */
+ * 本地扩展库（Expands）。桌面版扫描 Expands/ 目录；网页版从虚拟文件系统
+ * 读取扩展编辑器保存过的 .js，生成等价的库条目。
+ */
     getNeowarpExpands: () => NW.storage.vfsList().then(function (entries) {
       return entries
         .filter(function (entry) { return /\.js$/i.test(entry.path || ''); })
@@ -2360,11 +2400,11 @@
       return Promise.resolve(true);
     },
     /* 更多菜单 → 接续：弹方向选择（发送到电脑 / 发送到手机），再执行。
-       【0.0.14】此前只调 editorSend（发送到手机），且在未保存时静默失败，
-       表现为「接续点不开」。现统一走 chooseAndSend，两条路都可用。 */
+ 此前只调 editorSend（发送到手机），且在未保存时静默失败，
+ 表现为「接续点不开」。现统一走 chooseAndSend，两条路都可用。 */
     openHandoff: () => {
-      /* 【0.0.20】不再走 NWHandoff.chooseAndSend（原生 promptAction 在
-         编辑器桥回调中不稳定）：先弹本页顶层方向选择，再直连原生桥执行。 */
+      /* 不再走 NWHandoff.chooseAndSend（原生 promptAction 在
+ 编辑器桥回调中不稳定）：先弹本页顶层方向选择，再直连原生桥执行。 */
       return chooseHandoffTarget().then(function (choice) {
         if (choice !== 0 && choice !== 1) return false;
         var bridge = global.NWHarmony;
@@ -2423,10 +2463,10 @@
     },
 
     /* ---- 系统状态 ---- */
-    /* 【0.0.19】顶栏 CPU/RAM 必须与任务管理器同源：任务管理器走原生
-       system.getStats（ArkTS PerformanceManager），此前顶栏用页面内
-       cpuEstimate + performance.memory 估算，两者必然对不上。这里优先
-       使用同一份原生数据，桥不可用时才回退估算。 */
+    /* 顶栏 CPU/RAM 必须与任务管理器同源：任务管理器走原生
+ system.getStats（ArkTS PerformanceManager），此前顶栏用页面内
+ cpuEstimate + performance.memory 估算，两者必然对不上。这里优先
+ 使用同一份原生数据，桥不可用时才回退估算。 */
     getSystemStats: async () => {
       var fallback = function () {
         var usedMemory = 0;
@@ -2500,10 +2540,40 @@
       return Promise.resolve(true);
     },
     reattachStage: () => {},
-    sendStageFrame: () => {},
+    /* 分离舞台帧输出：RGBA 像素先画到 canvas 转成正立 JPEG（typed array
+ 无法过 JSON 总线且体积过大），再经 editor 服务广播给分离窗口。 */
+    sendStageFrame: (frame) => {
+      try {
+        if (!frame || !frame.pixels || !frame.pixels.subarray) return;
+        var w = Math.floor(frame.width) || 0;
+        var h = Math.floor(frame.height) || 0;
+        if (!(w > 0 && h > 0) || frame.pixels.length !== w * h * 4) return;
+        var detachedCanvas = document.createElement('canvas');
+        detachedCanvas.width = w;
+        detachedCanvas.height = h;
+        var detachedCtx = detachedCanvas.getContext('2d');
+        if (!detachedCtx) return;
+        var detachedImg = detachedCtx.createImageData(w, h);
+        var detachedRow = w * 4;
+        for (var y = 0; y < h; y++) {
+          detachedImg.data.set(frame.pixels.subarray((h - 1 - y) * detachedRow, (h - y) * detachedRow), y * detachedRow);
+        }
+        detachedCtx.putImageData(detachedImg, 0, 0);
+        if (typeof NW !== 'undefined' && NW.host && typeof NW.host.emit === 'function') {
+          NW.host.emit('editor', 'stageFrame', {
+            dataUrl: detachedCanvas.toDataURL('image/jpeg', 0.8),
+            width: w,
+            height: h,
+            stageWidth: frame.stageWidth || 0,
+            stageHeight: frame.stageHeight || 0
+          });
+        }
+      } catch (_e) { /* 出帧失败不影响编辑器本身 */ }
+    },
     onStageDetached: (cb) => { callbacks.stageDetached = cb; },
     onStageReattached: (cb) => { callbacks.stageReattached = cb; },
     onStageFrameSize: (cb) => { callbacks.stageFrameSize = cb; },
+    onSoloPixelStream: (cb) => { callbacks.soloPixelStream = cb; },
     onDetachedStageInput: (cb) => { callbacks.detachedStageInput = cb; },
 
     /* ---- 背景图 / 品牌 ---- */
@@ -2642,15 +2712,15 @@
     onSoloStageStream: (cb) => { callbacks.soloStageStream = cb; },
     sendSoloStageFrame: (dataURL) => { stageShare.pushFrame(dataURL); },
     sendSoloStageOverlays: (data) => { stageShare.pushOverlays(data); },
-    onSoloStageAnswer: (cb) => { callbacks.soloStageAnswer = cb; },
-    onSoloStageControl: (cb) => { callbacks.soloStageControl = cb; },
-    sendSoloStageControl: (data) => { resolveRequest(data && data.requestId, data); },
+    onSoloStageAnswer: (cb) => { callbacks.soloStageAnswer.push(cb); },
+    onSoloStageControl: (cb) => { callbacks.soloStageControl.push(cb); },
+    sendSoloStageControl: (data) => { resolveRequest(data && data.requestId, (data && data.result) ? data.result : data); },
     sendSoloStageRunStatus: () => {},
 
-    /* 【0.0.16】协作入口必须打开上游独立协作窗口（collaboration.html），
-       保留上游协作 UI 原样。此前这里直接调 collab.openHost()（只改内部 state、
-       不打开窗口）与 collab.openJoin()（被 collab-lan.js 覆盖成空函数），
-       表现为「发起/加入协作点不动」。窗口 key 带 host/join 便于 shim 判定初始视图。 */
+    /* 协作入口必须打开上游独立协作窗口（collaboration.html），
+ 保留上游协作 UI 原样。此前这里直接调 collab.openHost()（只改内部 state、
+ 不打开窗口）与 collab.openJoin()（被 collab-lan.js 覆盖成空函数），
+ 表现为「发起/加入协作点不动」。窗口 key 带 host/join 便于 shim 判定初始视图。 */
     openCollaborationHost: () => {
       openAppWindow('collaboration-host', new URL('../collaboration/collaboration.html', global.location.href).href, {
         title: '多人协作', width: 560, height: 720
@@ -2765,6 +2835,37 @@
         }, 30000).catch(function () { return null; });
       },
 
+      /* ---- 分离舞台：分离窗口经 editor 服务回传尺寸 / 输入 / 就绪 ---- */
+      stageFrameSize: function (size) {
+        if (callbacks.stageFrameSize) {
+          try { callbacks.stageFrameSize(size); } catch (_e) { /* 忽略 */ }
+        }
+        return { success: true };
+      },
+
+      soloPixelStream: function (opts) {
+        /* SOLO 放大舞台的像素流（与分离舞台同一像素抓帧通道） */
+        if (callbacks.soloPixelStream) {
+          try { callbacks.soloPixelStream(opts || {}); } catch (_e) { /* 忽略 */ }
+        }
+        return { success: true };
+      },
+
+      detachedStageInput: function (data) {
+        if (callbacks.detachedStageInput) {
+          try { callbacks.detachedStageInput(data); } catch (_e) { /* 忽略 */ }
+        }
+        return { success: true };
+      },
+
+      detachedStageReady: function () {
+        /* 分离页就绪：通知 GUI 开始向分离窗口出帧 */
+        if (callbacks.stageDetached) {
+          try { callbacks.stageDetached(); } catch (_e) { /* 忽略 */ }
+        }
+        return { success: true };
+      },
+
       callTool: function (toolName, params) {
         return awaitCallback('aiToolCall', function (requestId) {
           return { requestId: requestId, toolName: toolName, params: params };
@@ -2776,11 +2877,16 @@
       },
 
       /* -------------------- SOLO 页内舞台桥 --------------------
-         SOLO 页面通过 editor 服务唤醒 GUI 的 8fps 舞台帧循环，并转发
-         绿旗/停止等控制指令；帧本身由 EditorPreload.sendSoloStageFrame
-         经跨窗口总线广播（见 stageShare.pushFrame）。 */
+ SOLO 页面通过 editor 服务唤醒 GUI 的 8fps 舞台帧循环，并转发
+ 绿旗/停止等控制指令；帧本身由 EditorPreload.sendSoloStageFrame
+ 经跨窗口总线广播（见 stageShare.pushFrame）。 */
       startSoloStageStream: function () {
-        if (callbacks.soloStageStream) callbacks.soloStageStream({ active: true });
+        // 激活帧流时带上弹层设置的抓帧尺寸（无覆盖则不带，GUI 走默认 480×360）
+        if (callbacks.soloStageStream) {
+          callbacks.soloStageStream(soloStageSizeOverride
+            ? { active: true, size: { width: soloStageSizeOverride.width, height: soloStageSizeOverride.height } }
+            : { active: true });
+        }
         return { success: true };
       },
 
@@ -2789,32 +2895,29 @@
         return { success: true };
       },
 
-      soloStageControl: function (action) {
-        if (!callbacks.soloStageControl) {
+      soloStageControl: function (action, params) {
+        // 放大弹层的 resize：先记住目标尺寸（重载后仍生效），再转 GUI 执行
+        // vm.renderer.resize(w,h) 并立即重出帧
+        if (action === 'resize' && params) rememberSoloStageSize(params);
+        if (!callbacks.soloStageControl || !callbacks.soloStageControl.length) {
           return Promise.resolve({ success: false, error: '编辑器尚未就绪' });
         }
         return awaitCallback('soloStageControl', function (requestId) {
-          return { requestId: requestId, action: action };
+          return { requestId: requestId, action: action, params: params || null };
         }, 10000).catch(function (error) {
           return { success: false, error: (error && error.message) || String(error) };
         });
       },
 
       /* -------------------- SOLO 工程桥（AI 页 SOLO 模式） --------------------
-         选中 sb3 时由 SOLO 窗口调用：写入本窗口待打开缓冲并重载，
-         走与「接续自动打开」完全相同的加载链路（含素材资源）。 */
+ 选中 sb3 时由 SOLO 窗口调用：写入本窗口待打开缓冲并重载，
+ 走与「接续自动打开」完全相同的加载链路（含素材资源）。 */
       openProjectFromSolo: function (name, data) {
         try {
-          var binary = global.atob(String(data || ''));
+          var binary = global.atob(String(data || ""));
           var bytes = new Uint8Array(binary.length);
           for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-          var payload = { name: name || 'project.sb3', buffer: bytes.buffer };
-          var vm = global.vm;
-          if (vm && typeof vm.loadProject === 'function') {
-            /* 编辑器已就绪：直接在当前页面加载工程，不再整页 reload。
-               旧实现 reload 期间会重建编辑器 JS 环境，SOLO 紧接着发来的工具调用
-               （AI 创建/打开工程后的下一步操作）全部丢失并一直等到超时，
-               表现为「AI 无法正常创建项目 / SOLO 连不上工程」。 */
+          var loadNow = function (vm) {
             return Promise.resolve()
               .then(function () { return vm.loadProject(bytes.buffer); })
               .then(function () {
@@ -2823,16 +2926,27 @@
                 return { success: true };
               })
               .catch(function (e) {
-                return { success: false, error: '无法加载该工程：' + ((e && e.message) || String(e)) };
+                return { success: false, error: "无法加载该工程：" + ((e && e.message) || String(e)) };
               });
-          }
-          /* VM 尚未就绪时退回启动加载链路：写入待打开缓冲并重载页面 */
-          return NW.storage.putPendingFile(payload).then(function (ok) {
-            if (!ok) return { success: false, error: '写入待打开工程失败' };
-            global.setTimeout(function () {
-              try { global.location.reload(); } catch (_e) { /* no-op */ }
-            }, 250);
-            return { success: true };
+          };
+          var vm = global.vm;
+          if (vm && typeof vm.loadProject === "function") return loadNow(vm);
+          /* VM 尚未就绪：轮询等待 VM 就绪后直接 loadProject，不走 pendingFile+reload
+             （reload 失败会把窗口开成默认空白新工程，表现为"加载不了项目、全是新项目"） */
+          return new Promise(function (resolve) {
+            var started = Date.now();
+            var timer = setInterval(function () {
+              var cur = global.vm;
+              if (cur && typeof cur.loadProject === "function") {
+                clearInterval(timer);
+                loadNow(cur).then(resolve);
+                return;
+              }
+              if (Date.now() - started > 30000) {
+                clearInterval(timer);
+                resolve({ success: false, error: "编辑器尚未就绪，未能加载工程" });
+              }
+            }, 200);
           });
         } catch (e) {
           return Promise.resolve({ success: false, error: (e && e.message) || String(e) });
@@ -2937,8 +3051,8 @@
     }
 
     /* 编辑器开/关要广播出去：扩展编辑器据此显示「添加到项目 / 添加到我的扩展」，
-       图片编辑器据此显示「导出到 Scratch 项目」。跨标签页场景靠 BroadcastChannel
-       送达，与页内窗口共用同一套事件名。带上角色列表供图片编辑器选择导入目标。 */
+ 图片编辑器据此显示「导出到 Scratch 项目」。跨标签页场景靠 BroadcastChannel
+ 送达，与页内窗口共用同一套事件名。带上角色列表供图片编辑器选择导入目标。 */
     function announceProjects () {
       if (!NW.host || !NW.host.emit) return;
       var title = global.document.title || '项目';

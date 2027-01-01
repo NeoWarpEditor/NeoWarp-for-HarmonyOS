@@ -249,10 +249,10 @@
   };
 
   /**
-   * @param {string} id
-   * @param {number} x
-   * @param {number} y
-   */
+ * @param {string} id
+ * @param {number} x
+ * @param {number} y
+ */
   const setMonitorPosition = (id, x, y) => {
     const root = getMonitorRoot(id);
     if (root) {
@@ -263,12 +263,12 @@
   };
 
   /**
-   * @param {VM.Target} target
-   * @param {string} name
-   * @param {VM.VariableType} type
-   * @param {number} x
-   * @param {number} y
-   */
+ * @param {VM.Target} target
+ * @param {string} name
+ * @param {VM.VariableType} type
+ * @param {number} x
+ * @param {number} y
+ */
   const setVariableMonitorPosition = (target, name, type, x, y) => {
     // @ts-expect-error
     const variable = target.lookupVariableByNameAndType(name, type);

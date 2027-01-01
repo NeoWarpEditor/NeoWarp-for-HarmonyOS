@@ -10,19 +10,19 @@
   const vm = Scratch.vm;
 
   /**
-   * @typedef Timer
-   * @property {number} startTime
-   * @property {number} pauseTime
-   * @property {boolean} paused
-   */
+ * @typedef Timer
+ * @property {number} startTime
+ * @property {number} pauseTime
+ * @property {boolean} paused
+ */
 
   /** @type {Record<string, Timer>} */
   let timers = Object.create(null);
 
   /**
-   * @param {Timer} timer
-   * @return {number}
-   */
+ * @param {Timer} timer
+ * @return {number}
+ */
   const timerValue = (timer) => {
     return (
       ((timer.paused ? 0 : Math.floor(performance.now()) - timer.startTime) +
@@ -277,12 +277,12 @@
 
   // const cbfsb = Scratch.vm.runtime._convertBlockForScratchBlocks.bind(Scratch.vm.runtime);
   // Scratch.vm.runtime._convertBlockForScratchBlocks = function(blockInfo, categoryInfo) {
-  //   const res = cbfsb(blockInfo, categoryInfo);
-  //   if (blockInfo.extensions) {
-  //     if (!res.json.extensions) res.json.extensions = [];
-  //     res.json.extensions.push(...blockInfo.extensions);
-  //   }
-  //   return res;
+  // const res = cbfsb(blockInfo, categoryInfo);
+  // if (blockInfo.extensions) {
+  // if (!res.json.extensions) res.json.extensions = [];
+  // res.json.extensions.push(...blockInfo.extensions);
+  // }
+  // return res;
   // };
 
   Scratch.extensions.register(new Timers());

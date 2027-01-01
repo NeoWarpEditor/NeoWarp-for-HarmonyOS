@@ -14,8 +14,8 @@
     Scratch.vm.runtime.extensionStorage["localstorage"]?.namespace;
 
   /**
-   * @param {string} newNamespace
-   */
+ * @param {string} newNamespace
+ */
   const setNamespace = (newNamespace) => {
     Scratch.vm.runtime.extensionStorage["localstorage"] = {
       namespace: newNamespace,
@@ -32,9 +32,9 @@
   const getStorageKey = () => `${STORAGE_PREFIX}${getNamespace()}`;
 
   /**
-   * Cached in memory for performance.
-   * @type {Record<string, string|number|boolean>}
-   */
+ * Cached in memory for performance.
+ * @type {Record<string, string|number|boolean>}
+ */
   let namespaceValues = Object.create(null);
 
   const readFromStorage = () => {

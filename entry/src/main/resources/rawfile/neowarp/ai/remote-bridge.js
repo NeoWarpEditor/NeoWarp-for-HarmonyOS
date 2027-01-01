@@ -3,9 +3,9 @@
  *
  * 手机扫码后加载的就是桌面那份 ai-assistant.html 本体，因此两端 UI 完全一致。
  * 这份脚本在主脚本之前执行，负责把页面期望的运行环境补齐：
- *   1. 顶起 window.AIAssistantPreload 的替身（远程端没有 Electron preload）；
- *   2. 用 SSE 接收桌面推送的会话状态，用 POST 把操作回投桌面执行；
- *   3. 注入远程端才需要的适配样式（安全区、隐藏本机专属入口）。
+ * 1. 顶起 window.AIAssistantPreload 的替身（远程端没有 Electron preload）；
+ * 2. 用 SSE 接收桌面推送的会话状态，用 POST 把操作回投桌面执行；
+ * 3. 注入远程端才需要的适配样式（安全区、隐藏本机专属入口）。
  *
  * 首屏快照由服务端直接内联成 window.__NEOWARP_REMOTE_BOOT__，主脚本同步初始化
  * 时即可拿到完整会话，不会先闪一帧空界面。
@@ -67,9 +67,9 @@
   /* ── 事件流：桌面 → 手机 ── */
 
   /**
-   * 桌面推来的事件名。注意不能包含 'error'：EventSource 自身的连接错误也叫
-   * error，注册同名监听会让每次掉线都误报一条业务错误。桌面统一用 toast。
-   */
+ * 桌面推来的事件名。注意不能包含 'error'：EventSource 自身的连接错误也叫
+ * error，注册同名监听会让每次掉线都误报一条业务错误。桌面统一用 toast。
+ */
   var PUSH_EVENTS = ['snapshot', 'history', 'stream', 'toast', 'clients', 'bye'];
 
   function connect () {

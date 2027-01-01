@@ -336,8 +336,8 @@
             box-shadow: var(--shadow);
             position: relative;
             /* 入场动画由脚本在条目创建时播放一次（见 createTodoItem），不写在这里：
-               条目之后在「未完成 / 已完成」之间移动、拖动排序时会被重新插入，
-               CSS 动画每次插入都会重播 */
+ 条目之后在「未完成 / 已完成」之间移动、拖动排序时会被重新插入，
+ CSS 动画每次插入都会重播 */
         }
         .todo-item:hover {
             box-shadow: var(--shadow-lg);
@@ -949,10 +949,10 @@
         }
 
         /**
-         * @param {string} msg
-         * @param {{label: string, run: Function}} [action] 提示条上可选的操作按钮（如「撤销」）。
-         *     新提示会顶替上一条，上一条里还没执行的操作随之作废。
-         */
+ * @param {string} msg
+ * @param {{label: string, run: Function}} [action] 提示条上可选的操作按钮（如「撤销」）。
+ * 新提示会顶替上一条，上一条里还没执行的操作随之作废。
+ */
         function showToast(msg, action) {
             if (toastTimer) clearTimeout(toastTimer);
             pendingUndo = null;
@@ -1313,11 +1313,11 @@
         }
 
         /**
-         * 保存编辑。失焦和回车都会走到这里；已经提交或取消过就不再处理——
-         * 例如按 Esc 取消后输入框被移除，随之而来的失焦事件不能把内容又存回去。
-         * @param {string} id
-         * @param {boolean} returnFocus 保存后把焦点交还给添加框（键盘操作时不中断输入）
-         */
+ * 保存编辑。失焦和回车都会走到这里；已经提交或取消过就不再处理——
+ * 例如按 Esc 取消后输入框被移除，随之而来的失焦事件不能把内容又存回去。
+ * @param {string} id
+ * @param {boolean} returnFocus 保存后把焦点交还给添加框（键盘操作时不中断输入）
+ */
         function commitEdit(id, returnFocus) {
             if (editingId !== id) return;
 

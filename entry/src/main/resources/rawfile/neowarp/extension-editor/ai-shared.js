@@ -1,7 +1,7 @@
 /* NeoWarp 扩展编辑器 —— AI 面板共享模块
  * 同一个面板工厂同时服务两个场景：
- *  - 停靠在扩展编辑器右侧的侧栏（extension-editor.html）
- *  - 弹出的独立 AI 窗口（ai-panel.html）
+ * - 停靠在扩展编辑器右侧的侧栏（extension-editor.html）
+ * - 弹出的独立 AI 窗口（ai-panel.html）
  * 调用方通过 options 注入差异点：取代码、插入代码、设置读写、状态变化上报。
  */
 (function () {
@@ -593,6 +593,7 @@
       models: [
         {id: 'kimi-k3.1-pro', name: 'Kimi K3.1 Pro'},
         {id: 'kimi-k3.1-pro-highspeed', name: 'Kimi K3.1 Pro Highspeed'},
+        {id: 'kimi-k3.2-flash', name: 'Kimi K3.2 Flash'},
         {id: 'kimi-k3', name: 'Kimi K3'}
       ],
       defaultModel: 'kimi-k3.1-pro'
@@ -634,11 +635,11 @@
       apiFormat: 'anthropic',
       models: [
         {id: 'claude-fable-5-2', name: 'Claude Fable 5.2'},
-        {id: 'claude-opus-5-5', name: 'Claude Opus 5.5'},
-        {id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5'},
+        {id: 'claude-opus-5-6', name: 'Claude Opus 5.6'},
+        {id: 'claude-sonnet-5-6', name: 'Claude Sonnet 5.6'},
         {id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5'}
       ],
-      defaultModel: 'claude-sonnet-5-5'
+      defaultModel: 'claude-sonnet-5-6'
     },
     // Ollama 本地推理（/api/chat）
     ollama: {
@@ -666,21 +667,21 @@
   };
 
   /**
-   * 创建 AI 面板。
-   * @param {object} options
-   * @param {'zh'|'en'} options.lang
-   * @param {() => (Promise<{name: string, content: string}|null>|{name: string, content: string}|null)} options.getCode
-   * @param {(code: string) => void} options.insertCode
-   * @param {(code: string) => void} [options.replaceCode] 用代码替换编辑器整个文件内容（带二次确认）
-   * @param {(edit: {action: string, code?: string, find?: string, with?: string}) => boolean|Promise<boolean>} [options.applyEdit]
-   *   应用 AI 编辑指令（replace / insert / patch）；缺省时回退到 replaceCode / insertCode
-   * @param {{getSettings: () => Promise<object>, saveSettings: (s: object) => Promise<any>, onChanged: (cb: (s: object) => void) => void}} [options.legacySettingsApi] 已废弃
-   * @param {{getConfigs: () => Promise<{configs: Array, activeId: string|null}>, saveActive: (activeId: string, configs: Array) => Promise<any>, onChanged: (cb: (payload: object) => void) => void, openSettings: (section?: string) => void}} options.settingsApi
-   *   统一模型配置存储的访问口（AI 助手 / SOLO / 桌面设置共用同一份）
-   * @param {(state: {chatHistory: Array}) => void} [options.onStateChanged]
-   * @param {() => Promise<string>} [options.getProxyToken] tw-ai-proxy 转发协议的
-   *   能力令牌（主进程按窗口来源签发）；缺省走 ExtensionEditorPreload
-   */
+ * 创建 AI 面板。
+ * @param {object} options
+ * @param {'zh'|'en'} options.lang
+ * @param {() => (Promise<{name: string, content: string}|null>|{name: string, content: string}|null)} options.getCode
+ * @param {(code: string) => void} options.insertCode
+ * @param {(code: string) => void} [options.replaceCode] 用代码替换编辑器整个文件内容（带二次确认）
+ * @param {(edit: {action: string, code?: string, find?: string, with?: string}) => boolean|Promise<boolean>} [options.applyEdit]
+ * 应用 AI 编辑指令（replace / insert / patch）；缺省时回退到 replaceCode / insertCode
+ * @param {{getSettings: () => Promise<object>, saveSettings: (s: object) => Promise<any>, onChanged: (cb: (s: object) => void) => void}} [options.legacySettingsApi] 已废弃
+ * @param {{getConfigs: () => Promise<{configs: Array, activeId: string|null}>, saveActive: (activeId: string, configs: Array) => Promise<any>, onChanged: (cb: (payload: object) => void) => void, openSettings: (section?: string) => void}} options.settingsApi
+ * 统一模型配置存储的访问口（AI 助手 / SOLO / 桌面设置共用同一份）
+ * @param {(state: {chatHistory: Array}) => void} [options.onStateChanged]
+ * @param {() => Promise<string>} [options.getProxyToken] tw-ai-proxy 转发协议的
+ * 能力令牌（主进程按窗口来源签发）；缺省走 ExtensionEditorPreload
+ */
   function createNeoWarpAiPanel (options) {
     var strings = STRINGS[options.lang] || STRINGS.en;
     var lang = options.lang === 'zh' ? 'zh' : 'en';
@@ -1123,13 +1124,13 @@
     }
 
     /**
-     * 端点规范化：补什么路径取决于 API 格式。OpenAI 兼容只补
-     * /chat/completions（绝不补 /v1），Anthropic 补 /v1/messages，
-     * Ollama 补 /api/chat；已带对应聊天路径的端点原样返回。
-     * @param {string} url
-     * @param {'openai'|'anthropic'|'ollama'} apiFormat
-     * @returns {string}
-     */
+ * 端点规范化：补什么路径取决于 API 格式。OpenAI 兼容只补
+ * /chat/completions（绝不补 /v1），Anthropic 补 /v1/messages，
+ * Ollama 补 /api/chat；已带对应聊天路径的端点原样返回。
+ * @param {string} url
+ * @param {'openai'|'anthropic'|'ollama'} apiFormat
+ * @returns {string}
+ */
     function normalizeEndpoint (url, apiFormat) {
       var u = String(url || '').trim();
       if (!u) return u;
@@ -1518,9 +1519,9 @@
     }
 
     /**
-     * 把正文里混排的 <think>…</think> 拆成思考与回答两路增量。
-     * 标签可能跨多个流分片，因此保留「可能是半个标签」的尾巴到下一次。
-     */
+ * 把正文里混排的 <think>…</think> 拆成思考与回答两路增量。
+ * 标签可能跨多个流分片，因此保留「可能是半个标签」的尾巴到下一次。
+ */
     function createInlineThinkParser (onText, onReasoning) {
       var buffer = '';
       var inThink = false;
@@ -1575,15 +1576,15 @@
     }
 
     /**
-     * 读取流式响应，按格式取出正文与思考增量。
-     * - OpenAI 兼容：SSE，choices[0].delta.content / reasoning_content
-     * - Anthropic：SSE，content_block_delta 的 text_delta / thinking_delta
-     * - Ollama：NDJSON，message.content / message.thinking
-     * @param {ReadableStreamDefaultReader} reader
-     * @param {'openai'|'anthropic'|'ollama'} apiFormat
-     * @param {(delta: string) => void} onDelta
-     * @param {(delta: string) => void} onReasoning
-     */
+ * 读取流式响应，按格式取出正文与思考增量。
+ * - OpenAI 兼容：SSE，choices[0].delta.content / reasoning_content
+ * - Anthropic：SSE，content_block_delta 的 text_delta / thinking_delta
+ * - Ollama：NDJSON，message.content / message.thinking
+ * @param {ReadableStreamDefaultReader} reader
+ * @param {'openai'|'anthropic'|'ollama'} apiFormat
+ * @param {(delta: string) => void} onDelta
+ * @param {(delta: string) => void} onReasoning
+ */
     function readChatStream (reader, apiFormat, onDelta, onReasoning) {
       var decoder = new TextDecoder();
       var buffer = '';

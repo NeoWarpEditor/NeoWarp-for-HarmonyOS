@@ -30,8 +30,8 @@
     // To prevent a issue in the skin loading we will override the onload event ourself.
     const _onload = svgSkin._svgImage.onload;
     svgSkin._svgImage.onload = /**
-     * @this {RenderWebGL.SVGSkin}
-     */ function (ev) {
+ * @this {RenderWebGL.SVGSkin}
+ */ function (ev) {
       // Reimplement the begining logic of SVGSkin to fix a loading error.
       if (!this._size) throw "_size race";
       if (this._size[0] === 0 || this._size[1] === 0) {
@@ -64,9 +64,9 @@
   };
 
   /**
-   * @param {RenderWebGL.SVGSkin} svgSkin
-   * @returns {Promise<boolean>}
-   */
+ * @param {RenderWebGL.SVGSkin} svgSkin
+ * @returns {Promise<boolean>}
+ */
   const svgSkinFinishedLoading = (svgSkin) =>
     new Promise((resolve) => {
       if (svgSkin._svgImageLoaded) {

@@ -1,12 +1,13 @@
 /**
+*
  * CollabPolicy —— 协作协议 v3 的工程载荷解码与语义权限判定
  *
  * 与桌面版 src-main/collaboration-project-payload.js / collaboration-project-policy.js
  * 等价：
- *   - 载荷三形态：sb3 整包（严格 base64 + zip 解析）、json 快照、裸工程 JSON 对象
- *   - sb3 zip：必须恰好一个 project.json，stored(0) 或 deflate(8)，解压后 ≤ 32MB，拒绝 zip64
- *   - 语义 diff：deleteSprite / addExtension / deleteExtension / changeExtensionURL
- *   - stableStringify 采用显式栈迭代，避免深嵌套 JSON 栈溢出
+ * - 载荷三形态：sb3 整包（严格 base64 + zip 解析）、json 快照、裸工程 JSON 对象
+ * - sb3 zip：必须恰好一个 project.json，stored(0) 或 deflate(8)，解压后 ≤ 32MB，拒绝 zip64
+ * - 语义 diff：deleteSprite / addExtension / deleteExtension / changeExtensionURL
+ * - stableStringify 采用显式栈迭代，避免深嵌套 JSON 栈溢出
  */
 import { textDecode } from './CollabWire';
 import { base64DecodeStrict } from './CollabCrypto';

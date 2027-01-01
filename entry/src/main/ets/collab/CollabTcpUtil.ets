@@ -1,11 +1,12 @@
 /**
+*
  * CollabTcpUtil —— 按华为 Network Kit 官方文档封装的 TCP 发送与 socket 参数工具
  *
  * 官方文档依据（@ohos.net.socket）：
- *  - TCPSendOptions.data 类型为 string | ArrayBuffer（不接受 Uint8Array，传入会在真机报 401 Parameter error）
- *  - TCPExtraOptions（继承 ExtraOptionsBase）：默认 TCPNoDelay=false、sendBufferSize/receiveBufferSize=8192，
- *    且必须在 connect 或 listen 成功后调用 setExtraOptions
- *  - 同一 socket 并发调用 send 底层多线程异步执行，需应用侧串行化以保证 WebSocket 帧边界字节序
+ * - TCPSendOptions.data 类型为 string | ArrayBuffer（不接受 Uint8Array，传入会在真机报 401 Parameter error）
+ * - TCPExtraOptions（继承 ExtraOptionsBase）：默认 TCPNoDelay=false、sendBufferSize/receiveBufferSize=8192，
+ * 且必须在 connect 或 listen 成功后调用 setExtraOptions
+ * - 同一 socket 并发调用 send 底层多线程异步执行，需应用侧串行化以保证 WebSocket 帧边界字节序
  */
 import { socket } from '@kit.NetworkKit';
 

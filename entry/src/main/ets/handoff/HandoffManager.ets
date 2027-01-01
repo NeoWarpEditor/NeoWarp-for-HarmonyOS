@@ -1,13 +1,14 @@
 /**
+*
  * HandoffManager —— 接续功能门面（单例）
  *
  * 三端融合的接续会话管理：
- *   - 服务器角色（桌面能力）：本机开局域网 HTTP 服务器，展示二维码，
- *     接收其他设备的 sb3/js（receive）或提供本机项目下载（send）
- *   - 扫码客户端角色（手机能力，对标 NeoWarp for Android）：ScanKit 扫码 →
- *     上传本机文件 / 下载对方项目
- *   - 原生确认框：接收与下载必须用户明确同意（协议安全模型）
- *   - 接收完成自动用编辑器打开（pendingOpen + handoff-files 虚拟路径）
+ * - 服务器角色（桌面能力）：本机开局域网 HTTP 服务器，展示二维码，
+ * 接收其他设备的 sb3/js（receive）或提供本机项目下载（send）
+ * - 扫码客户端角色（手机能力，对标 NeoWarp for Android）：ScanKit 扫码 →
+ * 上传本机文件 / 下载对方项目
+ * - 原生确认框：接收与下载必须用户明确同意（协议安全模型）
+ * - 接收完成自动用编辑器打开（pendingOpen + handoff-files 虚拟路径）
  */
 
 import { common } from '@kit.AbilityKit';
@@ -65,7 +66,7 @@ export class HandoffManager {
   private activeUiContext: UIContext | null = null;
   private server: HandoffServer | null = null;
   private client: HandoffClient | null = null;
-  private appVersion: string = '0.0.5';
+  private appVersion: string = '1.0.0';
   private pendingOpen: PendingOpenState | null = null;
   private startedAt: number = 0;
   private handoffOpenSeq: number = 0;
@@ -99,12 +100,13 @@ export class HandoffManager {
     this.activeUiContext = this.uiContext;
   }
 
-  /**
-   * 【0.0.5】鸿蒙文件管理器“使用 NeoWarp 打开”入口。
-   * 系统按 module.json5 + utd.json5 拉起 EntryAbility 并给出文件 URI；
-   * 这里把 URI 授权文件复制进沙箱 handoff 目录，再复用接收历史/接续的
-   * 自动打开链路（sb3 → Scratch 编辑器，js → 扩展编辑器）。
-   */
+/**
+  *
+ * 鸿蒙文件管理器“使用 NeoWarp 打开”入口。
+ * 系统按 module.json5 + utd.json5 拉起 EntryAbility 并给出文件 URI；
+ * 这里把 URI 授权文件复制进沙箱 handoff 目录，再复用接收历史/接续的
+ * 自动打开链路（sb3 → Scratch 编辑器，js → 扩展编辑器）。
+ */
   importExternalFile(uri: string): string {
     if (uri.length === 0) return '文件地址为空';
     // URI 末段即文件名；只取纯文件名，防目录穿越
@@ -169,14 +171,15 @@ export class HandoffManager {
     return `${this.context.filesDir}/${HANDOFF_DIR}`;
   }
 
-  /**
-   * 【0.0.11 修复接收历史点击仍新建项目】
-   * 接续打开编辑器必须用唯一递增 key，而不是固定 'editor-handoff'。
-   * SubWindowManager.openAsPage 对「已打开」的 key 会直接 return 不重新加载，
-   * 固定 key 会导致：接收历史点击第二个文件 / 二次接收时命中旧页面，
-   * __NW_HANDOFF_OPEN 不重新注入、pending DB 不被重写 → 仍显示旧项目（新项目）。
-   * 唯一 key 强制每次新建页面，保证注入与 fetch 重跑。
-   */
+/**
+  *
+ * 修复接收历史点击仍新建项目
+ * 接续打开编辑器必须用唯一递增 key，而不是固定 'editor-handoff'。
+ * SubWindowManager.openAsPage 对「已打开」的 key 会直接 return 不重新加载，
+ * 固定 key 会导致：接收历史点击第二个文件 / 二次接收时命中旧页面，
+ * __NW_HANDOFF_OPEN 不重新注入、pending DB 不被重写 → 仍显示旧项目（新项目）。
+ * 唯一 key 强制每次新建页面，保证注入与 fetch 重跑。
+ */
   private nextHandoffKey(base: string): string {
     this.handoffOpenSeq += 1;
     return `${base}-${this.handoffOpenSeq}`;
@@ -331,7 +334,7 @@ export class HandoffManager {
   /** 会话临期自动刷新（10 分钟 TTL，9 分钟时主动换新令牌）；未运行时不启动 */
   maybeRefreshSession(): void {
     if (this.server === null) return;
-    // 【修复：大文件传到一半不要重建会话】重建会 stopSession 销毁服务器并删除
+    // 修复：大文件传到一半不要重建会话重建会 stopSession 销毁服务器并删除
     // 已接收的 .part 临时文件，手机端被迫从头/旧断点重传。传输期间一律跳过刷新。
     if (this.server.hasActiveTransfer()) return;
     if (Date.now() - this.startedAt > SESSION_TOKEN_TTL_REFRESH) {
@@ -359,16 +362,17 @@ export class HandoffManager {
 
   // ── 原生确认框 ──────────────────────────────────────────────────────────
 
-  /**
-   * 【0.0.17】统一对话框入口。
-   * 华为开发者文档（Fixed-Style Dialog Box / UIContext）明确：
-   *   showDialog 必须先通过 UIContext.getPromptAction() 拿到 PromptAction 对象再调用；
-   *   全局 promptAction.showDialog 在「非 UI 页面或异步回调（如 WebView javaScriptProxy
-   *   回调）」中无法追踪 UIContext，调用会失败。
-   * 接续是从 Web 桥回调链发起的，正是上述场景——这就是为什么 Scratch 编辑器里点
-   * 「接续」毫无反应（原生弹窗静默失败、结果被 catch 吞掉）。
-   * 这里优先用 attach 时保存的 UIContext，失败再回退全局 API（兼容不同 SDK 行为）。
-   */
+/**
+  *
+ * 统一对话框入口。
+ * 华为开发者文档（Fixed-Style Dialog Box / UIContext）明确：
+ * showDialog 必须先通过 UIContext.getPromptAction 拿到 PromptAction 对象再调用；
+ * 全局 promptAction.showDialog 在「非 UI 页面或异步回调（如 WebView javaScriptProxy
+ * 回调）」中无法追踪 UIContext，调用会失败。
+ * 接续是从 Web 桥回调链发起的，正是上述场景——这就是为什么 Scratch 编辑器里点
+ * 「接续」毫无反应（原生弹窗静默失败、结果被 catch 吞掉）。
+ * 这里优先用 attach 时保存的 UIContext，失败再回退全局 API（兼容不同 SDK 行为）。
+ */
   private showNativeDialog(options: promptAction.ShowDialogOptions): Promise<promptAction.ShowDialogSuccessResponse> {
     // 优先当前可见页面（Scratch 编辑器是独立窗口/独立 router 页面），
     // 再退回 attach 时保存的主窗口 UIContext，最后才是全局 API。
@@ -417,13 +421,14 @@ export class HandoffManager {
     });
   }
 
-  /**
-   * 【0.0.15】编辑器「接续」原生方向选择（绕开 Web 弹窗在 Scratch 编辑器被遮挡的问题）。
-   * 弹三按钮：发送到电脑 / 发送到手机 / 取消。
-   *   - 发送到电脑：本机扫码对方 receive 二维码，上传当前项目（scanAndSend）
-   *   - 发送到手机：本机开 send 服务出二维码，对方扫码下载（startSession('send') + openHost）
-   * 返回 JSON：{ success, cancelled, mode, error }
-   */
+/**
+  *
+ * 编辑器「接续」原生方向选择（绕开 Web 弹窗在 Scratch 编辑器被遮挡的问题）。
+ * 弹三按钮：发送到电脑 / 发送到手机 / 取消。
+ * - 发送到电脑：本机扫码对方 receive 二维码，上传当前项目（scanAndSend）
+ * - 发送到手机：本机开 send 服务出二维码，对方扫码下载（startSession('send') + openHost）
+ * 返回 JSON：{ success, cancelled, mode, error }
+ */
   async editorHandoff(): Promise<Record<string, Object>> {
     const result: Record<string, Object> = {
       'success': false, 'cancelled': false, 'mode': '', 'error': ''
@@ -465,7 +470,7 @@ export class HandoffManager {
       return result;
     }
     if (this.openHost !== null) {
-      // 【0.0.17】发送到手机只展示一个二维码窗口（扫码下载当前项目），
+      // 发送到手机只展示一个二维码窗口（扫码下载当前项目），
       // 不再打开完整的接续页面（发/收标签、接收历史等）。窗口内可复制地址或结束发送。
       this.openHost('handoff-qr', '扫码接续', 'handoff/handoff-qr.html', 460, 560);
     }
@@ -552,7 +557,7 @@ export class HandoffManager {
       'type': 'opened', 'fileName': fileName, 'kind': kind
     } as Record<string, Object>));
     // 自动用对应编辑器打开：js 扩展 → 扩展编辑器；sb3 项目 → Scratch 编辑器（pending 机制）。
-    // 【0.0.13 修复】扩展此前只弹 toast 不打开，现与 sb3 同等待遇，接收后直接打开。
+    // 修复扩展此前只弹 toast 不打开，现与 sb3 同等待遇，接收后直接打开。
     if (kind === KIND_EXTENSION) {
       const err: string = this.openExtensionEditor(filePath, fileName);
       if (err.length > 0) {
@@ -569,13 +574,14 @@ export class HandoffManager {
 
   openHost: ((key: string, title: string, url: string, w: number, h: number) => void) | null = null;
 
-  /**
-   * 用扩展编辑器打开一个已落盘的 .js 文件。
-   * 扩展编辑器经 ?file=<urlencoded JSON> 接收初始文件；用原生读沙箱内容，
-   * 避免浏览器跨源读取 handoff-files 的不确定性。
-   * 返回 '' 表示成功打开，否则返回错误信息。
-   * 接收完成自动打开、扫码接收、接收历史点击三处共用，确保 js 与 sb3 同等待遇。
-   */
+/**
+  *
+ * 用扩展编辑器打开一个已落盘的 .js 文件。
+ * 扩展编辑器经 ?file=<urlencoded JSON> 接收初始文件；用原生读沙箱内容，
+ * 避免浏览器跨源读取 handoff-files 的不确定性。
+ * 返回 '' 表示成功打开，否则返回错误信息。
+ * 接收完成自动打开、扫码接收、接收历史点击三处共用，确保 js 与 sb3 同等待遇。
+ */
   private openExtensionEditor(filePath: string, name: string): string {
     let code: string = '';
     try {
@@ -597,11 +603,12 @@ export class HandoffManager {
     return '';
   }
 
-  /**
-   * 从「接收历史」点击已接收文件：在对应编辑器中打开。
-   * sb3 → Scratch 编辑器（经 pendingOpen + handoff-files 虚拟路径加载）；
-   * js  → 扩展编辑器（经其自身的 openFile 流程）。
-   */
+/**
+  *
+ * 从「接收历史」点击已接收文件：在对应编辑器中打开。
+ * sb3 → Scratch 编辑器（经 pendingOpen + handoff-files 虚拟路径加载）；
+ * js → 扩展编辑器（经其自身的 openFile 流程）。
+ */
   openReceived(name: string, kind: string): string {
     if (name.length === 0) return '文件名不能为空';
     // 只允许简单文件名，防路径穿越
@@ -611,7 +618,7 @@ export class HandoffManager {
     const filePath: string = `${this.saveDir()}/${name}`;
     try {
       if (!fs.accessSync(filePath)) return '文件不存在或已被清理';
-      // 0.0.7：拒绝打开 0B 空文件（早期传输中断的残留），避免空 zip 触发
+      //：拒绝打开 0B 空文件（早期传输中断的残留），避免空 zip 触发
       // "Unexpected end of JSON input"。这类垃圾应在接续页被过滤/删除。
       if (fs.statSync(filePath).size <= 0) return '文件为空或损坏，请删除后重新接收';
     } catch (_e) {
@@ -651,7 +658,7 @@ export class HandoffManager {
       for (const name of names) {
         if (name.endsWith('.part')) continue;
         const stat = fs.statSync(`${this.saveDir()}/${name}`);
-        // 0.0.7：跳过 0B 空文件（传输中断残留），它们打开只会报 JSON 解析错误。
+        //：跳过 0B 空文件（传输中断残留），它们打开只会报 JSON 解析错误。
         if (stat.size <= 0) continue;
         const item: Record<string, Object> = {
           'name': name,
@@ -840,7 +847,7 @@ export class HandoffManager {
         this.openHost(this.nextHandoffKey('editor-handoff'), 'NeoWarp', 'gui/gui.html', 1280, 800);
       }
     } else if (result.kind === KIND_EXTENSION) {
-      // 【0.0.13 修复】扫码接收 js 扩展后自动打开扩展编辑器，与 sb3 同等待遇。
+      // 修复扫码接收 js 扩展后自动打开扩展编辑器，与 sb3 同等待遇。
       const err: string = this.openExtensionEditor(result.filePath, result.fileName);
       if (err.length > 0) {
         WindowBus.get().broadcast(

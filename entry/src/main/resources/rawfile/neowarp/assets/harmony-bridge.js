@@ -4,12 +4,12 @@
  * 加载顺序：nw-core.js → shims/*.js → harmony-bridge.js（必须最后）
  *
  * 职责：
- *  1) 把 ArkTS 原生能力注册进既有 NW.host 服务总线（30-host.js），shim 零改动；
- *  2) polyfill File System Access API → ArkTS 文件桥；
- *  3) 禁用 Service Worker 与外部网络请求（离线强保证的渲染层兜底）；
- *  4) 把页内 iframe 浮层窗口 / window.open 新标签页统一替换为 OS 级真实子窗口，
- *     等价 Windows 版 src-main/windows/*.js 的独立 BrowserWindow；
- *  5) 用原生总线镜像 BroadcastChannel，保证各真实窗口之间的 RPC 联动。
+ * 1) 把 ArkTS 原生能力注册进既有 NW.host 服务总线（30-host.js），shim 零改动；
+ * 2) polyfill File System Access API → ArkTS 文件桥；
+ * 3) 禁用 Service Worker 与外部网络请求（离线强保证的渲染层兜底）；
+ * 4) 把页内 iframe 浮层窗口 / window.open 新标签页统一替换为 OS 级真实子窗口，
+ * 等价 Windows 版 src-main/windows/*.js 的独立 BrowserWindow；
+ * 5) 用原生总线镜像 BroadcastChannel，保证各真实窗口之间的 RPC 联动。
  *
  * 注意：此处不新增任何界面元素，全部可见内容仍由 Web 站点渲染。
  * ========================================================================== */
@@ -26,13 +26,13 @@
   var OFFLINE_MESSAGE = '[NeoWarp HarmonyOS] 离线模式：网络请求已被阻止';
 
   /* ==========================================================================
-   * 嵌入弹窗模式（协作等页内 iframe 浮窗，参考 NeoWarp for Android 的 __nwEmbedPop）
-   *
-   * 父页面是当前真实窗口（主页/编辑器），native bridge 只挂在顶层页面上；
-   * iframe 内不再直接调用 HarmonyNative，而是把 invoke 请求 postMessage 给父页面
-   * 代发，父页面把原生事件（collab.*）转发回来。collaboration.html 与 shim
-   * 无需改动即可在弹窗内完整运行。
-   * ========================================================================== */
+ * 嵌入弹窗模式（协作等页内 iframe 浮窗，参考 NeoWarp for Android 的 __nwEmbedPop）
+ *
+ * 父页面是当前真实窗口（主页/编辑器），native bridge 只挂在顶层页面上；
+ * iframe 内不再直接调用 HarmonyNative，而是把 invoke 请求 postMessage 给父页面
+ * 代发，父页面把原生事件（collab.*）转发回来。collaboration.html 与 shim
+ * 无需改动即可在弹窗内完整运行。
+ * ========================================================================== */
   var __nwEmbedHost = null;
   try {
     if (global.parent && global.parent !== global && global.parent.__nwEmbedHost) {
@@ -94,23 +94,23 @@
   }
 
   /* javaScriptProxy 注入存在时序差：脚本执行时 HarmonyNative 可能尚未挂到 window。
-     旧实现此刻直接 return，导致 global.open / NW.openRoute 的「真实子窗口」覆盖
-     未安装，openRoute 退回 location.href 整页跳转（主页点 SOLO 变成当前页）。
-     这里改为动态获取 + 延迟重试，保证窗口覆盖永远先装上。 */
+ 旧实现此刻直接 return，导致 global.open / NW.openRoute 的「真实子窗口」覆盖
+ 未安装，openRoute 退回 location.href 整页跳转（主页点 SOLO 变成当前页）。
+ 这里改为动态获取 + 延迟重试，保证窗口覆盖永远先装上。 */
   function getNative () {
     return global.HarmonyNative && typeof global.HarmonyNative.invoke === 'function'
       ? global.HarmonyNative : null;
   }
 
   /* ------------------------------- 调用封装 ------------------------------- */
-  /* 【根因修复 · 双通道返回】
-     华为开发者文档：javaScriptProxy 的 asyncMethodList 方法「无法获取返回值」，
-     JS 侧 .then() 拿到的常是 0 而非 ArkTS return 的 JSON —— 这正是真机
-     接续/协作/任务管理器「[0] 原生服务暂不可用」的根因（编辑器 CPU/RAM 走
-     runJavaScript 事件推送所以正常）。
-     解决：每次调用带 requestId，原生处理完用 runJavaScript 调
-     window.__nwBridgeResolve(requestId, json) 把结果推回；这里按 id 配对 Promise。
-     同时保留返回值为兼容路径：谁先带合法 envelope 到达谁生效，另一路忽略。 */
+  /* 根因修复 · 双通道返回
+ 华为开发者文档：javaScriptProxy 的 asyncMethodList 方法「无法获取返回值」，
+ JS 侧 .then() 拿到的常是 0 而非 ArkTS return 的 JSON —— 这正是真机
+ 接续/协作/任务管理器「[0] 原生服务暂不可用」的根因（编辑器 CPU/RAM 走
+ runJavaScript 事件推送所以正常）。
+ 解决：每次调用带 requestId，原生处理完用 runJavaScript 调
+ window.__nwBridgeResolve(requestId, json) 把结果推回；这里按 id 配对 Promise。
+ 同时保留返回值为兼容路径：谁先带合法 envelope 到达谁生效，另一路忽略。 */
   var bridgeSeq = 0;
   var bridgePending = Object.create(null); // requestId -> { resolve, reject, timer, settled }
 
@@ -172,7 +172,7 @@
   }
 
   /* 等待 native 就绪再真正调用：最多约 2 秒（100 × 20ms）。
-     窗口打开等 UI 操作因此不会因注入时序丢失。 */
+ 窗口打开等 UI 操作因此不会因注入时序丢失。 */
   function invoke (ns, method, args) {
     var payload = JSON.stringify(args || {});
     return new Promise(function (resolve, reject) {
@@ -195,11 +195,11 @@
   // 30-host.js 的 register 用 Object.assign 合并同命名空间，因此这里只覆盖
   // 需要原生能力的方法，其余（主题/设置/AI 配置等）保留网页版实现。
   if (host && typeof host.register === 'function') {
-    /* 【根因修复】editor 服务只应由真正的编辑器窗口（gui.html，含 EditorPreload）注册。
-       旧实现每个子窗口（项目分析/AI/任务管理器…）都 register('editor') 并 announce，
-       导致 remoteServices['editor'] 被最后开的窗口覆盖；项目分析 rpc.call('editor',
-       'getProjectCode') 被路由到没有该方法的窗口 → 立即报错 →「无法获取项目数据」。
-       任务管理器改走 nativeCall 直连原生，不再依赖这里的 editor 服务。 */
+    /* 根因修复editor 服务只应由真正的编辑器窗口（gui.html，含 EditorPreload）注册。
+ 旧实现每个子窗口（项目分析/AI/任务管理器…）都 register('editor') 并 announce，
+ 导致 remoteServices['editor'] 被最后开的窗口覆盖；项目分析 rpc.call('editor',
+ 'getProjectCode') 被路由到没有该方法的窗口 → 立即报错 →「无法获取项目数据」。
+ 任务管理器改走 nativeCall 直连原生，不再依赖这里的 editor 服务。 */
     var isEditorWindow = !!(global.EditorPreload &&
       typeof global.EditorPreload.getInitialFile === 'function' &&
       typeof global.EditorPreload.setChanged === 'function');
@@ -307,7 +307,7 @@
       sendProject: function (o) { return invoke('collab', 'sendProject', o); }
     });
 
-    // AI 工作流文档与对话导出（同步上游 2.5.0 的 AI 设置页）
+    // AI 工作流文档与对话导出（同步上游 的 AI 设置页）
     host.register('ai', {
       pickWorkflowDocsDir: function () { return invoke('ai', 'pickWorkflowDocsDir', {}); },
       saveWorkflowDoc: function (o) { return invoke('ai', 'saveWorkflowDoc', o || {}); },
@@ -315,20 +315,20 @@
       getWorkflowSettings: function () { return invoke('ai', 'getWorkflowSettings', {}); },
       saveWorkflowSettings: function (o) { return invoke('ai', 'saveWorkflowSettings', o || {}); },
       /* AI 模型配置：直连原生 preferences 共享存储。
-         各子页面是独立 ArkWeb，localStorage 不互通，跨窗口 RPC discover 又有
-         时序竞态，导致「设置里配好模型、AI 里列表为空」。改为像 theme 一样
-         读同一份原生存储，彻底消除窗口隔离与时序问题。 */
+ 各子页面是独立 ArkWeb，localStorage 不互通，跨窗口 RPC discover 又有
+ 时序竞态，导致「设置里配好模型、AI 里列表为空」。改为像 theme 一样
+ 读同一份原生存储，彻底消除窗口隔离与时序问题。 */
       getModelConfigs: function () { return invoke('ai', 'getModelConfigs', {}); },
       saveModelConfigs: function (o) { return invoke('ai', 'saveModelConfigs', o || {}); }
     });
 
     /* 把 desktop 命名空间的 AI 模型配置调用改道到直连原生。
-       注意：NW.host 只有 register/has/emit 等有限方法，host.ai 并不存在，
-       所以必须直接调用本 IIFE 内的 invoke('ai', ...)，而不是 host.ai.*。
-       这样就地覆盖 rpc.call，所有 shim（AI 助手 / 设置页 / 扩展编辑器）零改动。
-       其余 desktop.* 方法保持原样走跨窗口 RPC。 */
+ 注意：NW.host 只有 register/has/emit 等有限方法，host.ai 并不存在，
+ 所以必须直接调用本 IIFE 内的 invoke('ai', ...)，而不是 host.ai.*。
+ 这样就地覆盖 rpc.call，所有 shim（AI 助手 / 设置页 / 扩展编辑器）零改动。
+ 其余 desktop.* 方法保持原样走跨窗口 RPC。 */
     /* 扩散模型（生图模型）配置规范化：上游在桌面主进程 ai-model-configs.js 做；
-       鸿蒙没有主进程 JS 层，这里在改道层统一规范化后再落原生存储。 */
+ 鸿蒙没有主进程 JS 层，这里在改道层统一规范化后再落原生存储。 */
     var IMAGE_CONFIG_FIELDS = [
       'id', 'name', 'provider', 'model', 'apiKey', 'apiFormat',
       'customEndpoint', 'customModelId', 'enabled'
@@ -415,6 +415,83 @@
     return e;
   }
 
+  /* ── SOLO 工程持久化（sb3 base64 分块写应用资产目录）──
+     重启后内存 sb3Cache 清空是「工程文件已失效，请重新选择工程」的根因；
+     sb3 按 1MB 原始字节分块存 assets/solo/ 分片文件，最后写 meta 作为完成
+     标记（半写状态不会被读取）。每块 b64 后约 1.33MB，低于桥 2MB 参数硬限。 */
+  function soloPersistKey (name) {
+    var clean = String(name || 'project').replace(/[\\/]/g, '_').slice(0, 80);
+    return 'solo/sb3-' + encodeURIComponent(clean);
+  }
+
+  function strToB64 (text) {
+    return bytesToBase64(new TextEncoder().encode(String(text)));
+  }
+
+  function b64ToStr (b64) {
+    try { return new TextDecoder().decode(base64ToBytes(b64)); } catch (e) { return ''; }
+  }
+
+  // 串行互斥队列：并发持久化共享原子写的 .tmp 文件会互相覆盖，串行后绝不错位
+  var soloPersistChain = Promise.resolve();
+
+  function writeSoloPersistInternal (name, b64) {
+    var key = soloPersistKey(name);
+    var CHUNK = 1000000;
+    var total = Math.ceil(b64.length / CHUNK);
+    if (total <= 0) return Promise.resolve(false);
+    var i = 0;
+    var step = function () {
+      if (i >= total) {
+        return invoke('fs', 'writeAsset', {
+          name: key + '.meta',
+          data: strToB64(JSON.stringify({ parts: total, size: b64.length }))
+        }).then(function () { return true; }).catch(function () { return false; });
+      }
+      var piece = b64.substring(i * CHUNK, i * CHUNK + CHUNK);
+      return invoke('fs', 'writeAsset', { name: key + '.p' + i, data: piece }).then(function () {
+        i++;
+        return step();
+      }).catch(function () { return false; });
+    };
+    return step();
+  }
+
+  function persistSoloSb3 (name, b64) {
+    var run = soloPersistChain.then(function () { return writeSoloPersistInternal(name, b64); });
+    soloPersistChain = run.catch(function () { return false; });
+    return run.catch(function () { return false; });
+  }
+
+  function loadPersistedSoloSb3 (name) {
+    var key = soloPersistKey(name);
+    return invoke('fs', 'readAsset', { name: key + '.meta' }).then(function (res) {
+      var meta = null;
+      try { meta = JSON.parse(b64ToStr((res && res.data) || '')); } catch (e) { meta = null; }
+      if (!meta || !meta.parts || meta.parts <= 0 || meta.parts > 4096 || !(meta.size > 0)) return '';
+      var parts = [];
+      var i = 0;
+      var step = function () {
+        if (i >= meta.parts) {
+          var joined = parts.join('');
+          // 严格校验：拼接长度必须等于 meta.size 且开头是 zip 魔数（PK）——坏分片绝不喂给 vm.loadProject
+          if (joined.length !== meta.size) return '';
+          try {
+            var head = base64ToBytes(joined.slice(0, 64));
+            if (head[0] !== 0x50 || head[1] !== 0x4B) return '';
+          } catch (e) { return ''; }
+          return joined;
+        }
+        return invoke('fs', 'readAsset', { name: key + '.p' + i }).then(function (piece) {
+          parts.push((piece && piece.data) || '');
+          i++;
+          return step();
+        }).catch(function () { return ''; });
+      };
+      return step();
+    }).catch(function () { return ''; });
+  }
+
   function asBytes (data) {
     if (typeof data === 'string') return Promise.resolve(new TextEncoder().encode(data));
     if (data instanceof ArrayBuffer) return Promise.resolve(new Uint8Array(data));
@@ -440,12 +517,12 @@
     };
   }
 
-  /* 【0.0.49 保存链路重写】原先 makeWritable.close() 把整份 sb3 拼成一个 base64
-     字符串调 fs.saveAs：① 原生 argsJson >2MB 直接拒（payload exceeds 2MB chunk limit）；
-     ② 原生拿到 file://docs 授权 URI 后往 URI 后拼 .tmp 再 renameSync，SAF 越权必失败。
-     现改为：另存为先用 fs.pickSaveUri 弹原生保存框拿到授权 URI（取消抛 AbortError），
-     写入时按 1MB 二进制分片经桥写入原生暂存文件，close() 流式拷贝到授权 URI 并同步
-     一份沙箱副本供「接续」发送。普通保存（uri=''）直接落沙箱 projects 目录。 */
+  /* 保存链路重写原先 makeWritable.close() 把整份 sb3 拼成一个 base64
+ 字符串调 fs.saveAs：① 原生 argsJson >2MB 直接拒（payload exceeds 2MB chunk limit）；
+ ② 原生拿到 file://docs 授权 URI 后往 URI 后拼 .tmp 再 renameSync，SAF 越权必失败。
+ 现改为：另存为先用 fs.pickSaveUri 弹原生保存框拿到授权 URI（取消抛 AbortError），
+ 写入时按 1MB 二进制分片经桥写入原生暂存文件，close() 流式拷贝到授权 URI 并同步
+ 一份沙箱副本供「接续」发送。普通保存（uri=''）直接落沙箱 projects 目录。 */
   global.__nwCreateNativeWritable = function (name, uri) {
     var session = 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
     var offset = 0;
@@ -496,7 +573,7 @@
   }
 
   /* 覆盖全局 showSaveFilePicker：GUI（desktop-hoc）defaultProps 直接绑定的是
-     window.showSaveFilePicker 而非 EditorPreload.showSaveFilePicker，必须统一走这里。 */
+ window.showSaveFilePicker 而非 EditorPreload.showSaveFilePicker，必须统一走这里。 */
   global.showSaveFilePicker = function (options) {
     var suggested = options && options.suggestedName ? String(options.suggestedName) : 'project.sb3';
     return invoke('fs', 'pickSaveUri', { name: suggested }).then(function (picked) {
@@ -512,15 +589,15 @@
 
   /* ------------------- 平板端返回条：颜色跟随当页顶部 ------------------- */
   /* 页面加载与主题切换后，把视口顶部实际渲染的背景色上报给原生，
-     由原生把应用内返回条染成同一颜色，与页面视觉无缝衔接。 */
+ 由原生把应用内返回条染成同一颜色，与页面视觉无缝衔接。 */
   (function installTopColorReporter () {
     /* 顶部栏取色要点（真机反馈「全黑」的修复）：
-       1) 不能只在 y=2 单点取样——沉浸式下 y=2 常落在透明层/系统手势区，
-          向上遍历得到的 body 往往是深色底 → 返回条全黑；
-       2) 沿视口顶部多条水平线密集采样，收集所有祖先链上的实心背景色；
-       3) 排除近黑/纯黑（返回条要跟随「工具栏颜色」而不是页面底色），
-          优先取出现次数最多、且有一定亮度的颜色；
-       4) 实在没有亮色时退回 CSS 主题变量，最后才用中性灰兜底，绝不回传纯黑。 */
+ 1) 不能只在 y=2 单点取样——沉浸式下 y=2 常落在透明层/系统手势区，
+ 向上遍历得到的 body 往往是深色底 → 返回条全黑；
+ 2) 沿视口顶部多条水平线密集采样，收集所有祖先链上的实心背景色；
+ 3) 排除近黑/纯黑（返回条要跟随「工具栏颜色」而不是页面底色），
+ 优先取出现次数最多、且有一定亮度的颜色；
+ 4) 实在没有亮色时退回 CSS 主题变量，最后才用中性灰兜底，绝不回传纯黑。 */
     function parseRgb (text) {
       var m = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+))?\s*\)$/.exec(text || '');
       if (m && Number(m[4] === undefined ? 1 : m[4]) > 0.25) {
@@ -558,9 +635,9 @@
       }
     }
     /* 顶栏颜色按用户明确要求：跟随主题，深色=纯黑，浅色=纯白。
-       不再做 Web 多点采样（采样会取到工具栏中间色、半透明像素或深层节点，
-       导致平板返回条颜色错乱）。主题判定与 nw-core.js util.resolveTheme 一致：
-       先读 tw:theme 设置 → html[data-theme] → 系统 prefers-color-scheme。 */
+ 不再做 Web 多点采样（采样会取到工具栏中间色、半透明像素或深层节点，
+ 导致平板返回条颜色错乱）。主题判定与 nw-core.js util.resolveTheme 一致：
+ 先读 tw:theme 设置 → html[data-theme] → 系统 prefers-color-scheme。 */
     function isLightTheme () {
       try {
         var raw = global.localStorage ? global.localStorage.getItem('tw:theme') : null;
@@ -614,12 +691,12 @@
 
   /* ------------------- 平板端返回确认：未保存更改标记 ------------------- */
   /* 未保存状态必须来自「内容真的被改过」，不能用“点过/输入过”这类粗粒度 DOM 事件：
-     Scratch 编辑器界面几乎全是 SVG，任何点击都会触发 pointerdown；图片编辑器画布
-     平移/缩放同样触发 pointerdown —— 旧实现因此无论是否修改都弹保存确认框。
-     现在按页面提供权威信号：
-       - Scratch 编辑器：EditorPreload.setChanged（GUI 的 projectChanged 信号）；
-       - 扩展编辑器 / 图片编辑器：页面内 __NW_PAGE_HAS_UNSAVED() 读取真实脏标记；
-       - __NW_DIRTY 仅作为旧页面/兜底标记保留。保存成功由各自流程清除。 */
+ Scratch 编辑器界面几乎全是 SVG，任何点击都会触发 pointerdown；图片编辑器画布
+ 平移/缩放同样触发 pointerdown —— 旧实现因此无论是否修改都弹保存确认框。
+ 现在按页面提供权威信号：
+ - Scratch 编辑器：EditorPreload.setChanged（GUI 的 projectChanged 信号）；
+ - 扩展编辑器 / 图片编辑器：页面内 __NW_PAGE_HAS_UNSAVED() 读取真实脏标记；
+ - __NW_DIRTY 仅作为旧页面/兜底标记保留。保存成功由各自流程清除。 */
   (function installDirtyGuard () {
     if (!global.__NW_DIRTY) global.__NW_DIRTY = false;
 
@@ -639,11 +716,11 @@
     }
 
     /* 退出确认的「保存并返回」：
-       - 图片编辑器 / 扩展编辑器提供 __NW_PAGE_SAVE_AND_RETURN()，返回 Promise：
-         真正保存落盘后 resolve(true) 才关闭窗口；取消/失败 resolve(false) 保留页面。
-       - Scratch 编辑器【0.0.17 重做】：直接用 GUI 暴露的 window.vm.saveProjectSb3()
-         生成 sb3 字节，经原生 fs.saveAs 落盘（DocumentViewPicker 弹出保存位置选择），
-         保存成功后才 global.close() 关闭本窗口；用户取消选择器则保留页面，不丢代码。 */
+ - 图片编辑器 / 扩展编辑器提供 __NW_PAGE_SAVE_AND_RETURN()，返回 Promise：
+ 真正保存落盘后 resolve(true) 才关闭窗口；取消/失败 resolve(false) 保留页面。
+ - Scratch 编辑器重做：直接用 GUI 暴露的 window.vm.saveProjectSb3()
+ 生成 sb3 字节，经原生 fs.saveAs 落盘（DocumentViewPicker 弹出保存位置选择），
+ 保存成功后才 global.close() 关闭本窗口；用户取消选择器则保留页面，不丢代码。 */
     global.__NW_SAVE_AND_RETURN = function () {
       if (typeof global.__NW_PAGE_SAVE_AND_RETURN === 'function') {
         Promise.resolve()
@@ -699,8 +776,8 @@
 
   /* --------------------------- 在线状态语义修正 --------------------------- */
   /* ArkWeb 无 INTERNET 权限，navigator.onLine 可能恒为 false，导致 GUI 误判为
-     "离线"并禁用本地功能、弹出离线提示。本应用所有资源均内置于 rawfile，
-     本地功能与在线与否无关；统一报告在线，避免误判（issue 1/2）。 */
+ "离线"并禁用本地功能、弹出离线提示。本应用所有资源均内置于 rawfile，
+ 本地功能与在线与否无关；统一报告在线，避免误判（issue 1/2）。 */
   try {
     if (global.navigator) {
       Object.defineProperty(global.navigator, 'onLine', {
@@ -720,10 +797,10 @@
     } catch (e) { /* 只读实现下忽略 */ }
   }
 
-  // 2) 网络策略（0.0.6）：素材/扩展域名仍由原生拦截层映射到内置 rawfile，
-  //    保持项目/扩展离线可用；其余 http(s) 请求（AI 助手自定义端点如
-  //    api.sy1.top/v1/models、用户配置的服务等）放行到原生层真实出网。
-  //    旧实现把白名单外请求一律 Promise.reject，导致 AI 助手完全不可用。
+  // 2) 网络策略：素材/扩展域名仍由原生拦截层映射到内置 rawfile，
+  // 保持项目/扩展离线可用；其余 http(s) 请求（AI 助手自定义端点如
+  // api.sy1.top/v1/models、用户配置的服务等）放行到原生层真实出网。
+  // 旧实现把白名单外请求一律 Promise.reject，导致 AI 助手完全不可用。
   var originalFetch = global.fetch ? global.fetch.bind(global) : null;
   global.fetch = function (input, init) {
     if (originalFetch) return originalFetch(input, init);
@@ -761,7 +838,7 @@
     });
 
     /* 启动时用鸿蒙 API 读取系统真实深浅色写入缓存，供 resolveTheme 在
-       「跟随系统」模式使用；getSystemColor 走原生 context.config.colorMode。 */
+ 「跟随系统」模式使用；getSystemColor 走原生 context.config.colorMode。 */
     function syncSystemColor () {
       if (!global.NW || !global.NW.host || !global.NW.host.theme ||
           typeof global.NW.host.theme.getSystemColor !== 'function') return;
@@ -805,7 +882,7 @@
 
   /* ================ 真实系统窗口（替代页内 iframe 浮层 / 新标签页） ================ */
   /* Windows 版每个功能都是独立的 BrowserWindow；HarmonyOS 上由 ArkTS
-     createSubWindow 承载，窗口内仍是同一份离线页面，界面完全一致。 */
+ createSubWindow 承载，窗口内仍是同一份离线页面，界面完全一致。 */
   var ROUTES = NW.routes || {};
   var winSeq = 0;
   var handles = Object.create(null);
@@ -887,10 +964,10 @@
   }
 
   var nativeWindowApi = {
-    /* 【0.0.37 根因修复】旧实现用本页内存表 handles[key] 做“已开则只 focus”短路：
-       子页面盖住主页时，原生关闭广播可能被后台 ArkWeb 节流/丢弃，主页 handles['editor']
-       残留 → 再点协作只发 focus（原生页面栈里已无此页，focus 什么都不做）→ 点不进去。
-       改为每次打开都交给原生：原生按页面栈/窗口表判断是新建、更新 URL 重载还是置顶。 */
+    /* 根因修复旧实现用本页内存表 handles[key] 做“已开则只 focus”短路：
+ 子页面盖住主页时，原生关闭广播可能被后台 ArkWeb 节流/丢弃，主页 handles['editor']
+ 残留 → 再点协作只发 focus（原生页面栈里已无此页，focus 什么都不做）→ 点不进去。
+ 改为每次打开都交给原生：原生按页面栈/窗口表判断是新建、更新 URL 重载还是置顶。 */
     open: function (options) {
       var o = normalizeWindow(options);
       handles[o.key] = makeHandle(o);
@@ -936,7 +1013,7 @@
   var TRUSTED_EXTERNAL = /^https?:\/\/(github\.com|www\.github\.com|shiyuan-318\.github\.io|neowarp\.org|scratch\.mit\.edu|turbowarp\.org)($|\/)/i;
 
   /* 36-app-windows.js 里 newTab 路由走 window.open；这里统一转成真实子窗口。
-     返回 truthy，避免其 "弹窗被拦截" 分支把当前窗口整页跳转。 */
+ 返回 truthy，避免其 "弹窗被拦截" 分支把当前窗口整页跳转。 */
   var originalOpen = global.open;
   global.open = function (url, target, features) {
     var raw = String(url || '');
@@ -959,11 +1036,11 @@
   };
 
   /* -------- 主页/编辑器所有功能入口统一走「独立 OS 子窗口」--------
-     不经过 nw-core.js 的 openRoute：它先试 window.open，失败就退回
-     location.href 整页跳转（这正是「点 SOLO 当前页变成 SOLO」的根因）。
-     Windows 版每个功能都是独立 BrowserWindow，这里等价实现：无论任何
-     情况都弹真实子窗口，绝不改变当前页。home.js 调用 NW.openRoute，
-     故覆盖本方法即可拦截主页 SOLO / 编辑器 / 扩展 / 图片 / 设置等全部入口。 */
+ 不经过 nw-core.js 的 openRoute：它先试 window.open，失败就退回
+ location.href 整页跳转（这正是「点 SOLO 当前页变成 SOLO」的根因）。
+ Windows 版每个功能都是独立 BrowserWindow，这里等价实现：无论任何
+ 情况都弹真实子窗口，绝不改变当前页。home.js 调用 NW.openRoute，
+ 故覆盖本方法即可拦截主页 SOLO / 编辑器 / 扩展 / 图片 / 设置等全部入口。 */
   function openRouteAsWindow (key, options) {
     var route = ROUTES[key];
     if (!route) return null;
@@ -1014,7 +1091,7 @@
 
   /* --------------- 跨窗口 RPC：把 BroadcastChannel 镜像到原生总线 --------------- */
   /* 各子窗口是独立 ArkWeb 实例，BroadcastChannel 不互通；由 ArkTS 转发，
-     等价 Windows 版主进程在多个 BrowserWindow 之间代理 IPC。 */
+ 等价 Windows 版主进程在多个 BrowserWindow 之间代理 IPC。 */
   function installBus () {
     var rpc = NW.rpc;
     if (!rpc || typeof rpc.initChannel !== 'function') return;
@@ -1068,6 +1145,8 @@
     onBusMessage: onBusMessage,
     onWindowClosed: onWindowClosed,
     onWindowState: onWindowState,
+    /* AI 任务运行状态广播：页面可直接覆盖此回调接收即时通知 */
+    onAiTaskRunning: function () {},
     openWindow: function (key, options) { return nativeWindowApi.open(options || key); },
     // VM 侧调用：把角色统计推给 ArkTS task-manager 面板
     reportSpriteStats: function (sprites) {
@@ -1086,10 +1165,10 @@
   }
 
   /* -------- AI 模型配置：覆盖各 Preload 方法，直连原生共享 preferences --------
-     AI 助手 / 设置页 / 扩展编辑器是独立 ArkWeb 子窗口，localStorage 不互通，
-     且 RPC discover 有 ~250ms 时序竞态（isAvailable() 此刻为 false 会直接
-     返回空 fallback），导致「设置里配好模型，AI 里列表为空」。
-     这里在 shim 之后加载，直接把这些方法替换为读同一份原生存储（同 theme）。 */
+ AI 助手 / 设置页 / 扩展编辑器是独立 ArkWeb 子窗口，localStorage 不互通，
+ 且 RPC discover 有 ~250ms 时序竞态（isAvailable() 此刻为 false 会直接
+ 返回空 fallback），导致「设置里配好模型，AI 里列表为空」。
+ 这里在 shim 之后加载，直接把这些方法替换为读同一份原生存储（同 theme）。 */
   (function patchAiModelConfigs () {
     // NW.host 没有 ai 属性（register 只写入闭包 services），必须直接调用本 IIFE 的 invoke。
     var EMPTY = { configs: [], activeId: null, initialized: true };
@@ -1147,8 +1226,8 @@
   })();
 
   /* 主页 GitHub 等外链是 <a href target="_blank">，不会走 window.open。
-     ArkWeb 无 INTERNET 权限，直接点击会失败；这里拦截受信任外链，
-     交给系统浏览器打开（等价于桌面版 shell.openExternal）。 */
+ ArkWeb 无 INTERNET 权限，直接点击会失败；这里拦截受信任外链，
+ 交给系统浏览器打开（等价于桌面版 shell.openExternal）。 */
   if (global.document && global.document.addEventListener) {
     global.document.addEventListener('click', function (event) {
       var node = event.target;
@@ -1174,12 +1253,12 @@
   }
 
   /* ==========================================================================
-   * 多设备协同「接续」（协议 v1）
-   *
-   * 三端融合：本机既可作服务器（桌面能力：展示二维码收/发文件），
-   * 也可作扫码客户端（对标 NeoWarp for Android：扫码上传/下载）。
-   * 原生实现见 ets/handoff/*；协议见《handoff-protocol.md》。
-   * ========================================================================== */
+ * 多设备协同「接续」（协议 v1）
+ *
+ * 三端融合：本机既可作服务器（桌面能力：展示二维码收/发文件），
+ * 也可作扫码客户端（对标 NeoWarp for Android：扫码上传/下载）。
+ * 原生实现见 ets/handoff/*；协议见《handoff-protocol.md》。
+ * ========================================================================== */
 
   (function installHandoff () {
     global.NWHandoff = {
@@ -1197,11 +1276,11 @@
       scanReceive: function () { return invoke('handoff', 'scanAndReceive', {}); },
       /* 编辑器「更多 → 接续」：以最近保存的项目开 send 会话并弹接续窗口 */
       editorSend: function () { return invoke('handoff', 'editorSend', {}); },
-      /* 编辑器「接续」统一入口【0.0.15】：交给原生弹方向选择并执行。
-         【根因】此前 Web 弹窗在 Scratch 编辑器被遮挡（点了没反应），且
-         'handoff.editorSend' 漏加进原生桥白名单，导致发送从未真正执行。
-         原生 editorHandoff 一次性完成：弹三按钮 → 发送到电脑(扫码上传) /
-         发送到手机(出二维码) → 打开接续窗口。返回 {success,cancelled,mode,error}。 */
+      /* 编辑器「接续」统一入口：交给原生弹方向选择并执行。
+ 根因此前 Web 弹窗在 Scratch 编辑器被遮挡（点了没反应），且
+ 'handoff.editorSend' 漏加进原生桥白名单，导致发送从未真正执行。
+ 原生 editorHandoff 一次性完成：弹三按钮 → 发送到电脑(扫码上传) /
+ 发送到手机(出二维码) → 打开接续窗口。返回 {success,cancelled,mode,error}。 */
       chooseAndSend: function () {
         return invoke('handoff', 'editorHandoff', {}).then(function (r) {
           return {
@@ -1230,13 +1309,13 @@
     };
 
     /* 编辑器页面：接收完成自动加载（原生拦截器注入 __NW_HANDOFF_OPEN，
-       此处 fetch 沙箱文件写入 pending DB，gui 启动时经 getInitialFile 载入）。
+ 此处 fetch 沙箱文件写入 pending DB，gui 启动时经 getInitialFile 载入）。
 
-       【修复大文件打开成新项目】98.6MB 的 sb3 fetch + 写入 IndexedDB 很慢，
-       GUI 的 index.js 往往先跑起来调 getInitialFile()->takePendingFile()，
-       此时 pending DB 还是空的，于是新建了空项目。这里把整个 fetch+put 过程
-       作为 Promise 暴露到 global.__NW_HANDOFF_READY，takePendingFile() 会先
-       等它完成再读取，确保大文件写入完毕后 GUI 才拿到内容。 */
+ 修复大文件打开成新项目98.6MB 的 sb3 fetch + 写入 IndexedDB 很慢，
+ GUI 的 index.js 往往先跑起来调 getInitialFile()->takePendingFile()，
+ 此时 pending DB 还是空的，于是新建了空项目。这里把整个 fetch+put 过程
+ 作为 Promise 暴露到 global.__NW_HANDOFF_READY，takePendingFile() 会先
+ 等它完成再读取，确保大文件写入完毕后 GUI 才拿到内容。 */
     function autoOpenHandoffFile () {
       var pending = global.__NW_HANDOFF_OPEN;
       if (!pending || !pending.name) return Promise.resolve(false);
@@ -1285,12 +1364,12 @@
   })();
 
   /* ==========================================================================
-   * 鸿蒙专属：碰一碰快速分享 / 隔空传送（Share Kit）
-   *
-   * 仅鸿蒙 HAP 提供。与接续（handoff）、手机预览完全独立：这里只把当前
-   * projects 目录的 sb3/js 项目经系统分享发出去，不占用任何 HTTP/MQTT 会话。
-   * 原生实现见 ets/share/NearShareManager.ets。
-   * ========================================================================== */
+ * 鸿蒙专属：碰一碰快速分享 / 隔空传送（Share Kit）
+ *
+ * 仅鸿蒙 HAP 提供。与接续（handoff）、手机预览完全独立：这里只把当前
+ * projects 目录的 sb3/js 项目经系统分享发出去，不占用任何 HTTP/MQTT 会话。
+ * 原生实现见 ets/share/NearShareManager.ets。
+ * ========================================================================== */
   (function installNearShare () {
     global.NWNearShare = {
       available: true,
@@ -1303,19 +1382,19 @@
   })();
 
   /* ==========================================================================
-   * 鸿蒙专属：NeoWarp SOLO 的 SoloPreload 适配
-   *
-   * 上游 SOLO 页面与 AI 助手共用 ai-assistant.html：检测到 window.SoloPreload
-   * 存在即进入 SOLO 模式（项目选择栏 / SOLO 工具集 / 舞台预览）。桌面版由主进程
-   * 注入该对象；鸿蒙版以 AI 窗口的 #nwwin=solo 标识进入，并复用编辑器窗口
-   * （editor 服务）完成 sb3 工程加载与导出，不另起后台编辑器。
-   * ========================================================================== */
+ * 鸿蒙专属：NeoWarp SOLO 的 SoloPreload 适配
+ *
+ * 上游 SOLO 页面与 AI 助手共用 ai-assistant.html：检测到 window.SoloPreload
+ * 存在即进入 SOLO 模式（项目选择栏 / SOLO 工具集 / 舞台预览）。桌面版由主进程
+ * 注入该对象；鸿蒙版以 AI 窗口的 #nwwin=solo 标识进入，并复用编辑器窗口
+ * （editor 服务）完成 sb3 工程加载与导出，不另起后台编辑器。
+ * ========================================================================== */
   (function installSoloPreload () {
     var hash = '';
     try { hash = String(global.location.hash || ''); } catch (e) { hash = ''; }
     if (!/([#&]nwwin=solo)(&|$)/.test(hash)) return;
 
-    var listeners = { project: [], frame: [] };
+    var listeners = { project: [], frame: [], pixelFrame: [] };
     // 每次打开 SOLO 都是新的工作区。不再从 localStorage 恢复上次的工程快照：
     // 后台编辑器窗口每次都是新建的空白工程，恢复旧工程名会出现「SOLO 显示已选工程、
     // 编辑器里却是空白工程」的错配 —— 既读不到原工程，也因 soloProject 非空而
@@ -1343,8 +1422,8 @@
     }
 
     /* 启动编辑器舞台帧流：EditorPreload.onSoloStageStream({active:true}) 会让
-       GUI 以约 8fps 抓取舞台；编辑器 shim 把帧经跨窗口总线广播为 solo.stageFrame。
-       编辑器页面刚重载时会短暂不可用，这里配合延迟重试兜底。 */
+ GUI 以约 8fps 抓取舞台；编辑器 shim 把帧经跨窗口总线广播为 solo.stageFrame。
+ 编辑器页面刚重载时会短暂不可用，这里配合延迟重试兜底。 */
     var stageStreamRequested = 0;
     function ensureStageStream () {
       if (!state.project || state.project.type !== 'sb3') return;
@@ -1358,6 +1437,12 @@
 
     // 编辑器 shim 经 NW.host.emit('solo','stageFrame',dataURL) 广播的舞台帧
     if (rpc && typeof rpc.on === 'function') {
+      rpc.on('editor', 'stageFrame', function (frame) {
+        if (!frame || !frame.dataUrl) return;
+        listeners.pixelFrame.forEach(function (fn) {
+          try { fn(frame); } catch (_e) { /* 忽略 */ }
+        });
+      });
       rpc.on('solo', 'stageFrame', function (dataURL) {
         if (!dataURL) return;
         listeners.frame.forEach(function (fn) {
@@ -1440,6 +1525,7 @@
                 throw new Error((res && res.error) || '编辑器无法打开该工程');
               }
               sb3Cache[name] = b64;
+              persistSoloSb3(name, b64);
               state.project = { type: 'sb3', name: name, path: name };
               state.unsaved = false;
               emitProject();
@@ -1451,12 +1537,13 @@
 
       adoptProject: function (payload) {
         // 两种调用形态：
-        //  1) { project, unsaved[, data] }：AI create_project 后同步状态（data 为 sb3 base64）
-        //  2) { path, type }：切换会话时按会话记录恢复工程（需要在后台编辑器真正打开）
+        // 1) { project, unsaved[, data] }：AI create_project 后同步状态（data 为 sb3 base64）
+        // 2) { path, type }：切换会话时按会话记录恢复工程（需要在后台编辑器真正打开）
         if (payload && payload.project !== undefined) {
           var next = payload.project || null;
           if (next && next.type === 'sb3' && typeof payload.data === 'string' && payload.data) {
             sb3Cache[next.name || next.path] = payload.data;
+            persistSoloSb3(next.name || next.path, payload.data);
           }
           state.project = next;
           if (typeof payload.unsaved === 'boolean') state.unsaved = payload.unsaved;
@@ -1483,20 +1570,28 @@
         }
         var sb3Name = /\.sb3$/i.test(targetPath) ? targetPath : targetPath + '.sb3';
         var cached = sb3Cache[targetPath] || sb3Cache[sb3Name];
-        if (!cached) {
-          return Promise.resolve({ success: false, error: '工程文件已失效，请重新选择工程' });
-        }
-        return editorRpc('openProjectFromSolo', [sb3Name, cached], 180000).then(function (res) {
-          if (res && res.success === false) {
-            return { success: false, error: res.error || '编辑器无法打开该工程' };
+        var withCached = function (data) {
+          if (!data) {
+            return Promise.resolve({ success: false, error: '工程文件已失效，请重新选择工程' });
           }
-          state.project = { type: 'sb3', name: sb3Name, path: sb3Name };
-          state.unsaved = false;
-          emitProject();
-          return { success: true, unsaved: false };
-        }).catch(function (error) {
-          return { success: false, error: (error && error.message) || String(error) };
-        });
+          sb3Cache[sb3Name] = data;
+          return editorRpc('openProjectFromSolo', [sb3Name, data], 180000).then(function (res) {
+            if (res && res.success === false) {
+              return { success: false, error: res.error || '编辑器无法打开该工程' };
+            }
+            state.project = { type: 'sb3', name: sb3Name, path: sb3Name };
+            state.unsaved = false;
+            emitProject();
+            return { success: true, unsaved: false };
+          }).catch(function (error) {
+            return { success: false, error: (error && error.message) || String(error) };
+          });
+        };
+        if (cached) {
+          return withCached(cached);
+        }
+        // 内存缓存缺失（重启后）：从原生持久分片恢复，不再要求重新选择工程
+        return loadPersistedSoloSb3(sb3Name).then(withCached);
       },
 
       clearProject: function () {
@@ -1528,8 +1623,11 @@
             if (r && r.cancelled) {
               return { success: false, code: 'CANCELED', error: '已取消保存' };
             }
-            // 同步更新会话内缓存的工程原文，切换会话后恢复的是最新保存内容
+            // 同步更新会话内缓存的工程原文，切换会话后恢复的是最新保存内容；
+            // 同时刷新持久分片——只更新内存的话重启后恢复的是创建时的空白初始版，
+            // 表现为"退出 SOLO 再打开，项目内容被清了"
             sb3Cache[name] = res.data;
+            persistSoloSb3(name, res.data);
             state.unsaved = false;
             emitProject();
             return { success: true };
@@ -1550,13 +1648,23 @@
 
       openStageWindow: function () {
         /* 鸿蒙版：舞台在 SOLO 页面内展开，不跳转到编辑器窗口。
-           页面侧收到成功响应后直接打开页内舞台浮层，并展示实时帧。 */
+ 页面侧收到成功响应后直接打开页内舞台浮层，并展示实时帧。 */
         ensureStageStream();
         return Promise.resolve({ success: true, inPage: true });
       },
 
-      stageControl: function (action) {
-        return editorRpc('soloStageControl', [action], 10000).catch(function (error) {
+      stagePixelStream: function (opts) {
+        return editorRpc('soloPixelStream', [opts || {}], 10000).catch(function (error) {
+          return { success: false, error: (error && error.message) || String(error) };
+        });
+      },
+
+      onPixelFrame: function (callback) {
+        if (typeof callback === 'function') listeners.pixelFrame.push(callback);
+      },
+
+      stageControl: function (action, params) {
+        return editorRpc('soloStageControl', [action, params || null], 10000).catch(function (error) {
           return { success: false, error: (error && error.message) || String(error) };
         });
       },

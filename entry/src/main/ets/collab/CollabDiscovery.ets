@@ -1,10 +1,11 @@
 /**
+*
  * CollabDiscovery —— 协作协议 v3 局域网发现（原生 TCP HTTP GET /discover）
  *
  * 按协议 2.1 / 10.2：
- *  - /discover 不带 CORS 头，必须由非浏览器运行时发 HTTP GET（不能用页面 fetch）；
- *  - 只接受 HTTP 200 且 JSON ok === true 的应答，按服务端实例 id 去重；
- *  - 排除本机自己开启的房间，避免误把自己加进自己的房间而把主机服务端关掉。
+ * - /discover 不带 CORS 头，必须由非浏览器运行时发 HTTP GET（不能用页面 fetch）；
+ * - 只接受 HTTP 200 且 JSON ok === true 的应答，按服务端实例 id 去重；
+ * - 排除本机自己开启的房间，避免误把自己加进自己的房间而把主机服务端关掉。
  */
 
 import { socket, connection } from '@kit.NetworkKit';
@@ -42,6 +43,7 @@ function usableIpv4(raw: string): boolean {
 }
 
 /**
+*
  * 收集本机所有网卡的局域网 IPv4（不只默认网络，避免默认路由走蜂窝时漏掉 Wi-Fi 地址）。
  * 按局域网优先级排序：Wi-Fi 常见 192.168.x.x 最高，其次 10 / 172.16-31。
  */
@@ -236,13 +238,14 @@ function probeOne(ip: string, port: number, timeoutMs: number): Promise<Discover
 }
 
 /**
+*
  * 扫描局域网内开启的协作房间。
  * - 扫描本机每个私有局域网 IPv4 所在 /24 网段（1..254），并纳入网关所在 /24（兼容跨网段/非 /24 掩码路由）；
  * - 主端口优先整网段扫完，相邻端口 basePort+1..basePort+9 作为兼容补充在后扫描；
  * - 网关地址优先插队，并发 48（避免 96+ 裸 socket 并发导致真机 netstack/ARP 拥塞），
- *   单探测 1400ms 超时（官方 TCPConnectOptions.timeout 同步设置，覆盖 Wi-Fi ARP 慢解析）；
+ * 单探测 1400ms 超时（官方 TCPConnectOptions.timeout 同步设置，覆盖 Wi-Fi ARP 慢解析）；
  * - 总预算 12s（远小于桥接 invoke 30s 超时）：预算到期后只停止派发新任务，仍在途的探测正常收尾并保留结果，
- *   不再因超时一刀切丢弃已收到的房间应答。
+ * 不再因超时一刀切丢弃已收到的房间应答。
  */
 export async function scanLanRooms(port: number, ownRoomId: string): Promise<DiscoveredRoom[]> {
   const localIps: string[] = await getLanIPv4List();

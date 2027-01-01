@@ -9,10 +9,10 @@
   const audioEngine = Scratch.vm.runtime.audioEngine;
 
   /**
-   * This method assumes that the caller has already requested permission to fetch the URL.
-   * @param {string} url
-   * @returns {Promise<ArrayBuffer>}
-   */
+ * This method assumes that the caller has already requested permission to fetch the URL.
+ * @param {string} url
+ * @returns {Promise<ArrayBuffer>}
+ */
   const fetchAsArrayBufferWithTimeout = (url) =>
     new Promise((resolve, reject) => {
       // Permission is checked in playSound()
@@ -40,14 +40,14 @@
     });
 
   /**
-   * @type {Map<string, {sound: AudioEngine.SoundPlayer | null, error: unknown}>}
-   */
+ * @type {Map<string, {sound: AudioEngine.SoundPlayer | null, error: unknown}>}
+ */
   const soundPlayerCache = new Map();
 
   /**
-   * @param {string} url
-   * @returns {Promise<AudioEngine.SoundPlayer>}
-   */
+ * @param {string} url
+ * @returns {Promise<AudioEngine.SoundPlayer>}
+ */
   const decodeSoundPlayer = async (url) => {
     const cached = soundPlayerCache.get(url);
     if (cached) {
@@ -79,10 +79,10 @@
   };
 
   /**
-   * @param {string} url
-   * @param {VM.Target} target
-   * @returns {Promise<boolean>} true if the sound could be played, false if the sound could not be decoded
-   */
+ * @param {string} url
+ * @param {VM.Target} target
+ * @returns {Promise<boolean>} true if the sound could be played, false if the sound could not be decoded
+ */
   const playWithAudioEngine = async (url, target) => {
     const soundBank = target.sprite.soundBank;
 
@@ -110,11 +110,11 @@
   };
 
   /**
-   * This method assumes that the caller has already requested permission to fetch the URL.
-   * @param {string} url
-   * @param {VM.Target} target
-   * @returns {Promise<void>}
-   */
+ * This method assumes that the caller has already requested permission to fetch the URL.
+ * @param {string} url
+ * @param {VM.Target} target
+ * @returns {Promise<void>}
+ */
   const playWithAudioElement = (url, target) =>
     new Promise((resolve, reject) => {
       // Unfortunately, we can't play all sounds with the audio engine.
@@ -144,10 +144,10 @@
     });
 
   /**
-   * @param {string} url
-   * @param {VM.Target} target
-   * @returns {Promise<void>}
-   */
+ * @param {string} url
+ * @param {VM.Target} target
+ * @returns {Promise<void>}
+ */
   const playSound = async (url, target) => {
     try {
       if (!(await Scratch.canFetch(url))) {

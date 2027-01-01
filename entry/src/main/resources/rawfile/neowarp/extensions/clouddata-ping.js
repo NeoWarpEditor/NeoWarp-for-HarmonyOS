@@ -8,10 +8,10 @@
   "use strict";
 
   /**
-   * @typedef CacheEntry
-   * @property {number} expires
-   * @property {boolean} value
-   */
+ * @typedef CacheEntry
+ * @property {number} expires
+ * @property {boolean} value
+ */
 
   /** @type {Map<string, Promise<CacheEntry>>} */
   const computing = new Map();
@@ -19,9 +19,9 @@
   const computed = new Map();
 
   /**
-   * @param {string} uri
-   * @returns {Promise<CacheEntry>}
-   */
+ * @param {string} uri
+ * @returns {Promise<CacheEntry>}
+ */
   const pingWebSocket = async (uri) => {
     if (!(await Scratch.canFetch(uri))) {
       return {
@@ -71,9 +71,9 @@
   };
 
   /**
-   * @param {string} uri
-   * @returns {boolean|Promise<boolean>}
-   */
+ * @param {string} uri
+ * @returns {boolean|Promise<boolean>}
+ */
   const cachedPingWebSocket = (uri) => {
     const computingEntry = computing.get(uri);
     if (computingEntry) {

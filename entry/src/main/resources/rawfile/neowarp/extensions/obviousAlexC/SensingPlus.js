@@ -77,17 +77,17 @@
   };
 
   /**
-   * @returns {boolean}
-   */
+ * @returns {boolean}
+ */
   const sensorAccessRequiresPermission = () =>
     typeof DeviceMotionEvent === "function" &&
     // @ts-expect-error
     typeof DeviceMotionEvent.requestPermission === "function";
 
   /**
-   * Assumes you already checked sensorAccessRequiresPermission() === true.
-   * @returns {Promise<'granted'|'denied'|'unknown'>} Will never reject.
-   */
+ * Assumes you already checked sensorAccessRequiresPermission() === true.
+ * @returns {Promise<'granted'|'denied'|'unknown'>} Will never reject.
+ */
   const requestSensorPermission = () => {
     // @ts-expect-error
     return DeviceMotionEvent.requestPermission().catch((error) => {
@@ -98,9 +98,9 @@
   };
 
   /**
-   * Assumes you already checked sensorAccessRequiresPermission() === true.
-   * @returns {Promise<void>}
-   */
+ * Assumes you already checked sensorAccessRequiresPermission() === true.
+ * @returns {Promise<void>}
+ */
   const askUserForSensorPermission = async () => {
     // Safari automatically denies any request not made directly in a user gesture handler,
     // so this request will almost certainly fail. We'll still try though, just in case.
@@ -161,10 +161,10 @@
   let askedForSensorPermission = false;
 
   /**
-   * @template T
-   * @param {() => T} callback
-   * @returns {T|Promise<T>}
-   */
+ * @template T
+ * @param {() => T} callback
+ * @returns {T|Promise<T>}
+ */
   const whenSensorsInitialized = (callback) => {
     if (!sensorAccessRequiresPermission() || askedForSensorPermission) {
       return callback();
@@ -214,30 +214,30 @@
   const supportsTouches = maxTouchPoints > 0;
 
   /**
-   * Maps system Touch identifiers to the identifers we expose to projects.
-   * This is necessary because Safari uses incremental IDs that only ever go up,
-   * so they get very big and won't start from 0.
-   * @type {Map<number, number>}
-   */
+ * Maps system Touch identifiers to the identifers we expose to projects.
+ * This is necessary because Safari uses incremental IDs that only ever go up,
+ * so they get very big and won't start from 0.
+ * @type {Map<number, number>}
+ */
   const nativeTouchIdToScratchId = new Map();
 
   /**
-   * @typedef ScratchFinger
-   * @property {number} x
-   * @property {number} y
-   * @property {number} lastX
-   * @property {number} lastY
-   */
+ * @typedef ScratchFinger
+ * @property {number} x
+ * @property {number} y
+ * @property {number} lastX
+ * @property {number} lastY
+ */
 
   /**
-   * Maps Scratch touch ID to internal object.
-   * @type {Map<number, ScratchFinger>}
-   */
+ * Maps Scratch touch ID to internal object.
+ * @type {Map<number, ScratchFinger>}
+ */
   const scratchFingers = new Map();
 
   /**
-   * @returns {number} A positive integer.
-   */
+ * @returns {number} A positive integer.
+ */
   const getUnusedScratchId = () => {
     // This is slower than it could be but this doesn't run enough to matter.
     // IDs start from 1, like Scratch lists.
@@ -295,9 +295,9 @@
   };
 
   /**
-   * @param {VM.Target} target
-   * @returns {number} -1 if not touching, else the Scratch ID
-   */
+ * @param {VM.Target} target
+ * @returns {number} -1 if not touching, else the Scratch ID
+ */
   const findAnyTouchingFinger = (target) => {
     for (const [scratchId, finger] of scratchFingers.entries()) {
       const touching = target.isTouchingPoint(finger.x, finger.y);
@@ -309,10 +309,10 @@
   };
 
   /**
-   * @param {VM.Target} target
-   * @param {number} scratchId
-   * @returns {boolean}
-   */
+ * @param {VM.Target} target
+ * @param {number} scratchId
+ * @returns {boolean}
+ */
   const isTouchingSpecificFinger = (target, scratchId) => {
     const finger = scratchFingers.get(scratchId);
     return !!finger && target.isTouchingPoint(finger.x, finger.y);
@@ -337,9 +337,9 @@
   }
 
   /**
-   * @param {string} listData
-   * @returns {VM.ListVariable|null}
-   */
+ * @param {string} listData
+ * @returns {VM.ListVariable|null}
+ */
   const getListFromMenu = (listData) => {
     try {
       const parsed = JSON.parse(listData);

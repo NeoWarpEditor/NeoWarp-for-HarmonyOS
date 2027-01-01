@@ -16,10 +16,10 @@
     /** @type {CanvasRenderingContext2D} */
     let ctx = null;
     /**
-     * @param {number} width
-     * @param {number} height
-     * @returns {[HTMLCanvasElement, CanvasRenderingContext2D]}
-     */
+ * @param {number} width
+ * @param {number} height
+ * @returns {[HTMLCanvasElement, CanvasRenderingContext2D]}
+ */
     return (width, height) => {
       if (!canvas) {
         canvas = document.createElement("canvas");
@@ -37,9 +37,9 @@
   const getRawSkinCanvas = lazilyCreatedCanvas();
 
   /**
-   * @param {RenderWebGL.Skin} skin
-   * @returns {string} A data: URI for the skin.
-   */
+ * @param {RenderWebGL.Skin} skin
+ * @returns {string} A data: URI for the skin.
+ */
   const encodeSkinToURL = (skin) => {
     const svgSkin = /** @type {RenderWebGL.SVGSkin} */ (skin);
     if (svgSkin._svgImage) {
@@ -69,11 +69,11 @@
   };
 
   /**
-   * @param {VM.Costume} costume
-   * @param {number} maxWidth
-   * @param {number} maxHeight
-   * @returns {{uri: string, width: number, height: number}}
-   */
+ * @param {VM.Costume} costume
+ * @param {number} maxWidth
+ * @param {number} maxHeight
+ * @returns {{uri: string, width: number, height: number}}
+ */
   const costumeToCursor = (costume, maxWidth, maxHeight) => {
     const skin = Scratch.vm.renderer._allSkins[costume.skinId];
     const imageURI = encodeSkinToURL(skin);
@@ -92,8 +92,8 @@
     height = Math.round(height);
 
     // We wrap the encoded image in an <svg>. This lets us do some clever things:
-    //  - We can resize the image without a canvas.
-    //  - We can give the browser an image with more raw pixels than its DPI independent size.
+    // - We can resize the image without a canvas.
+    // - We can give the browser an image with more raw pixels than its DPI independent size.
     // The latter is important so that cursors won't look horrible on high DPI displays. For
     // example, if the cursor will display at 32x32 in DPI independent units on a 2x high DPI
     // display, we actually need to send a 64x64 image for it to look good. This lets us do
@@ -132,19 +132,19 @@
   });
 
   /**
-   * Parse strings like "60x12" or "77,1"
-   * @param {string} string
-   * @returns {[number, number]}
-   */
+ * Parse strings like "60x12" or "77,1"
+ * @param {string} string
+ * @returns {[number, number]}
+ */
   const parseTuple = (string) => {
     const [a, b] = ("" + string).split(/[ ,x]/);
     return [+a || 0, +b || 0];
   };
 
   /**
-   * @param {string} size eg. "48x84"
-   * @returns {string}
-   */
+ * @param {string} size eg. "48x84"
+ * @returns {string}
+ */
   const formatUnreliableSize = (size) =>
     Scratch.translate(
       {

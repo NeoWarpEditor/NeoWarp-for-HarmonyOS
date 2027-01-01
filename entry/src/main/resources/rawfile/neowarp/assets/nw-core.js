@@ -1,6 +1,6 @@
 /* NeoWarp Web Runtime — 由 web/build.mjs 自动生成，请勿直接修改 */
 (function () {
-  window.NW_VERSION = "0.0.6"; /* 鸿蒙版 HAP 版本，与 AppScope/app.json5 保持一致 */
+  window.NW_VERSION = "1.0.0"; /* 鸿蒙版 HAP 版本，与 AppScope/app.json5 保持一致 */
   window.NW_MONACO_CDNS = ["https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs","https://unpkg.com/monaco-editor@0.52.2/min/vs"];
 })();
 /* ===== 00-util.js ===== */
@@ -187,16 +187,16 @@
   }
 
   /**
-   * Scratch VM 只接受 [a-z0-9] 的扩展 id（见 extension-support 的 _prepareExtensionInfo，
-   * 校验对象是 getInfo() 返回的 id 字段）。用户手写的代码常带下划线、中文或直接没有
-   * // ID 注释，这里兜底成合法 id，否则「添加到项目」会在 VM 侧抛 Invalid extension id。
-   *
-   * 三层处理：
-   *  1. 改写 // ID: 注释为合法 id；
-   *  2. 把代码中与注释原 id 完全相同的字符串字面量一并替换（覆盖 getInfo 里 id: 'xxx'）；
-   *  3. 前置一段 Scratch.extensions.register 包装，运行时把非法的 getInfo().id 改写掉
-   *     （覆盖 const EXT_ID = 'xxx' 这类间接引用）。
-   */
+ * Scratch VM 只接受 [a-z0-9] 的扩展 id（见 extension-support 的 _prepareExtensionInfo，
+ * 校验对象是 getInfo() 返回的 id 字段）。用户手写的代码常带下划线、中文或直接没有
+ * // ID 注释，这里兜底成合法 id，否则「添加到项目」会在 VM 侧抛 Invalid extension id。
+ *
+ * 三层处理：
+ * 1. 改写 // ID: 注释为合法 id；
+ * 2. 把代码中与注释原 id 完全相同的字符串字面量一并替换（覆盖 getInfo 里 id: 'xxx'）；
+ * 3. 前置一段 Scratch.extensions.register 包装，运行时把非法的 getInfo().id 改写掉
+ * （覆盖 const EXT_ID = 'xxx' 这类间接引用）。
+ */
   function normalizeExtensionCode (code, name) {
     var text = String(code == null ? '' : code);
     var isValidId = function (v) { return /^[a-zA-Z0-9]+$/.test(String(v || '')); };
@@ -293,19 +293,19 @@
  * 子窗口(iframe 或新标签页) <-> 宿主(顶层页面) 之间的同源远程调用。
  *
  * 两条传输通道，自动择优：
- *   1. window.postMessage —— iframe 页内窗口，以及 window.open 打开且仍持有 opener 的标签页
- *   2. BroadcastChannel  —— 标签页被刷新、或从地址栏直接打开导致 opener 丢失时的兜底
+ * 1. window.postMessage —— iframe 页内窗口，以及 window.open 打开且仍持有 opener 的标签页
+ * 2. BroadcastChannel —— 标签页被刷新、或从地址栏直接打开导致 opener 丢失时的兜底
  *
  * 协议：
- *   子 -> 宿  {__nw:1, t:'req', id, ns, m, a}        方法调用
- *   宿 -> 子  {__nw:1, t:'res', id, r}                正常返回
- *   宿 -> 子  {__nw:1, t:'res', id, e}                异常返回
- *   宿 -> 子  {__nw:1, t:'evt', ns, n, d}             事件推送
- *   子 -> 宿  {__nw:1, t:'hello'}                     子窗口就绪
- *   子 -> 宿  {__nw:1, t:'close'}                     请求关闭自己
- *   子 -> 宿  {__nw:1, ch:1, t:'discover'}            询问哪些标签页能当宿主
- *   宿 -> 子  {__nw:1, ch:1, t:'announce', ns:[...]}  声明自己提供的服务
- *   宿 -> 子  {__nw:1, ch:1, t:'bye'}                 宿主页面即将卸载
+ * 子 -> 宿 {__nw:1, t:'req', id, ns, m, a} 方法调用
+ * 宿 -> 子 {__nw:1, t:'res', id, r} 正常返回
+ * 宿 -> 子 {__nw:1, t:'res', id, e} 异常返回
+ * 宿 -> 子 {__nw:1, t:'evt', ns, n, d} 事件推送
+ * 子 -> 宿 {__nw:1, t:'hello'} 子窗口就绪
+ * 子 -> 宿 {__nw:1, t:'close'} 请求关闭自己
+ * 子 -> 宿 {__nw:1, ch:1, t:'discover'} 询问哪些标签页能当宿主
+ * 宿 -> 子 {__nw:1, ch:1, t:'announce', ns:[...]} 声明自己提供的服务
+ * 宿 -> 子 {__nw:1, ch:1, t:'bye'} 宿主页面即将卸载
  * ========================================================================== */
 (function (global) {
   'use strict';
@@ -440,10 +440,10 @@
   }
 
   /**
-   * 窗口宿主（opener/parent）能处理该命名空间时才走 postMessage。
-   * 典型场景：扩展编辑器开在独立标签页，opener 是主页，
-   * 但 editor.* 服务只存在于另一个标签页的编辑器里 —— 这时必须走广播。
-   */
+ * 窗口宿主（opener/parent）能处理该命名空间时才走 postMessage。
+ * 典型场景：扩展编辑器开在独立标签页，opener 是主页，
+ * 但 editor.* 服务只存在于另一个标签页的编辑器里 —— 这时必须走广播。
+ */
   function windowHostHas (ns) {
     if (!hasWindowHost()) return false;
     if (windowHostId === null) {
@@ -477,12 +477,12 @@
   }
 
   /**
-   * 调用宿主服务
-   * @param {string} ns 命名空间，例如 'desktop'
-   * @param {string} method 方法名
-   * @param {Array} args 参数
-   * @param {number} [timeout] 超时（毫秒）
-   */
+ * 调用宿主服务
+ * @param {string} ns 命名空间，例如 'desktop'
+ * @param {string} method 方法名
+ * @param {Array} args 参数
+ * @param {number} [timeout] 超时（毫秒）
+ */
   function call (ns, method, args, timeout) {
     // 先决定走哪条通道：窗口引用可用且能处理该服务时最可靠，否则退回广播发现
     return Promise.resolve().then(function () {
@@ -596,9 +596,9 @@
 /* ==========================================================================
  * NeoWarp Web Runtime — 存储层
  * 桌面版 tw_config.json / 磁盘文件的浏览器等价实现：
- *   - 设置统一落在 localStorage 的 neowarp:settings
- *   - AI 模型配置落在 neowarp:ai-model-configs（与 AI 助手 / 桌面设置 / 扩展编辑器共用）
- *   - 扩展编辑器的工程文件落在 IndexedDB 虚拟文件系统
+ * - 设置统一落在 localStorage 的 neowarp:settings
+ * - AI 模型配置落在 neowarp:ai-model-configs（与 AI 助手 / 桌面设置 / 扩展编辑器共用）
+ * - 扩展编辑器的工程文件落在 IndexedDB 虚拟文件系统
  * ========================================================================== */
 (function (global) {
   'use strict';
@@ -848,10 +848,10 @@
   }
 
   function takePendingFile () {
-    /* 【修复大文件打开成新项目】编辑器 GUI 启动时可能早于 harmony-bridge.js
-       的 autoOpenHandoffFile 完成（98.6MB sb3 的 fetch + IndexedDB 写入很慢）。
-       先等接续文件就绪信号再读取；加 60s 超时兜底（近百 MB 大项目 fetch + IndexedDB 写入较慢，
-       原 15s 超时会在真机上提前放行导致加载成空项目），同时异常时绝不无限等待。 */
+    /* 修复大文件打开成新项目编辑器 GUI 启动时可能早于 harmony-bridge.js
+ 的 autoOpenHandoffFile 完成（98.6MB sb3 的 fetch + IndexedDB 写入很慢）。
+ 先等接续文件就绪信号再读取；加 60s 超时兜底（近百 MB 大项目 fetch + IndexedDB 写入较慢，
+ 原 15s 超时会在真机上提前放行导致加载成空项目），同时异常时绝不无限等待。 */
     var ready = (typeof global !== 'undefined' && global.__NW_HANDOFF_READY) || Promise.resolve();
     var withTimeout = new Promise(function (resolve) {
       var done = false;
@@ -939,12 +939,12 @@
   }
 
   /**
-   * 向所有子窗口推送事件（页内 iframe + 其它标签页）
-   * @param {string} ns 命名空间
-   * @param {string} name 事件名
-   * @param {*} data 数据
-   * @param {Window} [except] 需要跳过的窗口
-   */
+ * 向所有子窗口推送事件（页内 iframe + 其它标签页）
+ * @param {string} ns 命名空间
+ * @param {string} name 事件名
+ * @param {*} data 数据
+ * @param {Window} [except] 需要跳过的窗口
+ */
   function emit (ns, name, data, except) {
     windows.forEach(function (info, frameWindow) {
       if (frameWindow === except) return;
@@ -999,10 +999,10 @@
 
   /* ------------------------ 跨标签页：BroadcastChannel ------------------------ */
   /**
-   * 桌面版里 AI 助手、扩展编辑器都是独立窗口，靠主进程共享编辑器。
-   * 网页版若把它们开在新标签页，就没有共同宿主了，这里让顶层页面
-   * 通过 BroadcastChannel 兼职提供服务（例如 editor.getProjectCode）。
-   */
+ * 桌面版里 AI 助手、扩展编辑器都是独立窗口，靠主进程共享编辑器。
+ * 网页版若把它们开在新标签页，就没有共同宿主了，这里让顶层页面
+ * 通过 BroadcastChannel 兼职提供服务（例如 editor.getProjectCode）。
+ */
   function handleChannelRequest (data) {
     var service = services[data.ns];
     if (!service) return; // 本标签页没有该服务，交给其它标签页应答
@@ -1106,7 +1106,7 @@
     getAiModelConfigs: function () { return storage.getAiModelConfigs(); },
     saveAiModelConfigs: function (payload) { return storage.saveAiModelConfigs(payload); },
 
-    /* ------------- AI 工作流设置（Plan / Spec / Goal，同步 2.5.0） ------------- */
+    /* ------------- AI 工作流设置（Plan / Spec / Goal，同步 ） ------------- */
     getWorkflowSettings: function () {
       var stored = storage.getSettings();
       return {
@@ -1339,7 +1339,7 @@
         reject(new Error('扩展编辑器响应超时'));
       }, timeout || 30000);
       editorPending.set(requestId, { resolve: resolve, timer: timer });
-      // 上游 2.5.0 协议：editorRequest 携带 type（'get-code'/'insert-code'/
+      // 上游 协议：editorRequest 携带 type（'get-code'/'insert-code'/
       // 'replace-code'/'apply-edit'/'handoff-state'/'save-code'）与 payload。
       NW.host.emit('extepop', 'editorRequest', {
         requestId: requestId,
@@ -1390,7 +1390,7 @@
 
   var ROUTES = {
     /* 主页入口一律走独立标签页（等价桌面版再开一个应用窗口），
-       唯一的例外是右下角的「设置」——它保持在页内浮层窗口。 */
+ 唯一的例外是右下角的「设置」——它保持在页内浮层窗口。 */
     'editor': { url: 'gui/gui.html', title: 'NeoWarp', newTab: true },
     'desktop-settings': { url: 'desktop-settings/desktop-settings.html', title: '设置', width: 1020, height: 720, resizable: false, minimizable: false, maximizable: false },
     'ai-assistant': { url: 'ai/ai-assistant.html', title: 'AI 助手', newTab: true },
@@ -1432,9 +1432,9 @@
     }
 
     /* 独立窗口模式：与桌面版「再开一个 BrowserWindow」等价。
-       鸿蒙离线版由 harmony-bridge.js 覆盖本函数为「真实 OS 子窗口」。
-       这里作为兜底：绝不退回 location.href 整页跳转（会把主页变成子页面），
-       而是优先用 NWWindow 开独立窗口；再不行才尝试 window.open，且失败即止。 */
+ 鸿蒙离线版由 harmony-bridge.js 覆盖本函数为「真实 OS 子窗口」。
+ 这里作为兜底：绝不退回 location.href 整页跳转（会把主页变成子页面），
+ 而是优先用 NWWindow 开独立窗口；再不行才尝试 window.open，且失败即止。 */
     if (merged.newTab) {
       if (global.NWWindow && typeof global.NWWindow.open === 'function') {
         return global.NWWindow.open(Object.assign({ key: key, title: merged.title || route.title }, merged, { url: route.url }));
@@ -1652,21 +1652,21 @@
   }
 
   /**
-   * 打开一个页内窗口
-   * @param {object} options
-   *   key      窗口唯一标识（重复打开会聚焦已存在的实例）
-   *   title    标题
-   *   url      内容地址
-   *   width / height  初始尺寸
-   *   minWidth / minHeight
-   *   resizable  是否可缩放（默认 true）
-   *   maximizable 是否可最大化（默认 true）
-   *   minimizable 是否可最小化（默认 true）
-   *   bare     隐藏标题栏（自带标题的页面）
-   *   singleton 是否单例（默认 true）
-   *   onClose  关闭回调
-   *   onMessage 收到子窗口 postMessage 业务消息时的回调
-   */
+ * 打开一个页内窗口
+ * @param {object} options
+ * key 窗口唯一标识（重复打开会聚焦已存在的实例）
+ * title 标题
+ * url 内容地址
+ * width / height 初始尺寸
+ * minWidth / minHeight
+ * resizable 是否可缩放（默认 true）
+ * maximizable 是否可最大化（默认 true）
+ * minimizable 是否可最小化（默认 true）
+ * bare 隐藏标题栏（自带标题的页面）
+ * singleton 是否单例（默认 true）
+ * onClose 关闭回调
+ * onMessage 收到子窗口 postMessage 业务消息时的回调
+ */
   function open (options) {
     ensureStyles();
     var key = options.key || ('nw-window-' + (++seq));
@@ -1994,7 +1994,7 @@
     if (NW.host) NW.host.trackFrame(frame.contentWindow, { key: key });
 
     /* 焦点在页内窗口内部时，键盘事件不会传到宿主 document。
-       这里在子页面 document 上补一层监听，让 ESC 的行为与桌面版一致。 */
+ 这里在子页面 document 上补一层监听，让 ESC 的行为与桌面版一致。 */
     function bridgeEscape () {
       if (options.closeOnEscape === false) return;
       try {
@@ -2152,7 +2152,7 @@
  * 因此桌面版「主进程开服务 + 手机扫码」的三类远控能力
  * （AI 手机编程、手机观看舞台、多人协作）统一改为：
  *
- *   公共 MQTT broker（信令） → WebRTC datachannel（业务数据 P2P 直连）
+ * 公共 MQTT broker（信令） → WebRTC datachannel（业务数据 P2P 直连）
  *
  * 信令只交换 SDP/ICE，项目数据、AI 会话、舞台帧全部走 P2P，
  * 不经过任何第三方业务服务器。
@@ -2163,7 +2163,7 @@
   var util = global.NW && global.NW.util;
 
   /* 公共信令 broker：全部为公开匿名 WebSocket 端点。
-   * 依次尝试，第一个连上的生效；MQTT 全局对象由 assets/vendor/mqtt.min.js 提供。 */
+ * 依次尝试，第一个连上的生效；MQTT 全局对象由 assets/vendor/mqtt.min.js 提供。 */
   var BROKERS = [
     'wss://broker.emqx.io:8084/mqtt',
     'wss://broker.hivemq.com:8884/mqtt',
@@ -2361,9 +2361,9 @@
   /* ---------------- 房主 ---------------- */
 
   /**
-   * 开房：监听信令主题，接受任意 join 并与之建立 datachannel。
-   * handlers: {onOpen(link), onData(link, obj), onBinary(link, buf), onClose(link), onSignal(msg)}
-   */
+ * 开房：监听信令主题，接受任意 join 并与之建立 datachannel。
+ * handlers: {onOpen(link), onData(link, obj), onBinary(link, buf), onClose(link), onSignal(msg)}
+ */
   function host (room, handlers) {
     var topic = TOPIC_PREFIX + room;
     var links = [];
@@ -2476,9 +2476,9 @@
   /* ---------------- 客人 ---------------- */
 
   /**
-   * 加入房间：join → 收 offer → answer → datachannel。
-   * handlers: {onOpen(link), onData(link, obj), onBinary(link, buf), onClose(link), onFail(error)}
-   */
+ * 加入房间：join → 收 offer → answer → datachannel。
+ * handlers: {onOpen(link), onData(link, obj), onBinary(link, buf), onClose(link), onFail(error)}
+ */
   function join (room, handlers) {
     var topic = TOPIC_PREFIX + room;
     var closed = false;
@@ -2575,7 +2575,7 @@
 
   function qrSvg (text) {
     try {
-      var qrcodeGen = global.qrcode; // qrcode-generator@1.4.4（ai 页自带）
+      var qrcodeGen = global.qrcode; // qrcode-generator@（ai 页自带）
       if (!qrcodeGen) return null;
       var qr = qrcodeGen(0, 'M');
       qr.addData(text);
@@ -2611,17 +2611,17 @@
 /* NeoWarp Web — 协作素材注入 + 手机远控请求网关
  *
  * 1. 协作「素材不互通」修复：
- *    Scratch 项目 JSON 里的造型/声音只是 md5 引用，加载时按 md5 去
- *    assets.scratch.mit.edu 拉取；房主的自定义素材不在官方 CDN 上，
- *    协作对端就会丢素材（桌面版同样存在此问题）。
- *    网页版由房主把素材本体随项目一并传输，对端在这里注册；
- *    之后任何 md5 命中的官方素材请求改从本地已收到的数据应答。
+ * Scratch 项目 JSON 里的造型/声音只是 md5 引用，加载时按 md5 去
+ * assets.scratch.mit.edu 拉取；房主的自定义素材不在官方 CDN 上，
+ * 协作对端就会丢素材（桌面版同样存在此问题）。
+ * 网页版由房主把素材本体随项目一并传输，对端在这里注册；
+ * 之后任何 md5 命中的官方素材请求改从本地已收到的数据应答。
  *
  * 2. AI 手机远控（ai/ai-assistant.html?r=<room>）：
- *    手机端与桌面 remote-bridge.js 完全同一份 UI 代码，桌面通过
- *    Electron 主进程的 SSE + POST 通信；网页版没有主进程，这里把
- *    EventSource 与 fetch('/api/...') 重定向到 WebRTC datachannel，
- *    remote-bridge.js 零改动复用。
+ * 手机端与桌面 remote-bridge.js 完全同一份 UI 代码，桌面通过
+ * Electron 主进程的 SSE + POST 通信；网页版没有主进程，这里把
+ * EventSource 与 fetch('/api/...') 重定向到 WebRTC datachannel，
+ * remote-bridge.js 零改动复用。
  */
 (function (global) {
   'use strict';
@@ -2881,9 +2881,9 @@
  * __phoneRemoteCommand / phoneSyncBroadcast），桌面版由 Electron 主进程
  * 提供 SSE + HTTP 通道；网页版这里用 WebRTC datachannel 承担同样的角色：
  *
- *   手机端消息 {t:'phone-cmd'}  → window.__phoneRemoteCommand() 执行 → 回包
- *   手机端接入                  → 推送完整快照（kind:'snapshot'）
- *   phoneSyncBroadcast()       → {t:'phone-push'} 广播给所有手机
+ * 手机端消息 {t:'phone-cmd'} → window.__phoneRemoteCommand() 执行 → 回包
+ * 手机端接入 → 推送完整快照（kind:'snapshot'）
+ * phoneSyncBroadcast() → {t:'phone-push'} 广播给所有手机
  */
 (function (global) {
   'use strict';

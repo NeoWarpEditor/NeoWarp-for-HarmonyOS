@@ -24,9 +24,9 @@
   const AS_DATA_URL = "url";
 
   /**
-   * @param {HTMLInputElement} input
-   * @returns {boolean}
-   */
+ * @param {HTMLInputElement} input
+ * @returns {boolean}
+ */
   const isCancelEventSupported = (input) => {
     if ("oncancel" in input) {
       // Chrome 113+, Safari 16.4+
@@ -38,19 +38,19 @@
   };
 
   /**
-   * @param {string} accept See MODE_ constants above
-   * @param {string} as See AS_ constants above
-   * @returns {Promise<string>} format given by as parameter
-   */
+ * @param {string} accept See MODE_ constants above
+ * @param {string} as See AS_ constants above
+ * @returns {Promise<string>} format given by as parameter
+ */
   const showFilePrompt = (accept, as) =>
     new Promise((_resolve) => {
       // We can't reliably show an <input> picker without "user interaction" in all environments,
       // so we have to show our own UI anyways. We may as well use this to implement some nice features
       // that native file pickers don't have:
-      //  - Easy drag+drop
-      //  - Reliable cancel button (input cancel event is still not perfect)
-      //    This is important so we can make this just a reporter instead of a command+hat block.
-      //    Without an interface, the script would be stalled if the prompt was cancelled.
+      // - Easy drag+drop
+      // - Reliable cancel button (input cancel event is still not perfect)
+      // This is important so we can make this just a reporter instead of a command+hat block.
+      // Without an interface, the script would be stalled if the prompt was cancelled.
 
       /** @param {string} text */
       const callback = (text) => {
@@ -216,10 +216,10 @@
     });
 
   /**
-   * @param {Blob} blob Data to download
-   * @param {string} file Name of the file
-   * @returns {Promise<void>}
-   */
+ * @param {Blob} blob Data to download
+ * @param {string} file Name of the file
+ * @returns {Promise<void>}
+ */
   const downloadBlob = async (blob, file) => {
     const url = URL.createObjectURL(blob);
     try {
@@ -231,9 +231,9 @@
   };
 
   /**
-   * @param {string} url
-   * @returns {boolean}
-   */
+ * @param {string} url
+ * @returns {boolean}
+ */
   const isDataURL = (url) => {
     try {
       const parsed = new URL(url);
@@ -244,9 +244,9 @@
   };
 
   /**
-   * @param {string} url
-   * @param {string} file
-   */
+ * @param {string} url
+ * @param {string} file
+ */
   const downloadUntrustedURL = async (url, file) => {
     if (isDataURL(url)) {
       // TODO: Scratch.fetch's better handling of data: means this is probably not needed anymore

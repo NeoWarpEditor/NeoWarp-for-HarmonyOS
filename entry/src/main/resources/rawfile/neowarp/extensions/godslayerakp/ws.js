@@ -26,24 +26,24 @@
   const runtime = vm.runtime;
 
   /**
-   * @typedef WebSocketInfo
-   * @property {boolean} destroyed
-   * @property {boolean} errored
-   * @property {string} closeMessage
-   * @property {number} closeCode
-   * @property {string} data
-   * @property {string[]} messageQueue
-   * @property {WebSocket|null} websocket
-   * @property {VM.Thread[]} connectThreads
-   * @property {boolean} messageThreadsRunning
-   * @property {VM.Thread[]} messageThreads
-   * @property {object[]} sendOnceConnected
-   */
+ * @typedef WebSocketInfo
+ * @property {boolean} destroyed
+ * @property {boolean} errored
+ * @property {string} closeMessage
+ * @property {number} closeCode
+ * @property {string} data
+ * @property {string[]} messageQueue
+ * @property {WebSocket|null} websocket
+ * @property {VM.Thread[]} connectThreads
+ * @property {boolean} messageThreadsRunning
+ * @property {VM.Thread[]} messageThreads
+ * @property {object[]} sendOnceConnected
+ */
 
   /**
-   * @param {unknown} exitCode
-   * @return {number} a valid code that won't throw an error in WebSocket#close()
-   */
+ * @param {unknown} exitCode
+ * @return {number} a valid code that won't throw an error in WebSocket#close()
+ */
   const toCloseCode = (exitCode) => {
     const casted = Cast.toNumber(exitCode);
     // Only valid values are 1000 or the range 3000-4999
@@ -54,9 +54,9 @@
   };
 
   /**
-   * @param {unknown} reason
-   * @returns {string} a valid reason that won't throw an error in WebSocket#close()
-   */
+ * @param {unknown} reason
+ * @returns {string} a valid reason that won't throw an error in WebSocket#close()
+ */
   const toCloseReason = (reason) => {
     const casted = Cast.toString(reason);
 
@@ -83,8 +83,8 @@
 
   class WebSocketExtension {
     /**
-     * no need to install runtime as it comes with Scratch var
-     */
+ * no need to install runtime as it comes with Scratch var
+ */
     constructor() {
       /** @type {Record<string, WebSocketInfo>} */
       this.instances = {};

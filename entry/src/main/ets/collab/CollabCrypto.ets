@@ -1,11 +1,12 @@
 /**
+*
  * CollabCrypto —— 协作协议 v3 密码学原语
  *
  * 与桌面版 src-main/collaboration-server.js 的 Node crypto 实现保持一致：
- *   key         = PBKDF2-HMAC-SHA256(password_utf8, salt_16B, 210000, 32)
- *   proof       = HMAC-SHA256(key, nonce_32B).hex()
- *   serverProof = HMAC-SHA256(key, nonce_32B || ":server").hex()
- *   sessionKey  = HMAC-SHA256(key, nonce_32B || ":session") (32B)
+ * key = PBKDF2-HMAC-SHA256(password_utf8, salt_16B, 210000, 32)
+ * proof = HMAC-SHA256(key, nonce_32B).hex
+ * serverProof = HMAC-SHA256(key, nonce_32B || ":server").hex
+ * sessionKey = HMAC-SHA256(key, nonce_32B || ":session") (32B)
  */
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { util } from '@kit.ArkTS';
@@ -112,10 +113,11 @@ export function concatBytes(a: Uint8Array, b: Uint8Array): Uint8Array {
 }
 
 /**
+*
  * 严格 base64 解码：
- *  - 长度必须是 4 的倍数；
- *  - 字符集仅 A-Z a-z 0-9 + /，尾部最多两个 =；
- *  - 非法输入返回 null（绝不静默截断）。
+ * - 长度必须是 4 的倍数；
+ * - 字符集仅 A-Z a-z 0-9 + /，尾部最多两个 =；
+ * - 非法输入返回 null（绝不静默截断）。
  */
 export function base64DecodeStrict(text: string): Uint8Array | null {
   const len: number = text.length;

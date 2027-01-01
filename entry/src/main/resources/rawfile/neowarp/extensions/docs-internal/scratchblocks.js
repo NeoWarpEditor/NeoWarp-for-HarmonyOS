@@ -1,5 +1,5 @@
 /**
- * @turbowarp/scratchblocks v3.6.6
+ * @turbowarp/scratchblocks 
  *
  * Make pictures of Scratch blocks from text.
  *

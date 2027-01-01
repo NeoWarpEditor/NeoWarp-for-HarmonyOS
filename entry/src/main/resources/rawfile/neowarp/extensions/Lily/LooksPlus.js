@@ -21,9 +21,9 @@
   };
 
   /**
-   * @param {VM.BlockUtility} util
-   * @param {unknown} targetName
-   */
+ * @param {VM.BlockUtility} util
+ * @param {unknown} targetName
+ */
   const getSpriteTargetByName = (util, targetName) => {
     const nameString = Scratch.Cast.toString(targetName);
     const target = util.target;

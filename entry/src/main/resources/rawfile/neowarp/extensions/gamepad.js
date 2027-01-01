@@ -17,16 +17,16 @@
   const BUTTON_DEADZONE = 0.05;
 
   /**
-   * @typedef InternalGamepadState
-   * @property {string} id
-   * @property {Gamepad} realGamepad
-   * @property {number} timestamp
-   * @property {number[]} axisDirections
-   * @property {number[]} axisMagnitudes
-   * @property {number[]} axisValues
-   * @property {number[]} buttonValues
-   * @property {boolean[]} buttonPressed
-   */
+ * @typedef InternalGamepadState
+ * @property {string} id
+ * @property {Gamepad} realGamepad
+ * @property {number} timestamp
+ * @property {number[]} axisDirections
+ * @property {number[]} axisMagnitudes
+ * @property {number[]} axisValues
+ * @property {number[]} buttonValues
+ * @property {boolean[]} buttonPressed
+ */
 
   /** @type {Array<InternalGamepadState|null>} */
   let gamepadState = [];
@@ -103,9 +103,9 @@
   });
 
   /**
-   * @param {unknown} index 1-indexed index or 'any'
-   * @returns {InternalGamepadState[]}
-   */
+ * @param {unknown} index 1-indexed index or 'any'
+ * @returns {InternalGamepadState[]}
+ */
   const getGamepads = (index) => {
     if (index === "any") {
       return gamepadState.filter((i) => i);
@@ -118,10 +118,10 @@
   };
 
   /**
-   * @param {InternalGamepadState} gamepad
-   * @param {unknown} buttonIndex 1-indexed index or 'any'
-   * @returns {boolean} false if button does not exist
-   */
+ * @param {InternalGamepadState} gamepad
+ * @param {unknown} buttonIndex 1-indexed index or 'any'
+ * @returns {boolean} false if button does not exist
+ */
   const isButtonPressed = (gamepad, buttonIndex) => {
     if (buttonIndex === "any") {
       return gamepad.buttonPressed.some((i) => i);
@@ -130,29 +130,29 @@
   };
 
   /**
-   * @param {InternalGamepadState} gamepad
-   * @param {unknown} buttonIndex 1-indexed index
-   * @returns {number} 0 if button does not exist
-   */
+ * @param {InternalGamepadState} gamepad
+ * @param {unknown} buttonIndex 1-indexed index
+ * @returns {number} 0 if button does not exist
+ */
   const getButtonValue = (gamepad, buttonIndex) => {
     const value = gamepad.buttonValues[Scratch.Cast.toNumber(buttonIndex) - 1];
     return value || 0;
   };
 
   /**
-   * @param {InternalGamepadState} gamepad
-   * @param {unknown} axisIndex 1-indexed index
-   * @returns {number} 0 if axis does not exist
-   */
+ * @param {InternalGamepadState} gamepad
+ * @param {unknown} axisIndex 1-indexed index
+ * @returns {number} 0 if axis does not exist
+ */
   const getAxisValue = (gamepad, axisIndex) => {
     const axisValue = gamepad.axisValues[Scratch.Cast.toNumber(axisIndex) - 1];
     return axisValue || 0;
   };
 
   /**
-   * @param {InternalGamepadState} gamepad
-   * @param {unknown} startIndex
-   */
+ * @param {InternalGamepadState} gamepad
+ * @param {unknown} startIndex
+ */
   const getAxisPairMagnitude = (gamepad, startIndex) => {
     const magnitude =
       gamepad.axisMagnitudes[Scratch.Cast.toNumber(startIndex) - 1];
@@ -160,9 +160,9 @@
   };
 
   /**
-   * @param {InternalGamepadState} gamepad
-   * @param {unknown} startIndex
-   */
+ * @param {InternalGamepadState} gamepad
+ * @param {unknown} startIndex
+ */
   const getAxisPairDirection = (gamepad, startIndex) => {
     const direction =
       gamepad.axisDirections[Scratch.Cast.toNumber(startIndex) - 1];
@@ -277,45 +277,45 @@
           },
 
           /*
-          {
-            opcode: 'buttonPressedReleased',
-            blockType: Scratch.BlockType.EVENT,
-            text: Scratch.translate('button [b] [pr] of pad [i]'),
-            arguments: {
-              b: {
-                type: Scratch.ArgumentType.NUMBER,
-                defaultValue: '1'
-              },
-              pr: {
-                type: Scratch.ArgumentType.NUMBER,
-                defaultValue: '1',
-                menu: 'pressReleaseMenu'
-              },
-              i: {
-                type: Scratch.ArgumentType.NUMBER,
-                defaultValue: '1',
-                menu: 'padMenu'
-              },
-            },
-          },
+ {
+ opcode: 'buttonPressedReleased',
+ blockType: Scratch.BlockType.EVENT,
+ text: Scratch.translate('button [b] [pr] of pad [i]'),
+ arguments: {
+ b: {
+ type: Scratch.ArgumentType.NUMBER,
+ defaultValue: '1'
+ },
+ pr: {
+ type: Scratch.ArgumentType.NUMBER,
+ defaultValue: '1',
+ menu: 'pressReleaseMenu'
+ },
+ i: {
+ type: Scratch.ArgumentType.NUMBER,
+ defaultValue: '1',
+ menu: 'padMenu'
+ },
+ },
+ },
 
-          {
-            opcode: 'axisMoved',
-            blockType: Scratch.BlockType.EVENT,
-            text: Scratch.translate('axis [b] of pad [i] moved'),
-            arguments: {
-              b: {
-                type: Scratch.ArgumentType.NUMBER,
-                defaultValue: '1'
-              },
-              i: {
-                type: Scratch.ArgumentType.NUMBER,
-                defaultValue: '1',
-                menu: 'padMenu'
-              },
-            },
-          },
-          */
+ {
+ opcode: 'axisMoved',
+ blockType: Scratch.BlockType.EVENT,
+ text: Scratch.translate('axis [b] of pad [i] moved'),
+ arguments: {
+ b: {
+ type: Scratch.ArgumentType.NUMBER,
+ defaultValue: '1'
+ },
+ i: {
+ type: Scratch.ArgumentType.NUMBER,
+ defaultValue: '1',
+ menu: 'padMenu'
+ },
+ },
+ },
+ */
 
           "---",
 
@@ -497,17 +497,17 @@
             ],
           },
           /*
-          pressReleaseMenu: [
-            {
-              text: Scratch.translate('press'),
-              value: 1
-            },
-            {
-              text: Scratch.translate('release'),
-              value: 0
-            }
-          ],
-          */
+ pressReleaseMenu: [
+ {
+ text: Scratch.translate('press'),
+ value: 1
+ },
+ {
+ text: Scratch.translate('release'),
+ value: 0
+ }
+ ],
+ */
         },
       };
     }

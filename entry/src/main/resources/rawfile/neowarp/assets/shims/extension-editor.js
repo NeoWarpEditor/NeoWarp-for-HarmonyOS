@@ -17,9 +17,9 @@
   ];
 
   /* ---------------------- 文件引用 ----------------------
-   * handle:<seq>  —— 真实磁盘文件（持有 FileSystemFileHandle，可直接回写）
-   * vfs:<name>    —— 浏览器虚拟文件（IndexedDB）
-   */
+ * handle:<seq> —— 真实磁盘文件（持有 FileSystemFileHandle，可直接回写）
+ * vfs:<name> —— 浏览器虚拟文件（IndexedDB）
+ */
   var handleSeq = 0;
   var handleMap = new Map();   // 'handle:N' -> FileSystemFileHandle
   var nameMap = new Map();     // 'handle:N' -> 文件名
@@ -59,8 +59,8 @@
   }
 
   /* 保存成功后把 js 内容同步一份到原生沙箱 projects 目录并置为 currentFilePath。
-     扩展编辑器的文件存于 IndexedDB(vfs) 或用户目录，原生 listSendCandidates 扫不到，
-     导致「发送到手机」反复提示"请先保存"。同步后用 bytesToBase64 过桥（file 桥收 base64）。 */
+ 扩展编辑器的文件存于 IndexedDB(vfs) 或用户目录，原生 listSendCandidates 扫不到，
+ 导致「发送到手机」反复提示"请先保存"。同步后用 bytesToBase64 过桥（file 桥收 base64）。 */
   function syncHandoffCandidate (name, content) {
     try {
       var bridge = global.NWHarmony;
@@ -198,7 +198,7 @@
 
   // 界面语言：优先系统语言，中文环境（zh*）视为中文，其余也默认中文
   // （HarmonyOS 离线包面向中文用户；此前未返回该字段导致 AI 面板/扩展编辑器
-  //  一律回退到英文，表现为「扩展编辑器没适配中文」）。
+  // 一律回退到英文，表现为「扩展编辑器没适配中文」）。
   function resolveLocale () {
     var lang = '';
     try { lang = String(global.navigator && global.navigator.language || ''); } catch (e) { lang = ''; }
@@ -304,9 +304,9 @@
     },
 
     /**
-     * 加入「我的扩展」。网页版始终写入本地虚拟文件系统（编辑器的扩展库会读到），
-     * 同时尝试同步给已打开的编辑器；两者任一成功即可。
-     */
+ * 加入「我的扩展」。网页版始终写入本地虚拟文件系统（编辑器的扩展库会读到），
+ * 同时尝试同步给已打开的编辑器；两者任一成功即可。
+ */
     addToMyExtensions: function (id, name, code) {
       var fileName = (name || id || 'extension').replace(/[\\/:*?"<>|]/g, '_');
       if (!/\.js$/i.test(fileName)) fileName += '.js';
@@ -392,9 +392,9 @@
       return extepopCall('respondEditor', [requestId, result], 10000);
     },
 
-    /* --------------------------- 同步上游 2.5.0 新增能力 --------------------------- */
+    /* --------------------------- 同步上游 新增能力 --------------------------- */
     // 扩展编辑器「接续」：走原生方向选择（发送到电脑 / 发送到手机）。
-    // 【0.0.15】失败时 toast 错误，避免「点了没反应」；与 Scratch 编辑器一致。
+    // 失败时 toast 错误，避免「点了没反应」；与 Scratch 编辑器一致。
     openHandoff: function () {
       if (global.NWHandoff && typeof global.NWHandoff.chooseAndSend === 'function') {
         return Promise.resolve(global.NWHandoff.chooseAndSend()).then(function (r) {

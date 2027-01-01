@@ -1,10 +1,11 @@
 /**
+*
  * ArkWeb ⇄ ArkTS 双向桥
  *
  * 正向：javaScriptProxy 注入 window.HarmonyNative.invoke(ns, method, argsJson)
- *       → NativeServices.dispatch（显式 switch，零反射）
+ * → NativeServices.dispatch（显式 switch，零反射）
  * 反向：runJavaScript 调用 window.NWHost.emit(ns, name, data)
- *       → 复用仓库既有 web/src/core/30-host.js 的事件总线
+ * → 复用仓库既有 web/src/core/30-host.js 的事件总线
  *
  * 离线拦截：所有请求映射到 rawfile/neowarp/**；
  * 任何非本地 http(s) 请求直接返回空响应（渲染层二次阻断出网）。
@@ -17,6 +18,7 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { NativeServices } from './NativeServices';
 import { PerformanceManager } from '../common/PerformanceManager';
 import { WindowBus } from '../common/WindowBus';
+import { StageFrameStore, StageFrameSnapshot } from '../common/StageFrameStore';
 import { HandoffManager } from '../handoff/HandoffManager';
 import {
   DeviceSnapshot, TaskStats, SpriteStat,
@@ -60,24 +62,25 @@ export class HarmonyBridge {
     this.perf = perf;
   }
 
-  /**
-   * javaScriptProxy 暴露的唯一方法（asyncMethodList: ['invoke']）。
-   *
-   * 【根因修复 · 双通道返回】
-   * 华为开发者文档明确：javaScriptProxy 的 asyncMethodList 方法「无法获取返回值」，
-   * JS 侧 .then() 拿到的是 0 而非 ArkTS return 的 JSON —— 这正是真机
-   * 接续/协作/任务管理器「[0] 原生服务暂不可用」的根因（编辑器 CPU/RAM 走
-   * runJavaScript 事件推送故正常）。参数也可能被 ArkWeb 打包成数组。
-   *
-   * 因此采用双通道：
-   *  1) 主通道：处理完后用 runJavaScript 把 envelope 推回 Web 的
-   *     window.__nwBridgeResolve(requestId, json)，Web 侧按 requestId 配对 Promise；
-   *     这是与编辑器 CPU/RAM 相同的、真机已证明可靠的通道。
-   *  2) 兼容通道：仍有 return（供部分版本能从 Promise 拿到返回值时使用）。
-   *
-   * 参数兼容：数组打包 invoke(['ns','method','{}','reqId']) 与
-   * 独立参数 invoke('ns','method','{}','reqId') 两种形态都解包。
-   */
+/**
+  *
+ * javaScriptProxy 暴露的唯一方法（asyncMethodList: ['invoke']）。
+ *
+ * 根因修复 · 双通道返回
+ * 华为开发者文档明确：javaScriptProxy 的 asyncMethodList 方法「无法获取返回值」，
+ * JS 侧 .then 拿到的是 0 而非 ArkTS return 的 JSON —— 这正是真机
+ * 接续/协作/任务管理器「[0] 原生服务暂不可用」的根因（编辑器 CPU/RAM 走
+ * runJavaScript 事件推送故正常）。参数也可能被 ArkWeb 打包成数组。
+ *
+ * 因此采用双通道：
+ * 1) 主通道：处理完后用 runJavaScript 把 envelope 推回 Web 的
+ * window.__nwBridgeResolve(requestId, json)，Web 侧按 requestId 配对 Promise；
+ * 这是与编辑器 CPU/RAM 相同的、真机已证明可靠的通道。
+ * 2) 兼容通道：仍有 return（供部分版本能从 Promise 拿到返回值时使用）。
+ *
+ * 参数兼容：数组打包 invoke(['ns','method','{}','reqId']) 与
+ * 独立参数 invoke('ns','method','{}','reqId') 两种形态都解包。
+ */
   async invoke(p1: string[] | string, p2?: string, p3?: string, p4?: string): Promise<string> {
     let ns: string = '';
     let method: string = '';
@@ -203,17 +206,18 @@ export class HarmonyBridge {
     return this.manifest !== null ? Object.keys(this.manifest.files).length : 0;
   }
 
-  /**
-   * 离线请求拦截。所有页面以 VIRTUAL_ORIGIN（https://neowarp.local）加载，
-   * 因此每个子资源（图片/字体/worker/fetch）都会落到这里，统一映射回 rawfile。
-   * 返回 null 表示交给 ArkWeb 默认处理；返回空响应表示拒绝（外部网络请求）。
-   */
+/**
+  *
+ * 离线请求拦截。所有页面以 VIRTUAL_ORIGIN（https://neowarp.local）加载，
+ * 因此每个子资源（图片/字体/worker/fetch）都会落到这里，统一映射回 rawfile。
+ * 返回 null 表示交给 ArkWeb 默认处理；返回空响应表示拒绝（外部网络请求）。
+ */
   intercept(request: WebResourceRequest): WebResourceResponse | null {
     const url: string = request.getRequestUrl();
 
     // 0) data:/blob: 为内联资源（自定义扩展的 data:application/javascript、
-    //    worker blob: 等），内容已随 URL/内存提供，绝不能被拦截改写，否则会把
-    //    内联脚本清空并触发「Error in unsandboxed script data:...」。交回内核。
+    // worker blob: 等），内容已随 URL/内存提供，绝不能被拦截改写，否则会把
+    // 内联脚本清空并触发「Error in unsandboxed script data:...」。交回内核。
     if (url.startsWith('data:') || url.startsWith('blob:')) {
       return null;
     }
@@ -234,16 +238,23 @@ export class HarmonyBridge {
     }
 
     // 2.5) 接续接收文件：neowarp.local/handoff-files/<name> → 沙箱 filesDir/handoff/<name>
-    //      编辑器通过该路径流式加载接收的 sb3/js（避免 base64 过桥的体积与内存问题）
+    // 编辑器通过该路径流式加载接收的 sb3/js（避免 base64 过桥的体积与内存问题）
     if (url.indexOf('/handoff-files/') >= 0) {
       return this.respondHandoffFile(url);
     }
 
     // 2.6) 项目分析缓存：neowarp.local/analysis-cache/current-project.json
-    //      编辑器分片写入沙箱，分析窗口经此端点无大小限制读取 projectJSON，
-    //      绕开跨窗口 RPC 与 javaScriptProxy 的 2MB 限制（大项目会失败）。
+    // 编辑器分片写入沙箱，分析窗口经此端点无大小限制读取 projectJSON，
+    // 绕开跨窗口 RPC 与 javaScriptProxy 的 2MB 限制（大项目会失败）。
     if (url.indexOf('/analysis-cache/') >= 0) {
       return this.respondAnalysisCache();
+    }
+
+    // 2.65) SOLO 放大舞台帧直供：neowarp.local/__nw-stage-frame/current.jpg?since=<seq>
+    // 直接返回原生内存中的最新 JPEG 字节（ArrayBuffer），不经过 bus.publish 跨窗口 runJavaScript 注入、
+    // 不经 JSON 双重编码；有新帧返回 200+字节，无新帧返回 204（客户端串行拉取，帧永不积压）。
+    if (url.indexOf('/__nw-stage-frame/') >= 0) {
+      return this.respondStageFrame(url);
     }
 
     // 3) 本页面虚拟域名及任何含 neowarp/ 的本地 URL → rawfile 相对路径
@@ -256,9 +267,9 @@ export class HarmonyBridge {
     }
 
     // 4) 其余外部请求（AI 助手自定义端点、用户配置的服务等）放行到 ArkWeb
-    //    真实出网。0.0.6 前一律返回空响应（离线硬保证），导致 AI 助手无法调用。
-    //    返回 null = 交给内核按默认网络栈处理；素材/扩展域名已在上面映射回
-    //    rawfile，仍保持离线可用，不会被这里放行。
+    // 真实出网。 前一律返回空响应（离线硬保证），导致 AI 助手无法调用。
+    // 返回 null = 交给内核按默认网络栈处理；素材/扩展域名已在上面映射回
+    // rawfile，仍保持离线可用，不会被这里放行。
     return null;
   }
 
@@ -268,7 +279,7 @@ export class HarmonyBridge {
       return true;
     }
     // 兼容历史 resource://rawfile/neowarp/** 与相对路径
-    // 注意：data:/blob: 已在 intercept() 顶部直接放行，不进入此处。
+    // 注意：data:/blob: 已在 intercept 顶部直接放行，不进入此处。
     return url.includes(RAWFILE_ROOT) || url.startsWith('resource://') || url.startsWith('file://');
   }
 
@@ -290,11 +301,12 @@ export class HarmonyBridge {
     return false;
   }
 
-  /**
-   * 素材 CDN URL → library 相对路径。
-   * URL 形如 .../internalapi/asset/<md5>/get/，本地文件为 <md5>.<ext>。
-   * 同时兼容 .../internalapi/asset/<md5>.svg/get/ 带扩展名形式。
-   */
+/**
+  *
+ * 素材 CDN URL → library 相对路径。
+ * URL 形如 .../internalapi/asset/<md5>/get/，本地文件为 <md5>.<ext>。
+ * 同时兼容 .../internalapi/asset/<md5>.svg/get/ 带扩展名形式。
+ */
   private md5Path(url: string): string {
     const clean: string = url.split('?')[0].split('#')[0];
     const segs: string[] = clean.split('/');
@@ -341,11 +353,12 @@ export class HarmonyBridge {
     return '';
   }
 
-  /**
-   * 扩展 URL → extensions 相对路径。
-   * URL 形如 https://extensions.turbowarp.org/lab/face-sensing.js，
-   * 本地文件为 extensions/lab/face-sensing.js。
-   */
+/**
+  *
+ * 扩展 URL → extensions 相对路径。
+ * URL 形如 https://extensions.turbowarp.org/lab/face-sensing.js，
+ * 本地文件为 extensions/lab/face-sensing.js。
+ */
   private extensionPath(url: string): string {
     let path: string = url;
     const schemeEnd: number = path.indexOf('://');
@@ -417,11 +430,44 @@ export class HarmonyBridge {
     return path;
   }
 
-  /**
-   * 伺服接续接收的沙箱文件（编辑器自动加载接收项目用）。
-   * 只允许 basename，杜绝路径穿越；响应 no-store 防止旧内容缓存。
-   */
+/**
+  *
+ * 伺服接续接收的沙箱文件（编辑器自动加载接收项目用）。
+ * 只允许 basename，杜绝路径穿越；响应 no-store 防止旧内容缓存。
+ */
   /** 项目分析缓存读取：filesDir/analysis-cache/current-project.json → WebView，无大小限制 */
+  /** SOLO 舞台帧直供端点：200 返回最新 JPEG 字节；since 已是最新序号时返回 204 空响应 */
+  private respondStageFrame(url: string): WebResourceResponse {
+    const snap: StageFrameSnapshot = StageFrameStore.get().getSnapshot();
+    const m: RegExpMatchArray | null = url.match(/[?&]since=(\d+)/);
+    const since: number = m !== null ? Number(m[1]) : -1;
+    const hasNew: boolean = snap.seq > 0 && snap.bytes.byteLength > 0 && snap.seq !== since;
+    const response = new WebResourceResponse();
+    if (!hasNew) {
+      response.setResponseMimeType('image/jpeg');
+      response.setResponseCode(204);
+      response.setReasonMessage('No Content');
+      response.setResponseData('');
+      response.setResponseHeader([
+        { headerKey: 'Cache-Control', headerValue: 'no-store' },
+        { headerKey: 'X-Stage-Seq', headerValue: String(snap.seq) }
+      ]);
+      response.setResponseIsReady(true);
+      return response;
+    }
+    response.setResponseMimeType('image/jpeg');
+    response.setResponseHeader([
+      { headerKey: 'Cache-Control', headerValue: 'no-store' },
+      { headerKey: 'X-Stage-Seq', headerValue: String(snap.seq) },
+      { headerKey: 'Access-Control-Allow-Origin', headerValue: '*' }
+    ]);
+    response.setResponseData(snap.bytes);
+    response.setResponseCode(200);
+    response.setReasonMessage('OK');
+    response.setResponseIsReady(true);
+    return response;
+  }
+
   private respondAnalysisCache(): WebResourceResponse | null {
     const path: string = `${this.context.filesDir}/analysis-cache/current-project.json`;
     try {
@@ -445,12 +491,13 @@ export class HarmonyBridge {
     }
   }
 
-  /**
-   * 顺序分块读取整个文件到指定大小的 ArrayBuffer。
-   * 华为官方文档 fs.ReadOptions：offset 是「文件内读取偏移」，读出的数据总是写到传入
-   * ArrayBuffer 的索引 0。因此每次用独立的中转 buffer 承接 readSync，再按 position
-   * 拷贝到目标 out 的对应区段，保证字节位置严格正确；读不满预期大小则抛错。
-   */
+/**
+  *
+ * 顺序分块读取整个文件到指定大小的 ArrayBuffer。
+ * 华为官方文档 fs.ReadOptions：offset 是「文件内读取偏移」，读出的数据总是写到传入
+ * ArrayBuffer 的索引 0。因此每次用独立的中转 buffer 承接 readSync，再按 position
+ * 拷贝到目标 out 的对应区段，保证字节位置严格正确；读不满预期大小则抛错。
+ */
   private readWholeFileBytes(path: string, size: number): ArrayBuffer {
     const out: ArrayBuffer = new ArrayBuffer(size);
     const dst: Uint8Array = new Uint8Array(out);
@@ -499,7 +546,7 @@ export class HarmonyBridge {
       if (stat.size <= 0 || stat.size > HANDOFF_FILE_MAX_BYTES) {
         return this.emptyResponse();
       }
-      // 【0.0.48 根因修复】此前循环把每块 readSync 读进同一个大 buffer、传 offset: position，
+      // 根因修复此前循环把每块 readSync 读进同一个大 buffer、传 offset: position，
       // 误以为 offset 是 buffer 内写入偏移。华为官方文档（fs.ReadOptions.offset）：
       // offset 是「文件内读取位置」（Start position of the file to read），数据始终从
       // 传入 ArrayBuffer 的索引 0 开始写入！导致第 2 块起不断覆盖 buffer 头部，文件末尾
@@ -513,7 +560,7 @@ export class HarmonyBridge {
         { headerKey: 'Cache-Control', headerValue: 'no-store' },
         { headerKey: 'X-NeoWarp-Handoff-File', headerValue: name }
       ]);
-      // 【0.0.12 根因修复】接续文件是 sb3（ZIP）等二进制，绝不能设文本编码。
+      // 根因修复接续文件是 sb3（ZIP）等二进制，绝不能设文本编码。
       // 一旦调用 UTF-8 编码设置，ArkWeb 会把字节按 UTF-8 解码成字符串，
       // ZIP 的 0x50 0x4B 等字节被替换字符 \uFFFD 破坏，编辑器拿到的就是乱码，
       // JSON.parse 报错 "Unexpected token ... is not valid JSON"（真机截图实证）。
@@ -528,12 +575,13 @@ export class HarmonyBridge {
     }
   }
 
-  /**
-   * 华为文档《JS 字节码缓存》：JS 资源在 intercept 响应头里带 E-Tag / Last-Modified /
-   * ResponseDataID 后，ArkWeb 内核会为该 JS 生成 CodeCache。标识用 asset-manifest.json
-   * 里该文件的内容 SHA-256 —— 内容变则标识变，缓存自动失效，杜绝「改了不生效」。
-   * 返回空串表示该资源无 hash（非 JS 或 manifest 缺失）。
-   */
+/**
+  *
+ * 华为文档《JS 字节码缓存》：JS 资源在 intercept 响应头里带 E-Tag / Last-Modified /
+ * ResponseDataID 后，ArkWeb 内核会为该 JS 生成 CodeCache。标识用 asset-manifest.json
+ * 里该文件的内容 SHA-256 —— 内容变则标识变，缓存自动失效，杜绝「改了不生效」。
+ * 返回空串表示该资源无 hash（非 JS 或 manifest 缺失）。
+ */
   manifestHash(relative: string): string {
     if (this.manifest === null) return '';
     const value: string | undefined = this.manifest.files[relative];
@@ -546,12 +594,13 @@ export class HarmonyBridge {
     return lower.endsWith('.js') || lower.endsWith('.mjs') || lower.endsWith('.cjs');
   }
 
-  /**
-   * 华为文档《加速Web页面的访问 · 预编译JavaScript生成字节码缓存》：
-   * 在 Web 组件 onControllerAttached 后调用，提前把热 JS 编译成字节码缓存。
-   * E-Tag / Last-Modified 必须与 intercept 响应头一致（同一 hash 源），
-   * 否则缓存不命中。异步后台执行，不阻塞页面加载。
-   */
+/**
+  *
+ * 华为文档《加速Web页面的访问 · 预编译JavaScript生成字节码缓存》：
+ * 在 Web 组件 onControllerAttached 后调用，提前把热 JS 编译成字节码缓存。
+ * E-Tag / Last-Modified 必须与 intercept 响应头一致（同一 hash 源），
+ * 否则缓存不命中。异步后台执行，不阻塞页面加载。
+ */
   precompileHotScripts(controller: webview.WebviewController): void {
     // 编辑器最重的构建产物 + 主页运行时：冷启动/切编辑器最耗时
     const hot: string[] = [
@@ -628,9 +677,9 @@ export class HarmonyBridge {
       response.setResponseEncoding('utf-8');
       let text: string = this.textFromBytes(bytes);
       // 编辑器页面：注入接续待打开文件（接收完成自动加载）。
-      // 【0.0.11 根因修复】注入点必须在 harmony-bridge.js 之前！
+      // 根因修复注入点必须在 harmony-bridge.js 之前！
       // gui.html 中 <script src="harmony-bridge.js"> 是同步脚本，浏览器解析到它时
-      // 立即执行 installHandoff()，其中 autoOpenHandoffFile() 同步读取
+      // 立即执行 installHandoff，其中 autoOpenHandoffFile 同步读取
       // window.__NW_HANDOFF_OPEN。若注入点放在 </head> 前（harmony-bridge.js 之后），
       // 读取时该变量尚不存在 → return false → pending DB 从未写入 → GUI 新建空项目。
       // 因此把 payload 插到 <head> 之后、所有 <script> 之前，保证消费时变量已就绪。

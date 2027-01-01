@@ -1,10 +1,10 @@
 /* NeoWarp 网页版 PWA 引导脚本
  *
  * 职责：
- *   1. 注册根作用域的 Service Worker（sw.js）
- *   2. 新版本接管后自动刷新页面（首次注册不触发，避免多余加载）
- *   3. 页面空闲后触发 SW 预热，把编辑器产物提前拉进缓存 —— 这是「打开编辑器更快」的关键
- *   4. 暴露 window.NeoWarpPWA.reset()，供「清除缓存并重试」按钮调用
+ * 1. 注册根作用域的 Service Worker（sw.js）
+ * 2. 新版本接管后自动刷新页面（首次注册不触发，避免多余加载）
+ * 3. 页面空闲后触发 SW 预热，把编辑器产物提前拉进缓存 —— 这是「打开编辑器更快」的关键
+ * 4. 暴露 window.NeoWarpPWA.reset()，供「清除缓存并重试」按钮调用
  *
  * 兼容根域名与子路径部署：SW 地址由本脚本自身的 URL 推导，而不是写死 '/sw.js'。
  */
@@ -94,13 +94,13 @@
   };
 
   /* ============================================================================
-     【鸿蒙版】禁用 Service Worker。
-     所有资源本就在本地 rawfile，SW 缓存没有任何加速意义；反而因为 sw.js 的
-     VERSION 固定、staleWhileRevalidate 先返回旧缓存，导致应用升级后主页/JS
-     一直跑旧文件（换 Logo、改代码都不生效）。这里在鸿蒙虚拟域名下启动即
-     注销所有 SW 并清空 CacheStorage，保证每次都读最新 rawfile。
-     网页部署（非 neowarp.local）保持原有 PWA 行为不变。
-     ============================================================================ */
+ 鸿蒙版禁用 Service Worker。
+ 所有资源本就在本地 rawfile，SW 缓存没有任何加速意义；反而因为 sw.js 的
+ VERSION 固定、staleWhileRevalidate 先返回旧缓存，导致应用升级后主页/JS
+ 一直跑旧文件（换 Logo、改代码都不生效）。这里在鸿蒙虚拟域名下启动即
+ 注销所有 SW 并清空 CacheStorage，保证每次都读最新 rawfile。
+ 网页部署（非 neowarp.local）保持原有 PWA 行为不变。
+ ============================================================================ */
   var IS_HARMONY_LOCAL = /^https?:\/\/neowarp\.local(:\d+)?$/i.test(location.origin);
   if (IS_HARMONY_LOCAL) {
     (function disableSW () {

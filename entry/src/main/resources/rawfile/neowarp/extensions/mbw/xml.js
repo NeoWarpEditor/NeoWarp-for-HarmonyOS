@@ -12,9 +12,9 @@
       this.domParser = new DOMParser();
     }
     /**
-     * @param {string} string
-     * @returns {{xml: null; error: string} | {xml: HTMLElement; error: null}}
-     */
+ * @param {string} string
+ * @returns {{xml: null; error: string} | {xml: HTMLElement; error: null}}
+ */
     stringToXml(string) {
       const doc = this.domParser.parseFromString(string, "application/xml");
       const error = doc.querySelector("parsererror");
@@ -29,16 +29,16 @@
       return element.outerHTML;
     }
     /**
-     * @param {Element} element
-     * @param {string} query
-     */
+ * @param {Element} element
+ * @param {string} query
+ */
     resolveQuery(element, query) {
       return element.matches(query) ? element : element.querySelector(query);
     }
     /**
-     * @param {Element} element
-     * @param {string} query
-     */
+ * @param {Element} element
+ * @param {string} query
+ */
     resolveQueryAll(element, query) {
       const response = [...element.querySelectorAll(query)];
       if (element.matches(query)) {
@@ -56,9 +56,9 @@
         color1: "#6c2b5f",
         blocks: [
           // For translations:
-          //  - Block text should be translated
-          //  - Default XML and attributes should NOT be translated because we can't expect translators
-          //    to know how to write valid XML in their language.
+          // - Block text should be translated
+          // - Default XML and attributes should NOT be translated because we can't expect translators
+          // to know how to write valid XML in their language.
           {
             opcode: "isValid",
             blockType: Scratch.BlockType.BOOLEAN,
@@ -361,27 +361,27 @@
     }
 
     /**
-     * @param {object} args
-     * @param {unknown} args.MAYBE_XML
-     */
+ * @param {object} args
+ * @param {unknown} args.MAYBE_XML
+ */
     isValid({ MAYBE_XML }) {
       const { xml } = this.stringToXml(Scratch.Cast.toString(MAYBE_XML));
       return xml !== null;
     }
 
     /**
-     * @param {object} args
-     * @param {unknown} args.MAYBE_XML
-     */
+ * @param {object} args
+ * @param {unknown} args.MAYBE_XML
+ */
     errorMessage({ MAYBE_XML }) {
       const { xml, error } = this.stringToXml(Scratch.Cast.toString(MAYBE_XML));
       return xml === null ? error : "";
     }
 
     /**
-     * @param {object} args
-     * @param {unknown} args.XML
-     */
+ * @param {object} args
+ * @param {unknown} args.XML
+ */
     tagName({ XML }) {
       const { xml } = this.stringToXml(Scratch.Cast.toString(XML));
       if (xml === null) {
@@ -391,9 +391,9 @@
     }
 
     /**
-     * @param {object} args
-     * @param {unknown} args.XML
-     */
+ * @param {object} args
+ * @param {unknown} args.XML
+ */
     textContent({ XML }) {
       const { xml } = this.stringToXml(Scratch.Cast.toString(XML));
       if (xml === null) {
@@ -403,10 +403,10 @@
     }
 
     /**
-     * @param {object} args
-     * @param {unknown} args.XML
-     * @param {unknown} args.VALUE
-     */
+ * @param {object} args
+ * @param {unknown} args.XML
+ * @param {unknown} args.VALUE
+ */
     setTextContent({ XML, VALUE }) {
       const { xml } = this.stringToXml(Scratch.Cast.toString(XML));
       if (xml === null) {
@@ -417,9 +417,9 @@
     }
 
     /**
-     * @param {object} args
-     * @param {unknown} args.XML
-     */
+ * @param {object} args
+ * @param {unknown} args.XML
+ */
     innerHTML({ XML }) {
       const { xml } = this.stringToXml(Scratch.Cast.toString(XML));
       if (xml === null) {
@@ -429,10 +429,10 @@
     }
 
     /**
-     * @param {object} args
-     * @param {unknown} args.XML
-     * @param {unknown} args.VALUE
-     */
+ * @param {object} args
+ * @param {unknown} args.XML
+ * @param {unknown} args.VALUE
+ */
     setInnerHTML({ XML, VALUE }) {
       const { xml } = this.stringToXml(Scratch.Cast.toString(XML));
       if (xml === null) {
@@ -451,9 +451,9 @@
     }
 
     /**
-     * @param {object} args
-     * @param {unknown} args.XML
-     */
+ * @param {object} args
+ * @param {unknown} args.XML
+ */
     attributes({ XML }) {
       const { xml } = this.stringToXml(Scratch.Cast.toString(XML));
       if (xml === null) {
@@ -463,20 +463,20 @@
     }
 
     /**
-     * @param {object} args
-     * @param {unknown} args.XML
-     * @param {unknown} args.ATTR
-     */
+ * @param {object} args
+ * @param {unknown} args.XML
+ * @param {unknown} args.ATTR
+ */
     hasAttribute({ XML, ATTR }) {
       return this.getAttribute({ XML, ATTR }) !== "";
     }
 
     /**
-     * @param {object} args
-     * @param {unknown} args.ATTR
-     * @param {unknown} args.XML
-     * @param {unknown} args.VALUE
-     */
+ * @param {object} args
+ * @param {unknown} args.ATTR
+ * @param {unknown} args.XML
+ * @param {unknown} args.VALUE
+ */
     setAttribute({ ATTR, XML, VALUE }) {
       const { xml } = this.stringToXml(Scratch.Cast.toString(XML));
       if (xml === null) {
@@ -490,10 +490,10 @@
     }
 
     /**
-     * @param {object} args
-     * @param {unknown} args.ATTR
-     * @param {unknown} args.XML
-     */
+ * @param {object} args
+ * @param {unknown} args.ATTR
+ * @param {unknown} args.XML
+ */
     getAttribute({ ATTR, XML }) {
       const { xml } = this.stringToXml(Scratch.Cast.toString(XML));
       if (xml === null) {
@@ -503,10 +503,10 @@
     }
 
     /**
-     * @param {object} args
-     * @param {unknown} args.ATTR
-     * @param {unknown} args.XML
-     */
+ * @param {object} args
+ * @param {unknown} args.ATTR
+ * @param {unknown} args.XML
+ */
     removeAttribute({ ATTR, XML }) {
       const { xml } = this.stringToXml(Scratch.Cast.toString(XML));
       if (xml === null) {
@@ -517,17 +517,17 @@
     }
 
     /**
-     * @param {object} args
-     * @param {unknown} args.XML
-     */
+ * @param {object} args
+ * @param {unknown} args.XML
+ */
     hasChildren({ XML }) {
       return this.childrenAmount({ XML }) !== 0;
     }
 
     /**
-     * @param {object} args
-     * @param {unknown} args.XML
-     */
+ * @param {object} args
+ * @param {unknown} args.XML
+ */
     childrenAmount({ XML }) {
       const { xml } = this.stringToXml(Scratch.Cast.toString(XML));
       if (xml === null) {
@@ -537,10 +537,10 @@
     }
 
     /**
-     * @param {object} args
-     * @param {unknown} args.CHILD
-     * @param {unknown} args.XML
-     */
+ * @param {object} args
+ * @param {unknown} args.CHILD
+ * @param {unknown} args.XML
+ */
     addChild({ CHILD, XML }) {
       const { xml } = this.stringToXml(Scratch.Cast.toString(XML));
       if (xml === null) {
@@ -555,11 +555,11 @@
     }
 
     /**
-     * @param {object} args
-     * @param {unknown} args.NO
-     * @param {unknown} args.XML
-     * @param {unknown} args.CHILD
-     */
+ * @param {object} args
+ * @param {unknown} args.NO
+ * @param {unknown} args.XML
+ * @param {unknown} args.CHILD
+ */
     replaceChild({ NO, XML, CHILD }) {
       const { xml } = this.stringToXml(Scratch.Cast.toString(XML));
       if (xml === null) {
@@ -579,10 +579,10 @@
     }
 
     /**
-     * @param {object} args
-     * @param {unknown} args.NO
-     * @param {unknown} args.XML
-     */
+ * @param {object} args
+ * @param {unknown} args.NO
+ * @param {unknown} args.XML
+ */
     getChild({ NO, XML }) {
       const { xml } = this.stringToXml(Scratch.Cast.toString(XML));
       if (xml === null) {
@@ -596,10 +596,10 @@
     }
 
     /**
-     * @param {object} args
-     * @param {unknown} args.NO
-     * @param {unknown} args.XML
-     */
+ * @param {object} args
+ * @param {unknown} args.NO
+ * @param {unknown} args.XML
+ */
     removeChild({ NO, XML }) {
       const { xml } = this.stringToXml(Scratch.Cast.toString(XML));
       if (xml === null) {
@@ -614,10 +614,10 @@
     }
 
     /**
-     * @param {object} args
-     * @param {unknown} args.QUERY
-     * @param {unknown} args.XML
-     */
+ * @param {object} args
+ * @param {unknown} args.QUERY
+ * @param {unknown} args.XML
+ */
     querySuccessful({ QUERY, XML }) {
       const { xml } = this.stringToXml(Scratch.Cast.toString(XML));
       if (xml === null) {
@@ -628,10 +628,10 @@
     }
 
     /**
-     * @param {object} args
-     * @param {unknown} args.QUERY
-     * @param {unknown} args.XML
-     */
+ * @param {object} args
+ * @param {unknown} args.QUERY
+ * @param {unknown} args.XML
+ */
     querySelector({ QUERY, XML }) {
       const { xml } = this.stringToXml(Scratch.Cast.toString(XML));
       if (xml === null) {
@@ -644,10 +644,10 @@
       return this.xmlToString(child);
     }
     /**
-     * @param {object} args
-     * @param {unknown} args.QUERY
-     * @param {unknown} args.XML
-     */
+ * @param {object} args
+ * @param {unknown} args.QUERY
+ * @param {unknown} args.XML
+ */
     querySelectorAll({ QUERY, XML }) {
       const { xml } = this.stringToXml(Scratch.Cast.toString(XML));
       if (xml === null) {

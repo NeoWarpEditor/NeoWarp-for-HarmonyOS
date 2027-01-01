@@ -13,9 +13,9 @@
   const MAX_CHAR_LEN = 6;
 
   /**
-   * @param {string} str
-   * @returns {string}
-   */
+ * @param {string} str
+ * @returns {string}
+ */
   const encode = (str) => {
     let encoded = "";
     for (let i = 0; i < str.length; ++i) {
@@ -29,9 +29,9 @@
   };
 
   /**
-   * @param {string} str
-   * @returns {string}
-   */
+ * @param {string} str
+ * @returns {string}
+ */
   const decode = (str) => {
     if (str === "") {
       return "";

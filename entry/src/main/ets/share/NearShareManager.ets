@@ -1,19 +1,20 @@
 /**
+*
  * NearShareManager —— 鸿蒙专属「碰一碰快速分享 / 隔空传送」门面（单例）
  *
  * 基于华为 Share Kit（@kit.ShareKit），与官方样例 knock-share / GesturesShare
  * 同构，但只做「把本机 sb3/js 项目发出去」这一件事：
- *   - harmonyShare.on('knockShare')    碰一碰：两机顶部轻碰触发
- *   - harmonyShare.on('gesturesShare') 隔空传送：一抓一放手势触发
- *   回调里用 SharableTarget.share(SharedData) 把当前选中的沙箱文件发给对端。
+ * - harmonyShare.on('knockShare') 碰一碰：两机顶部轻碰触发
+ * - harmonyShare.on('gesturesShare') 隔空传送：一抓一放手势触发
+ * 回调里用 SharableTarget.share(SharedData) 把当前选中的沙箱文件发给对端。
  *
  * 设计约束（与现有功能零冲突）：
- *   - 不触碰接续会话（HandoffManager）、局域网协作（CollabServer）、手机预览，
- *     它们走各自的 HTTP/MQTT 通道；本服务只注册系统分享监听、发本地文件。
- *   - 常驻监听：EntryAbility 窗口就绪后 enable('both')，应用运行期间始终有效；
- *     无主页入口、无需点击面板，只有应用销毁时才注销。
- *   - 零权限：Share Kit 不涉及权限申请，canIUse 能力探测后再注册。
- *   - 只服务鸿蒙：本文件与对应 Web 面板仅在鸿蒙 HAP 内，其它平台不存在。
+ * - 不触碰接续会话（HandoffManager）、局域网协作（CollabServer）、手机预览，
+ * 它们走各自的 HTTP/MQTT 通道；本服务只注册系统分享监听、发本地文件。
+ * - 常驻监听：EntryAbility 窗口就绪后 enable('both')，应用运行期间始终有效；
+ * 无主页入口、无需点击面板，只有应用销毁时才注销。
+ * - 零权限：Share Kit 不涉及权限申请，canIUse 能力探测后再注册。
+ * - 只服务鸿蒙：本文件与对应 Web 面板仅在鸿蒙 HAP 内，其它平台不存在。
  *
  * 接收端：系统把文件按 module.json5 注册的 viewData skill（sb3/js）拉起
  * EntryAbility，want.uri → pendingOpenUri → Web openUri，沿用既有自动打开链路。
@@ -76,11 +77,12 @@ export class NearShareManager {
     }
   }
 
-  /**
-   * 注册分享监听。kind 决定注册哪类手势回调。
-   * 用带 windowId 的 SendCapabilityRegistry 重载（与官方 GesturesShare 样例一致），
-   * windowId 无效时回退到无参重载。重复调用会先解绑，避免重复回调。
-   */
+/**
+  *
+ * 注册分享监听。kind 决定注册哪类手势回调。
+ * 用带 windowId 的 SendCapabilityRegistry 重载（与官方 GesturesShare 样例一致），
+ * windowId 无效时回退到无参重载。重复调用会先解绑，避免重复回调。
+ */
   enable(kind: NearShareKind): NearShareStatus {
     this.lastError = '';
     if (!this.supported()) {
@@ -229,11 +231,12 @@ export class NearShareManager {
     return this.lastError;
   }
 
-  /**
-   * 系统碰一碰/隔空传送手势触发：把当前选中的文件发出去。
-   * 未选文件时回退到最近修改的候选；完全没有候选则 reject(NO_CONTENT_ERROR)，
-   * 由系统提示用户。
-   */
+/**
+  *
+ * 系统碰一碰/隔空传送手势触发：把当前选中的文件发出去。
+ * 未选文件时回退到最近修改的候选；完全没有候选则 reject(NO_CONTENT_ERROR)，
+ * 由系统提示用户。
+ */
   private onShareable(target: harmonyShare.SharableTarget): void {
     let path: string = '';
     let name: string = this.selectedName;

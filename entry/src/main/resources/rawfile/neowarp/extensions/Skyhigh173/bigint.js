@@ -9,9 +9,9 @@
   "use strict";
 
   /**
-   * @param {unknown} x
-   * @returns {bigint}
-   */
+ * @param {unknown} x
+ * @returns {bigint}
+ */
   const bi = (x) => {
     if (typeof x === "bigint") {
       return x;

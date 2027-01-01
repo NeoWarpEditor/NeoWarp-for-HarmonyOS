@@ -29,10 +29,10 @@
     });
 
   /**
-   * @template T
-   * @param {T} obj
-   * @returns {T}
-   */
+ * @template T
+ * @param {T} obj
+ * @returns {T}
+ */
   const shallowCopy = (obj) => Object.assign({}, obj);
 
   let previousRuntimeOptions = shallowCopy(Scratch.vm.runtime.runtimeOptions);

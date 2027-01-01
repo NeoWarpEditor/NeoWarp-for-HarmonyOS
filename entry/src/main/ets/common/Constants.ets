@@ -1,4 +1,5 @@
 /**
+*
  * NeoWarp HarmonyOS 7 / API 26 · 全局类型与常量
  *
  * 约定：热路径零反射、零 any、零动态分派。
@@ -109,6 +110,7 @@ export const BRIDGE_OBJECT_NAME: string = 'HarmonyNative';
 export const RAWFILE_ROOT: string = 'neowarp/';
 
 /**
+*
  * 虚拟本地域名（华为官方推荐：用 http(s) 替代 resource:// 以规避 ArkWeb 的
  * resource:// origin=null 跨域拦截）。所有页面 URL 与子资源请求都使用此域名，
  * 统一由 HarmonyBridge.intercept 映射回 rawfile/neowarp/**。
@@ -116,6 +118,7 @@ export const RAWFILE_ROOT: string = 'neowarp/';
 export const VIRTUAL_ORIGIN: string = 'https://neowarp.local';
 
 /**
+*
  * Scratch/TurboWarp 素材 CDN 主机名。造型/声音/背景以 md5 形式请求，
  * 映射到 rawfile/neowarp/library/<md5>.<ext>。
  */
@@ -146,6 +149,9 @@ export const ALLOWED_BRIDGE_METHODS: string[] = [
   // 项目分析缓存：分片写入沙箱文件，绕开 javaScriptProxy/跨窗口 RPC 的 2MB 限制
   'analysis.begin', 'analysis.writeChunk',
   'window.open', 'window.close', 'window.focus', 'window.setTitle', 'window.fullscreen', 'window.has', 'window.aiAlive', 'window.topColor',
+  // 编辑器「AI」按钮显隐依赖：AI 页面把任务运行状态上报给原生（漏加会被白名单拦截，
+  // 状态永远到不了 SubWindowManager，按钮也就永不显示）
+  'window.aiTaskRunning',
   'media.enumerateDevices', 'media.requestPermission',
   'perf.setProfile', 'perf.getMetrics', 'perf.notifyVisibility',
   'package.html', 'package.zip',
@@ -162,24 +168,37 @@ export const ALLOWED_BRIDGE_METHODS: string[] = [
   'handoff.startSession', 'handoff.stopSession', 'handoff.restartSession', 'handoff.info',
   'handoff.scanAndSend', 'handoff.scanAndReceive', 'handoff.cancelClient',
   'handoff.listReceived', 'handoff.openReceived', 'handoff.listSendCandidates', 'handoff.pendingOpen',
-  // 编辑器「接续」入口：原生方向选择 + 发送（0.0.15 补白名单，editorSend 此前漏加导致接续点不开）
+  // 编辑器「接续」入口：原生方向选择 + 发送（补白名单，editorSend 此前漏加导致接续点不开）
   'handoff.editorSend', 'handoff.editorHandoff',
   // 鸿蒙专属：碰一碰快速分享 / 隔空传送（Share Kit）
   'nearshare.status', 'nearshare.listFiles', 'nearshare.enable', 'nearshare.disable', 'nearshare.select',
-  // AI 工作流文档与对话导出（同步上游 2.5.0 AI 设置页）
+  // AI 工作流文档与对话导出（同步上游 AI 设置页）
   'ai.pickWorkflowDocsDir', 'ai.saveWorkflowDoc', 'ai.exportConversationJsonl',
-  'ai.getWorkflowSettings', 'ai.saveWorkflowSettings'
+  'ai.getWorkflowSettings', 'ai.saveWorkflowSettings',
+  // AI/SOLO 手机编程：启动局域网远控服务，二维码改指手机可达的内网地址
+  // （漏加会让桥直接报「method not whitelisted」，页面回退渲染 neowarp.local 死链）
+  'ai.phonePageServer',
+  // AI 手机远控事件推送（history 触发信号 / stream 增量 / toast / snapChunk）
+  // 与连接数上限、命令队列轮询（页面取件在自身上下文执行，绕开 UI 线程约束）
+  'ai.phoneSyncPush', 'ai.phoneSetMaxClients', 'ai.phonePendingCommands', 'ai.phoneCommandResult',
+  // AI 模型管理：设置页「获取可用模型 / 测试连接」经原生 http 转发出网
+  // （虚拟域名源直连第三方端点会被同源策略拦截，漏加会静默失败）
+  'ai.httpProxy',
+  // SOLO 舞台像素直抓帧直推原生内存缓存：以空 requestId 单向调用（原生不做 runJavaScript 回执），
+  // 弹层经同源 /__nw-stage-frame/ 拦截端点拉字节，彻底绕开 bus.publish 大字符串注入
+  'stage.frameSubmit'
 ];
 
 /**
+*
  * 离线 CSP（作为拦截响应头注入）。必须与 HTML meta CSP 保持一致，否则取交集
  * 会更严格。要点：
  * - script-src 必须含 data: —— TurboWarp 自定义扩展以
- *   <script src="data:application/javascript,..."> 加载 unsandboxed 扩展，
- *   缺少 data: 会触发 onerror「Error in unsandboxed script data:...」。
+ * <script src="data:application/javascript,..."> 加载 unsandboxed 扩展，
+ * 缺少 data: 会触发 onerror「Error in unsandboxed script data:...」。
  * - script/img/font/media-src 放行扩展与素材域名 —— 扩展 JS 通过 script src
- *   加载、扩展元数据图片跨域请求；这些 URL 由 onInterceptRequest 映射回 rawfile。
- * - 出网仍由 intercept() 硬拦截（外部请求返回 204），CSP 不做唯一防线。
+ * 加载、扩展元数据图片跨域请求；这些 URL 由 onInterceptRequest 映射回 rawfile。
+ * - 出网仍由 intercept 硬拦截（外部请求返回 204），CSP 不做唯一防线。
  */
 export const OFFLINE_CSP: string =
   "default-src 'self' data: blob:; " +
