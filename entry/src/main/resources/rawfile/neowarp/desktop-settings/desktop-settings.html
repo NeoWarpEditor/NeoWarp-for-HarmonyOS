@@ -802,6 +802,39 @@
         .content {
           padding: 20px 18px 36px 16px;
         }
+        /* 窄屏（手机/小窗）防文字挤压：标题与描述占满图标右侧宽度，
+           右侧宽下拉/双按钮/输入框等放不下的控件自动换到下一行，杜绝一字一列与按钮溢出卡片 */
+        .setting-row {
+          flex-wrap: wrap;
+          row-gap: 8px;
+        }
+        .setting-info {
+          flex: 1 1 104px;
+          min-width: 0;
+        }
+        .setting-label,
+        .setting-desc {
+          overflow-wrap: break-word;
+        }
+        .setting-control {
+          flex: 0 1 auto;
+          flex-wrap: wrap;
+          justify-content: flex-end;
+          max-width: 100%;
+          min-width: 0;
+          margin-left: auto;
+          row-gap: 8px;
+        }
+        .setting-control input,
+        .setting-control textarea,
+        .setting-control .settings-input,
+        .setting-control .cselect-trigger {
+          min-width: 0;
+          max-width: 100%;
+        }
+        .home-logo-html-row .setting-info {
+          flex-basis: 100%;
+        }
       }
 
       /* Misc */

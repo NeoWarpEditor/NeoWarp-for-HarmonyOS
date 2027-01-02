@@ -144,6 +144,32 @@
     return new Uint8Array(plain);
   }
 
+  /* .viewsb3 只读分享容器加密（v2：随机 salt 16B + iv 12B，PBKDF2-SHA256 310000 轮，
+ 与 decryptViewSb3Bytes 的 v2 分支一一对称） */
+  async function encryptViewSb3Bytes (data) {
+    var plain = npnpToBytes(data);
+    var subtle = npnpGetSubtle();
+    if (!subtle) throw new Error('当前环境不支持 .viewsb3 加密');
+    var salt = npnpRandomBytes(16);
+    var iv = npnpRandomBytes(12);
+    var baseKey = await subtle.importKey('raw', npnpUtf8(VSB3_PWD), 'PBKDF2', false, ['deriveKey']);
+    var key = await subtle.deriveKey(
+      { name: 'PBKDF2', salt: salt, iterations: 310000, hash: 'SHA-256' },
+      baseKey, { name: 'AES-GCM', length: 256 }, false, ['encrypt']
+    );
+    var sealed = new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv: iv }, key, plain));
+    if (sealed.length < 16) throw new Error('.viewsb3 加密失败');
+    var cipherText = sealed.subarray(0, sealed.length - 16);
+    var tag = sealed.subarray(sealed.length - 16);
+    var out = new Uint8Array(49 + cipherText.length);
+    out[0] = 0x56; out[1] = 0x53; out[2] = 0x42; out[3] = 0x33; out[4] = 2;
+    out.set(salt, 5);
+    out.set(iv, 21);
+    out.set(tag, 33);
+    out.set(cipherText, 49);
+    return out;
+  }
+
   async function buildViewOnlyResult (id, pname, rawBytes) {
     try {
       var plain = await decryptViewSb3Bytes(rawBytes);
@@ -968,6 +994,24 @@
     return { id: downloadId, name: name };
   };
 
+  var showViewsb3SaveFilePicker = async function (suggestedName) {
+    var base = String(suggestedName || 'project').replace(/\.(sb3|np1|npnp|viewsb3)$/i, '').trim() || 'project';
+    var name = base + '.viewsb3';
+    if (typeof global.showSaveFilePicker === 'function') {
+      var handle = await global.showSaveFilePicker({
+        suggestedName: name,
+        types: [{ description: 'View-only Project', accept: { 'application/octet-stream': ['.viewsb3'] } }]
+      });
+      if (!handle) return null;
+      var id = 'save-' + (++fileSeq);
+      handleMap.set(id, handle);
+      return { id: id, name: handle.name || name };
+    }
+    var downloadId = 'save-' + (++fileSeq);
+    handleMap.set(downloadId, { name: name });
+    return { id: downloadId, name: name };
+  };
+
   async function encryptAndSave (id, data, password) {
     var handle = handleMap.get(id);
     if (!handle) throw new Error('保存目标不存在');
@@ -977,6 +1021,70 @@
     await writable.write(encrypted);
     await writable.close();
   }
+
+  async function writeHandleBytes (id, bytes) {
+    var handle = handleMap.get(id);
+    if (!handle) throw new Error('保存目标不存在');
+    var writable = await handle.createWritable();
+    await writable.write(bytes);
+    await writable.close();
+  }
+
+  async function encryptAndSaveViewsb3 (id, data) {
+    var handle = handleMap.get(id);
+    if (!handle) throw new Error('保存目标不存在');
+    var encrypted = await encryptViewSb3Bytes(data);
+    var writable = await handle.createWritable();
+    await writable.write(encrypted);
+    await writable.close();
+  }
+
+  /* 保存为其他格式（文件菜单「保存为其他格式」子菜单入口）：
+     np1 → vm.saveProjectNp1；viewsb3 → sb3 字节包进只读容器；npnp → 密码加密；sb3 → 标准工程 */
+  async function saveProjectAsOther (format, title) {
+    var vm = global.vm;
+    if (!vm) throw new Error('编辑器尚未就绪，无法保存');
+    var base = String(title || 'project').replace(/\.(sb3|np1|npnp|viewsb3)$/i, '').trim() || 'project';
+    try {
+      if (format === 'np1') {
+        if (typeof vm.saveProjectNp1 !== 'function') throw new Error('当前编辑器不支持 NP1 格式');
+        var np1 = new Uint8Array(await vm.saveProjectNp1('arraybuffer'));
+        var h1 = await showSaveFilePicker(base + '.np1');
+        if (!h1) return;
+        await writeHandleBytes(h1.id, np1);
+        return;
+      }
+      if (format === 'viewsb3') {
+        var showSb3 = await vm.saveProjectSb3('arraybuffer');
+        var h2 = await showViewsb3SaveFilePicker(base);
+        if (!h2) return;
+        await encryptAndSaveViewsb3(h2.id, showSb3);
+        return;
+      }
+      if (format === 'npnp') {
+        var pwd = typeof global.prompt === 'function' ? global.prompt('请设置加密密码（保存为 .npnp 加密项目）') : '';
+        if (pwd === null || pwd === undefined || pwd === '') return;
+        var encSb3 = await vm.saveProjectSb3('arraybuffer');
+        var h3 = await showEncryptedSaveFilePicker(base);
+        if (!h3) return;
+        await encryptAndSave(h3.id, encSb3, String(pwd));
+        return;
+      }
+      if (format === 'sb3') {
+        var sb3 = new Uint8Array(await vm.saveProjectSb3('arraybuffer'));
+        var h4 = await showSaveFilePicker(base + '.sb3');
+        if (!h4) return;
+        await writeHandleBytes(h4.id, sb3);
+        return;
+      }
+      throw new Error('不支持的保存格式: ' + format);
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      if (global.NW && NW.util && NW.util.toast) NW.util.toast('保存失败：' + ((e && e.message) || e));
+      throw e;
+    }
+  }
+  global.__NW_SAVE_OTHER = saveProjectAsOther;
 
   async function decryptNpnpFile (id, password) {
     var encrypted = encryptedDataMap.get(id);
@@ -2220,12 +2328,13 @@
     showOpenFilePicker: showOpenFilePicker,
     showSaveFilePicker: showSaveFilePicker,
     showEncryptedSaveFilePicker: showEncryptedSaveFilePicker,
-    showViewsb3SaveFilePicker: showSaveFilePicker,
+    showViewsb3SaveFilePicker: showViewsb3SaveFilePicker,
     startWriteStream: startWriteStream,
 
     encryptAndSave: encryptAndSave,
     decryptNpnpFile: decryptNpnpFile,
-    encryptAndSaveViewsb3: async () => { throw new Error('网页版暂不支持只读分享（.viewsb3）'); },
+    encryptAndSaveViewsb3: encryptAndSaveViewsb3,
+    saveProjectAsOther: saveProjectAsOther,
 
     setLocale: (locale) => {
       var lang = String(locale || '').toLowerCase();

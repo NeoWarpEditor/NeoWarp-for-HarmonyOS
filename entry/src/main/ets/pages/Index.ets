@@ -16,6 +16,7 @@ import { Runtime } from '../common/Runtime';
 import { WindowBus } from '../common/WindowBus';
 import { BRIDGE_OBJECT_NAME, VIRTUAL_ORIGIN } from '../common/Constants';
 import { HandoffManager } from '../handoff/HandoffManager';
+import { ViewportGuard } from '../common/ViewportGuard';
 
 /**
 *
@@ -35,8 +36,10 @@ struct Index {
   private controller: webview.WebviewController = new webview.WebviewController();
   private bridge: HarmonyBridge | null = null;
   private runtime: Runtime = Runtime.get();
+  private viewportGuard: ViewportGuard | null = null;
 
   aboutToAppear(): void {
+    this.viewportGuard = new ViewportGuard(this.controller);
     const ctx = getContext(this) as common.UIAbilityContext;
     let services: NativeServices | null = this.runtime.services;
     if (services === null) {
@@ -57,6 +60,10 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    if (this.viewportGuard !== null) {
+      this.viewportGuard.dispose();
+      this.viewportGuard = null;
+    }
     WindowBus.get().unregister('main', this.controller);
     this.runtime.webReady = false;
   }
@@ -143,6 +150,10 @@ struct Index {
         // 用户在系统上调大字号后某些页面整体 UI（Scratch GUI 大量用 rem/em）会被放大，
         // 表现为「偶尔打开页面 UI 过大」。锁定 100 保证与 Windows 版一致的视觉尺寸。
         .textZoomRatio(100)
+        // 折叠屏展开内屏后 ArkWeb UA 可能不含 Mobile，默认会忽略 meta viewport 导致页面整体放大。
+        // 显式 metaViewport(true) 强制解析 width=device-width, initial-scale=1，initialScale(100) 固定 100%。
+        .metaViewport(true)
+        .initialScale(100)
         .horizontalScrollBarAccess(false)
         .verticalScrollBarAccess(false)
         .backgroundColor(Color.White)
@@ -186,6 +197,14 @@ struct Index {
             const uri: string = this.runtime.pendingOpenUri;
             this.runtime.pendingOpenUri = '';
             HandoffManager.get().importExternalFile(uri);
+          }
+          if (this.viewportGuard !== null) {
+            this.viewportGuard.onPageEnd();
+          }
+        })
+        .onAreaChange((oldValue: Area, newValue: Area): void => {
+          if (this.viewportGuard !== null && typeof newValue.width === 'number') {
+            this.viewportGuard.onAreaChange(newValue.width);
           }
         })
         .width('100%')

@@ -17,6 +17,7 @@ import { PhonePageServer } from '../phone/PhonePageServer';
 import { BRIDGE_OBJECT_NAME, VIRTUAL_ORIGIN } from '../common/Constants';
 import { SubWindowManager, SubWindowConfig } from '../window/SubWindowManager';
 import { HandoffManager } from '../handoff/HandoffManager';
+import { ViewportGuard } from '../common/ViewportGuard';
 
 /**
 *
@@ -62,6 +63,8 @@ struct SubWindow {
   private aiBridge: HarmonyBridge | null = null;
   private aiTopColorSink: ((color: string) => void) | null = null;
   private isAiOverlayHostPage: boolean = false;
+  private mainViewportGuard: ViewportGuard | null = null;
+  private aiViewportGuard: ViewportGuard | null = null;
 
   /** 依据背景色计算对比色：浅色底用深色字，深色底用白字 */
   private computeForeground(color: string): string {
@@ -86,6 +89,8 @@ struct SubWindow {
   private topColorSink: ((color: string) => void) | null = null;
 
   aboutToAppear(): void {
+    this.mainViewportGuard = new ViewportGuard(this.controller);
+    this.aiViewportGuard = new ViewportGuard(this.aiController);
     let config: SubWindowConfig | null = null;
     // 页面模式配置优先从原生按顺序下发的队列取：多次压栈同一页面时
     // router.getParams 可能返回上一次残留参数（第二页 SOLO 显示成编辑器），
@@ -421,6 +426,14 @@ struct SubWindow {
   }
 
   aboutToDisappear(): void {
+    if (this.mainViewportGuard !== null) {
+      this.mainViewportGuard.dispose();
+      this.mainViewportGuard = null;
+    }
+    if (this.aiViewportGuard !== null) {
+      this.aiViewportGuard.dispose();
+      this.aiViewportGuard = null;
+    }
     if (this.topColorSink !== null) {
       SubWindowManager.get().unregisterTopColorSink(this.busId);
       this.topColorSink = null;
@@ -507,6 +520,10 @@ struct SubWindow {
           .zoomAccess(false)
           // 同主页：锁定文本缩放 100%，避免系统字号放大导致「偶尔打开页面 UI 过大」
           .textZoomRatio(100)
+          // 折叠屏展开内屏后 UA 去掉 Mobile 会导致 meta viewport 被忽略、页面被整体放大。
+          // 强制开启 metaViewport(true) 并按窗口宽度做 initial-scale=1 布局，配合守卫处理动态折叠/展开。
+          .metaViewport(true)
+          .initialScale(100)
           .horizontalScrollBarAccess(false)
           .verticalScrollBarAccess(false)
           .backgroundColor(Color.White)
@@ -528,6 +545,16 @@ struct SubWindow {
           .onAlert((event: WebDialogEvent | undefined): boolean => this.handleWebAlert(event))
           .onConfirm((event: WebDialogEvent | undefined): boolean => this.handleWebConfirm(event))
           .onPrompt((event: WebDialogEvent | undefined): boolean => this.handleWebPrompt(event))
+          .onPageEnd((): void => {
+            if (this.mainViewportGuard !== null) {
+              this.mainViewportGuard.onPageEnd();
+            }
+          })
+          .onAreaChange((oldValue: Area, newValue: Area): void => {
+            if (this.mainViewportGuard !== null && typeof newValue.width === 'number') {
+              this.mainViewportGuard.onAreaChange(newValue.width);
+            }
+          })
           .width('100%')
           .layoutWeight(1)
       }
@@ -578,6 +605,8 @@ struct SubWindow {
             .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
             .zoomAccess(false)
             .textZoomRatio(100)
+            .metaViewport(true)
+            .initialScale(100)
             .horizontalScrollBarAccess(false)
             .verticalScrollBarAccess(false)
             .backgroundColor(Color.White)
@@ -598,6 +627,16 @@ struct SubWindow {
             .onAlert((event: WebDialogEvent | undefined): boolean => this.handleWebAlert(event))
             .onConfirm((event: WebDialogEvent | undefined): boolean => this.handleWebConfirm(event))
             .onPrompt((event: WebDialogEvent | undefined): boolean => this.handleWebPrompt(event))
+            .onPageEnd((): void => {
+              if (this.aiViewportGuard !== null) {
+                this.aiViewportGuard.onPageEnd();
+              }
+            })
+            .onAreaChange((oldValue: Area, newValue: Area): void => {
+              if (this.aiViewportGuard !== null && typeof newValue.width === 'number') {
+                this.aiViewportGuard.onAreaChange(newValue.width);
+              }
+            })
             .width('100%')
             .layoutWeight(1)
         }

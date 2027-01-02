@@ -129,16 +129,37 @@
       } else {
         util.writeLocal('tw:theme', 'system');
       }
-      NW.applyThemeToDocument(util.resolveTheme());
-      // 跟随系统把选择应用到 HarmonyOS 应用级颜色模式：
-      // light/dark 固定，system → COLOR_MODE_NOT_SET（真正跟随系统）。
-      // 只有原生色模式改变，ArkWeb 的 prefers-color-scheme 才会跟着变，
-      // resolveTheme()/matchMedia 在 system 模式下才能拿到正确结果。
-      if (NW.host && NW.host.theme && typeof NW.host.theme.applyColorMode === 'function') {
-        NW.host.theme.applyColorMode({ theme: uiTheme }).catch(function () {});
+      var apply = function () {
+        NW.applyThemeToDocument(util.resolveTheme());
+        if (NW.host) NW.host.notifyAppearanceChanged();
+        util.broadcast('theme', { theme: util.resolveTheme() });
+      };
+      // 取原生 theme 服务（register 后已扁平挂在 NW.host.theme，getService 兜底）
+      var themeSvc = null;
+      if (NW.host) {
+        themeSvc = NW.host.theme || (typeof NW.host.getService === 'function' ? NW.host.getService('theme') : null);
       }
-      if (NW.host) NW.host.notifyAppearanceChanged();
-      util.broadcast('theme', { theme: util.resolveTheme() });
+      if (themeSvc && typeof themeSvc.applyColorMode === 'function') {
+        // 跟随系统把选择应用到 HarmonyOS 应用级颜色模式：
+        // light/dark 固定，system → COLOR_MODE_NOT_SET（真正跟随系统）。
+        // 应用色模式改变后立即回读系统真实深浅色刷新 tw:system-color，
+        // 再应用主题并广播，保证「跟随系统」即时生效且不被旧缓存拖住。
+        themeSvc.applyColorMode({ theme: uiTheme }).then(function () {
+          if (uiTheme !== 'system' || typeof themeSvc.getSystemColor !== 'function') {
+            apply();
+            return;
+          }
+          return themeSvc.getSystemColor().then(function (r) {
+            var t = r && r.theme ? r.theme : null;
+            if (t === 'light' || t === 'dark') {
+              util.writeLocal('tw:system-color', t);
+            }
+            apply();
+          });
+        }).catch(function () { apply(); });
+      } else {
+        apply();
+      }
       return Promise.resolve(null);
     },
 

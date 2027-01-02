@@ -52,6 +52,30 @@
             ]
           }
         ]
+      },
+      {
+        // PC/2in1 独立功能窗口：每个窗口一个 multiton UIAbility 实例（独立主窗口），
+        // 系统标题栏自带最小化/最大化/关闭三键（可最小化到 dock 恢复），
+        // 并在任务管理界面以独立任务卡片显示（子窗口做不到这两点）。
+        "name": "SubWindowAbility",
+        "srcEntry": "./ets/entryability/SubWindowAbility.ets",
+        "description": "$string:EntryAbility_desc",
+        "icon": "$media:ic_launcher",
+        "label": "$string:EntryAbility_label",
+        "startWindowIcon": "$media:ic_launcher",
+        "startWindowBackground": "$color:start_window_background",
+        "exported": false,
+        "continuable": false,
+        "orientation": "unspecified",
+        "launchType": "multiton",
+        "removeMissionAfterTerminate": true,
+        "supportWindowMode": ["fullscreen", "split", "floating"],
+        "maxWindowRatio": 2.5,
+        "minWindowRatio": 0.4,
+        "maxWindowWidth": 2560,
+        "minWindowWidth": 320,
+        "maxWindowHeight": 2560,
+        "minWindowHeight": 320
       }
     ],
     "requestPermissions": [

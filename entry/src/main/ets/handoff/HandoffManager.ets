@@ -66,7 +66,7 @@ export class HandoffManager {
   private activeUiContext: UIContext | null = null;
   private server: HandoffServer | null = null;
   private client: HandoffClient | null = null;
-  private appVersion: string = '1.0.0';
+  private appVersion: string = '1.0.1';
   private pendingOpen: PendingOpenState | null = null;
   private startedAt: number = 0;
   private handoffOpenSeq: number = 0;

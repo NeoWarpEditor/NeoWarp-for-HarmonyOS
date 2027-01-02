@@ -840,9 +840,12 @@
     /* 启动时用鸿蒙 API 读取系统真实深浅色写入缓存，供 resolveTheme 在
  「跟随系统」模式使用；getSystemColor 走原生 context.config.colorMode。 */
     function syncSystemColor () {
-      if (!global.NW || !global.NW.host || !global.NW.host.theme ||
-          typeof global.NW.host.theme.getSystemColor !== 'function') return;
-      global.NW.host.theme.getSystemColor().then(function (r) {
+      var themeSvc = null;
+      if (global.NW && global.NW.host) {
+        themeSvc = global.NW.host.theme || (typeof global.NW.host.getService === 'function' ? global.NW.host.getService('theme') : null);
+      }
+      if (!themeSvc || typeof themeSvc.getSystemColor !== 'function') return;
+      themeSvc.getSystemColor().then(function (r) {
         var theme = r && r.theme ? r.theme : null;
         if (theme !== 'light' && theme !== 'dark') return;
         try { global.localStorage.setItem('tw:system-color', theme); } catch (e) { /* no-op */ }

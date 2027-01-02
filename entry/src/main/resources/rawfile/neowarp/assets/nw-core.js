@@ -1,6 +1,6 @@
 /* NeoWarp Web Runtime — 由 web/build.mjs 自动生成，请勿直接修改 */
 (function () {
-  window.NW_VERSION = "1.0.0"; /* 鸿蒙版 HAP 版本，与 AppScope/app.json5 保持一致 */
+  window.NW_VERSION = "1.0.1"; /* 鸿蒙版 HAP 版本，与 AppScope/app.json5 保持一致 */
   window.NW_MONACO_CDNS = ["https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min/vs","https://unpkg.com/monaco-editor@0.52.2/min/vs"];
 })();
 /* ===== 00-util.js ===== */
@@ -921,6 +921,11 @@
 
   function register (ns, impl) {
     services[ns] = Object.assign(services[ns] || {}, impl);
+    // 同时扁平挂到 NW.host.<ns>：设置页等直接调用 NW.host.theme.applyColorMode / getSystemColor
+    // （此前服务只存在本闭包 services 中，NW.host.theme 恒为 undefined，导致跟随系统失效）
+    if (global.NW && global.NW.host) {
+      global.NW.host[ns] = services[ns];
+    }
     // 服务清单变化后主动广播，让新打开的标签页能立刻发现
     announce();
   }
@@ -1206,6 +1211,11 @@
     untrackFrame: untrackFrame,
     notifyAppearanceChanged: notifyAppearanceChanged,
 
+    /** 读取已注册服务（供无法直接访问 NW.host.<ns> 时兜底） */
+    getService: function (ns) {
+      return services[ns] || null;
+    },
+
     /** 根据 iframe 的 contentWindow 找出它所属窗口的 key */
     findKeyByFrame: function (frameWindow) {
       var result = null;
@@ -1215,6 +1225,11 @@
       return result;
     }
   };
+
+  // 赋值前已注册的服务同步挂到 NW.host.<ns>，保证与 register 内挂载口径一致
+  Object.keys(services).forEach(function (ns) {
+    NW.host[ns] = services[ns];
+  });
 
   global.NWHost = NW.host;
 
@@ -2111,8 +2126,11 @@
 
   function applyThemeToDocument (theme) {
     var root = global.document.documentElement;
-    if (theme === 'light') root.setAttribute('data-theme', 'light');
-    else root.removeAttribute('data-theme');
+    // 统一显式写 light/dark：主页/编辑器/图片编辑器是「默认深色 + html[data-theme="light"]」，
+    // 而设置/联系我们/待办/接续二维码等页面是「默认浅色 + [data-theme="dark"]」。
+    // 旧实现 dark 时 removeAttribute，会让后者（设置页）在深色系统下失去 [data-theme="dark"]
+    // 匹配而退回默认浅色——表现为「系统深色，设置页浅色，主页正常」。
+    root.setAttribute('data-theme', theme === 'light' ? 'light' : 'dark');
   }
 
   applyThemeToDocument(util.resolveTheme());

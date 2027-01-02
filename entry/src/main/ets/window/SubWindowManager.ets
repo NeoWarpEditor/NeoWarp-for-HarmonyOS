@@ -46,6 +46,10 @@ export class SubWindowManager implements WindowHost {
   private context: common.UIAbilityContext | null = null;
   private mainWindow: window.Window | null = null;
   private windows: Map<string, window.Window> = new Map<string, window.Window>();
+  // 2in1 PC 独立窗口：key → 承载该窗口的 SubWindowAbility 上下文（用于关闭时 terminateSelf）
+  private abilityCtx: Map<string, common.UIAbilityContext> = new Map<string, common.UIAbilityContext>();
+  // 正在等待 SubWindowAbility 实例创建完成的 key（防重复启动同一窗口）
+  private abilityStarting: Set<string> = new Set<string>();
   private pending: SubWindowConfig[] = [];
   private chain: Promise<void> = Promise.resolve();
   private seq: number = 0;
@@ -460,28 +464,27 @@ export class SubWindowManager implements WindowHost {
     }
     const sub: window.Window | undefined = this.windows.get(key);
     if (sub === undefined) return;
+    const abilityCtx: common.UIAbilityContext | undefined = this.abilityCtx.get(key);
     this.windows.delete(key);
+    this.abilityCtx.delete(key);
     this.pageLive.delete(key);
     this.pageReloaders.delete(key);
     WindowBus.get().unregister(key);
     this.announceState(key, false);
-    sub.destroyWindow().catch((_e: Object): void => {
-      // 已被系统销毁
-    });
-    // 自由窗口（2in1 PC）模式下 SOLO 是独立子窗口：关闭时连带关闭其携带的
-    // 编辑器子窗口，与页面模式「退出 SOLO 回主页」的行为保持一致。
-    if (key === 'solo') {
-      const editorSub: window.Window | undefined = this.windows.get('editor');
-      if (editorSub !== undefined) {
-        this.windows.delete('editor');
-        this.pageLive.delete('editor');
-        this.pageReloaders.delete('editor');
-        WindowBus.get().unregister('editor');
-        this.announceState('editor', false);
-        editorSub.destroyWindow().catch((_e: Object): void => {
-          // 已被系统销毁
-        });
-      }
+    if (abilityCtx !== undefined) {
+      // PC 独立窗口（多实例 SubWindowAbility）：结束对应 Ability 实例即关闭其主窗口
+      abilityCtx.terminateSelf().catch((_e: Object): void => {
+        // 已被系统销毁
+      });
+    } else {
+      sub.destroyWindow().catch((_e: Object): void => {
+        // 已被系统销毁
+      });
+    }
+    // 自由窗口（2in1 PC）模式下 SOLO 是独立窗口：关闭时连带关闭其携带的
+    // 编辑器窗口，与页面模式「退出 SOLO 回主页」的行为保持一致。
+    if (key === 'solo' && this.windows.has('editor')) {
+      this.closeWindow('editor');
     }
   }
 
@@ -584,7 +587,97 @@ export class SubWindowManager implements WindowHost {
     return { left: 120, top: 80, width: width, height: height };
   }
 
+  /**
+   * PC（2in1）打开功能窗口入口：优先以独立 SubWindowAbility（multiton 主窗口）承载，
+   * 让窗口拥有系统标题栏完整三键（含最小化、可从 dock 恢复）并作为独立任务卡片
+   * 显示在多任务中心；启动失败（设备/版本不支持多实例 Ability）时回退旧版子窗口路径。
+   */
   private async doOpen(config: SubWindowConfig): Promise<void> {
+    const opened: boolean = await this.openAsAbility(config);
+    if (!opened) {
+      await this.doOpenSubWindow(config);
+    }
+  }
+
+  /** 启动独立主窗口（SubWindowAbility 新实例）；返回是否已接管（含已存在置前） */
+  private async openAsAbility(config: SubWindowConfig): Promise<boolean> {
+    if (this.windows.has(config.key) || this.abilityStarting.has(config.key)) {
+      const live: SubWindowConfig | undefined = this.pageLive.get(config.key);
+      if (live !== undefined && live.url !== config.url && !this.abilityStarting.has(config.key)) {
+        this.pageLive.set(config.key, config);
+        const reload: ((config: SubWindowConfig) => void) | undefined =
+          this.pageReloaders.get(config.key);
+        if (reload !== undefined) {
+          reload(config);
+        }
+      }
+      await this.bringToFront(config.key);
+      return true;
+    }
+    if (this.context === null) {
+      return false;
+    }
+    const rect: window.Rect = this.initialRect(config);
+    const payload: SubWindowConfig = {
+      key: config.key,
+      title: config.title,
+      url: config.url,
+      width: rect.width,
+      height: rect.height
+    };
+    const offset: number = (this.seq % 6) * 24;
+    this.seq += 1;
+    this.abilityStarting.add(config.key);
+    const want: Want = {
+      abilityName: 'SubWindowAbility',
+      parameters: {
+        'nwKey': config.key,
+        'nwConfig': JSON.stringify(payload),
+        'nwLeft': rect.left + offset,
+        'nwTop': rect.top + offset
+      }
+    };
+    try {
+      await (this.context as common.UIAbilityContext).startAbility(want);
+      return true;
+    } catch (_e) {
+      this.abilityStarting.delete(config.key);
+      return false;
+    }
+  }
+
+  /** 由 SubWindowAbility 在主窗口就绪后回调：登记窗口并把配置交给 pages/SubWindow */
+  bindAbilityWindow(config: SubWindowConfig, abilityCtx: common.UIAbilityContext, mainWin: window.Window): void {
+    this.abilityStarting.delete(config.key);
+    this.abilityCtx.set(config.key, abilityCtx);
+    this.windows.set(config.key, mainWin);
+    this.pageLive.set(config.key, config);
+    // 页面 aboutToAppear 走 consumeConfig()（pageMode=false，使用系统主窗口标题栏）
+    this.pending.push(config);
+    this.announceState(config.key, true);
+  }
+
+  /** SubWindowAbility 销毁时反登记（引用比对，旧窗口晚销毁不误删同 key 新实例） */
+  unbindAbilityWindow(key: string, abilityCtx: common.UIAbilityContext): void {
+    const current: common.UIAbilityContext | undefined = this.abilityCtx.get(key);
+    if (current !== abilityCtx) {
+      return;
+    }
+    this.abilityCtx.delete(key);
+    this.windows.delete(key);
+    this.pageLive.delete(key);
+    this.pageReloaders.delete(key);
+    this.removeHandoff(key);
+    for (let i = this.pending.length - 1; i >= 0; i--) {
+      if (this.pending[i].key === key) {
+        this.pending.splice(i, 1);
+      }
+    }
+    this.announceState(key, false);
+  }
+
+  /** 旧版路径：以应用子窗口承载功能窗口（独立 Ability 启动失败时的兜底） */
+  private async doOpenSubWindow(config: SubWindowConfig): Promise<void> {
     if (this.windows.has(config.key)) {
       const live: SubWindowConfig | undefined = this.pageLive.get(config.key);
       if (live !== undefined && live.url !== config.url) {
@@ -655,8 +748,20 @@ export class SubWindowManager implements WindowHost {
   }
 
   private async bringToFront(key: string): Promise<void> {
+    if (this.abilityStarting.has(key)) {
+      return;
+    }
     const sub: window.Window | undefined = this.windows.get(key);
     if (sub === undefined) return;
+    if (this.abilityCtx.has(key)) {
+      // 独立主窗口：最小化时恢复到前台；已在前台时提升窗口层级（restore 语义见 SDK 文档）
+      try {
+        await sub.restore();
+      } catch (_e) {
+        // 窗口已关闭或形态不支持
+      }
+      return;
+    }
     try {
       await sub.showWindow();
     } catch (_e) {

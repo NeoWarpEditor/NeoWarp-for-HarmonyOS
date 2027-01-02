@@ -1,3 +1,4 @@
+import vm from 'node:vm';
 /**
  * 最终产物验证：基于 hvigor 真实编译 + hap-sign-tool 签名的 .hap 做实测校验。
  * 所有检查项均从产物实际读取，不写死结论。
@@ -1547,7 +1548,8 @@ add('0.0.39③：退出 SOLO 连带退出编辑器（页面栈 back 到主页 + 
   subWinMgrSrc.includes("const home: router.RouterOptions = { url: 'pages/Index' };") &&
   subWinMgrSrc.includes("uiRouter.back(home);") &&
   subWinMgrSrc.includes("if (key === 'solo' && idx >= 0 && this.pageStack.indexOf('editor') >= 0)") &&
-  subWinMgrSrc.includes("if (key === 'solo') {\n      const editorSub: window.Window | undefined = this.windows.get('editor');"),
+  subWinMgrSrc.includes("if (key === 'solo' && this.windows.has('editor')) {") &&
+  subWinMgrSrc.includes("this.closeWindow('editor');"),
   '对齐上游 disposeEditor 语义：关 SOLO 把编辑器一并退掉，直接回主页');
 
 add('0.0.39④：上游 2.6.0 生图模型配置（imageConfigs 全链路）',
@@ -2711,6 +2713,171 @@ add('HarmonyOS CLI 已安装', /^\d+\.\d+\.\d+/.test(hvigorV), `hvigorw ${hvigor
 const sdkPkg = JSON.parse(fs.readFileSync(`${CLI}/sdk/default/sdk-pkg.json`, 'utf8')).data;
 add('SDK 为 API 26 Release', sdkPkg.apiVersion === '26' && sdkPkg.releaseType === 'Release',
   `${sdkPkg.displayName} / ${sdkPkg.version} / ${sdkPkg.stage}`);
+
+
+const vgGuardSrc = fs.readFileSync(`${PROJ}/entry/src/main/ets/common/ViewportGuard.ets`, 'utf8');
+const vgIndexSrc = fs.readFileSync(`${PROJ}/entry/src/main/ets/pages/Index.ets`, 'utf8');
+const vgSubSrc = fs.readFileSync(`${PROJ}/entry/src/main/ets/pages/SubWindow.ets`, 'utf8');
+
+add('1.0.1折叠屏①：三处 Web 强制 metaViewport(true) + initialScale(100) 与守卫接线完整', (() => {
+  const guardOk = vgGuardSrc.includes('Math.abs(s-1)>0.05') && vgGuardSrc.includes('meta[name=viewport]') &&
+    vgGuardSrc.includes('runJavaScript') && !vgGuardSrc.includes('loadUrl(') && !vgGuardSrc.includes('.reload(');
+  const idxCount = vgIndexSrc.split('.metaViewport(true)').length - 1;
+  const subCount = vgSubSrc.split('.metaViewport(true)').length - 1;
+  const idxScale = vgIndexSrc.split('.initialScale(100)').length - 1;
+  const subScale = vgSubSrc.split('.initialScale(100)').length - 1;
+  const subArea = vgSubSrc.split('.onAreaChange((oldValue: Area').length - 1;
+  const disposeOk = vgIndexSrc.includes('this.viewportGuard.dispose()') &&
+    vgSubSrc.includes('this.mainViewportGuard.dispose()') && vgSubSrc.includes('this.aiViewportGuard.dispose()');
+  return guardOk && idxCount === 1 && subCount === 2 && idxScale === 1 && subScale === 2 && subArea === 2 && disposeOk &&
+    vgIndexSrc.includes('this.viewportGuard.onAreaChange') && vgSubSrc.includes('this.mainViewportGuard.onAreaChange');
+})(), 'Index×1 + SubWindow×2（编辑器主 Web + AI 覆盖层）显式 metaViewport(true)；折叠/展开去抖按需校准、绝不 reload');
+
+add('1.0.1折叠屏②：ViewportGuard 校准 JS 实测（正常只读不改 DOM、1.92 倍放大自动重写 meta）', (() => {
+  try {
+    const m = vgGuardSrc.match(/const script: string =\s*([\s\S]*?);\n/);
+    if (!m) return false;
+    const buildJs = new Function('widthVp', 'const expect = (widthVp > 0 ? widthVp : 0).toFixed(1); return ' + m[1] + ';');
+    const runCase = (scale, innerW, expectVp, hasMeta) => {
+      const calls = { writes: 0, content: null, created: false };
+      const metaObj = {
+        setAttribute(k, val) { if (k === 'content') { calls.writes++; calls.content = val; } },
+      };
+      const sandbox = {
+        window: { visualViewport: { scale }, innerWidth: innerW },
+        document: {
+          querySelector: () => (hasMeta ? metaObj : null),
+          createElement: () => { calls.created = true; return { setAttribute(k, val) { if (k === 'content') { calls.writes++; calls.content = val; } } }; },
+          head: { appendChild: () => {} },
+          documentElement: { appendChild: () => {} }
+        }
+      };
+      vm.runInNewContext(buildJs(expectVp), sandbox);
+      return calls;
+    };
+    const normal = runCase(1, 696, 696, true);
+    const zoomed = runCase(1.92, 362, 696, true);
+    const stale = runCase(1, 360, 696, true);
+    const noMeta = runCase(1.92, 360, 696, false);
+    return normal.writes === 0 && !normal.created &&
+      zoomed.writes === 1 && zoomed.content.includes('width=device-width') && zoomed.content.includes('initial-scale=1.0') &&
+      stale.writes === 1 && noMeta.writes === 1 && noMeta.created;
+  } catch (e) { return false; }
+})(), '模拟 scale=1 / scale=1.92 / 旧 layout 宽度 / 无 meta 四种场景结果符合预期');
+
+
+/* ================= 1.0.1 保存格式子菜单 + 跟随系统修复 ================= */
+const guiBundle101 = fs.readFileSync(`${RW}/gui/index.js`, 'utf8');
+const editorShim101 = fs.readFileSync(`${RW}/assets/shims/editor.js`, 'utf8');
+const nwCore101 = fs.readFileSync(`${RW}/assets/nw-core.js`, 'utf8');
+const ds101 = fs.readFileSync(`${RW}/assets/shims/desktop-settings.js`, 'utf8');
+const bridge101 = fs.readFileSync(`${RW}/assets/harmony-bridge.js`, 'utf8');
+const ns101 = fs.readFileSync(`${PROJ}/entry/src/main/ets/bridge/NativeServices.ets`, 'utf8');
+
+add('1.0.1保存格式①：新项目另存为默认 sb3（types 顺序 + 默认文件名回退 project） + 文件菜单「保存为其他格式」子菜单三项齐备',
+  guiBundle101.includes('types:[{description:"Scratch 3 Project",accept:{"application/octet-stream":".sb3"}},{description:"NeoWarp Project",accept:{"application/octet-stream":".np1"}},{description:"View-only Project",accept:{"application/octet-stream":".viewsb3"}}]') &&
+  guiBundle101.includes('projectFilename:BN(e.scratchGui.projectTitle,"project")') &&
+  guiBundle101.includes('defaultMessage:"保存为其他格式"') &&
+  guiBundle101.includes('defaultMessage:"NP1 项目 (.np1)"') &&
+  guiBundle101.includes('defaultMessage:"仅查看项目 (.viewsb3)"') &&
+  guiBundle101.includes('defaultMessage:"加密项目 (.npnp)"') &&
+  guiBundle101.includes('window.__NW_SAVE_OTHER("np1"') &&
+  guiBundle101.includes('window.__NW_SAVE_OTHER("viewsb3"') &&
+  guiBundle101.includes('this.handleClickEncryptedSave()') &&
+  guiBundle101.includes('menu_expanded_J6Evl') &&
+  guiBundle101.includes('Me().createElement(eN,{place:"right"}'),
+  'sb3 设为另存为首选；空标题新项目默认 project.sb3；文件菜单新增带子菜单的「保存为其他格式」（NP1/仅查看/加密）');
+
+add('1.0.1保存格式②：editor.js 实现 .viewsb3 写入（VSB3 v2 与读取侧对称）+ NP1/viewsb3 保存流程 + 移除「暂不支持」桩',
+  editorShim101.includes('async function encryptViewSb3Bytes (data)') &&
+  editorShim101.includes("out[4] = 2;") &&
+  editorShim101.includes("out.set(salt, 5);") &&
+  editorShim101.includes("out.set(iv, 21);") &&
+  editorShim101.includes("out.set(tag, 33);") &&
+  editorShim101.includes("out.set(cipherText, 49);") &&
+  editorShim101.includes('var showViewsb3SaveFilePicker = async function (suggestedName)') &&
+  editorShim101.includes('async function encryptAndSaveViewsb3 (id, data)') &&
+  editorShim101.includes('async function saveProjectAsOther (format, title)') &&
+  editorShim101.includes('global.__NW_SAVE_OTHER = saveProjectAsOther;') &&
+  editorShim101.includes('saveProjectAsOther: saveProjectAsOther,') &&
+  editorShim101.includes('showViewsb3SaveFilePicker: showViewsb3SaveFilePicker,') &&
+  editorShim101.includes('encryptAndSaveViewsb3: encryptAndSaveViewsb3,') &&
+  !editorShim101.includes('网页版暂不支持只读分享'),
+  'viewsb3 按 VSB3 v2 加密写入（随机 salt16/iv12、PBKDF2-SHA256 310000、AES-256-GCM）；NP1 走 vm.saveProjectNp1 写入 .np1；加密走 GUI 密码流程');
+
+add('1.0.1跟随系统①：NW.host 注册服务扁平挂载（NW.host.theme 可用）+ 设置页/桥接层回读系统色并刷新缓存',
+  nwCore101.includes('global.NW.host[ns] = services[ns];') &&
+  nwCore101.includes('Object.keys(services).forEach(function (ns) {') &&
+  nwCore101.includes('getService: function (ns)') &&
+  ds101.includes('themeSvc.applyColorMode({ theme: uiTheme }).then') &&
+  ds101.includes('themeSvc.getSystemColor()') &&
+  ds101.includes("util.writeLocal('tw:system-color', t)") &&
+  bridge101.includes("getService('theme')") &&
+  bridge101.includes('getSystemColor()'),
+  '修复 NW.host.theme 恒 undefined 导致 applyColorMode/getSystemColor 从未被调用；选跟随系统立即回读系统真值并刷新 tw:system-color');
+
+add('1.0.1跟随系统②：原生系统主题变化广播去除双重 JSON 编码（payload 为对象字面量）',
+  ns101.includes("const payload: string = JSON.stringify({ 'systemTheme': theme });") &&
+  !ns101.includes('JSON.stringify(JSON.stringify'),
+  'notifySystemColorChanged 单层 JSON.stringify，rpc.emit 收到的 systemTheme 不再被包成字符串');
+
+
+/* ================= 1.0.1 设置页跟随系统主题 + PC 多 Ability 独立窗口 ================= */
+const nwCorePc = fs.readFileSync(`${RW}/assets/nw-core.js`, 'utf8');
+const dsHtmlPc = fs.readFileSync(`${RW}/desktop-settings/desktop-settings.html`, 'utf8');
+const subMgrPc = fs.readFileSync(`${PROJ}/entry/src/main/ets/window/SubWindowManager.ets`, 'utf8');
+const subAbilityPc = fs.readFileSync(`${PROJ}/entry/src/main/ets/entryability/SubWindowAbility.ets`, 'utf8');
+const moduleJsonPc = fs.readFileSync(`${PROJ}/entry/src/main/module.json5`, 'utf8');
+
+add('1.0.1主题①：applyThemeToDocument 深色显式写 data-theme=dark（修复设置页「跟随系统」显示浅色）', (() => {
+  try {
+    const m = nwCorePc.match(/function applyThemeToDocument \(theme\) \{[\s\S]*?\n  \}/);
+    if (!m) return false;
+    const fnSrc = m[0];
+    if (/\.removeAttribute\s*\(/.test(fnSrc)) return false;
+    const build = new Function('global', fnSrc + '; return applyThemeToDocument;');
+    const attrs = [];
+    const root = { setAttribute(k, val) { attrs.push(k + '=' + val); }, removeAttribute(k) { attrs.push('REMOVED:' + k); } };
+    const global = { document: { documentElement: root } };
+    const apply = build(global);
+    apply('dark');
+    apply('light');
+    return attrs.length === 2 && attrs[0] === 'data-theme=dark' && attrs[1] === 'data-theme=light';
+  } catch (e) { return false; }
+})(), 'dark → data-theme="dark"（设置页/联系我们等 [data-theme="dark"] 样式命中），light → data-theme="light"；不再 removeAttribute');
+
+add('1.0.1主题②：设置页深色样式依赖 [data-theme="dark"] 与显式 dark 兼容', 
+  dsHtmlPc.includes('[data-theme="dark"]') &&
+  dsHtmlPc.includes("document.documentElement.setAttribute('data-theme', theme)") &&
+  nwCorePc.includes('html[data-theme="light"]') &&
+  nwCorePc.includes("html:not([data-theme=\"light\"])"),
+  '设置页以默认浅色 + [data-theme=dark] 定义深色；主页/编辑器以默认深色 + [data-theme=light] 定义浅色 —— 显式 light/dark 两类均兼容');
+
+add('1.0.1 PC窗口①：新增 multiton SubWindowAbility 独立主窗口（系统三键含最小化 + 多任务中心可见）', (() => {
+  const abilities = (mod && mod.module && mod.module.abilities) || [];
+  const sub = abilities.find(a => a.name === 'SubWindowAbility');
+  return moduleJsonPc.includes('"name": "SubWindowAbility"') &&
+    moduleJsonPc.includes('"launchType": "multiton"') &&
+    moduleJsonPc.includes('./ets/entryability/SubWindowAbility.ets') &&
+    moduleJsonPc.includes('"removeMissionAfterTerminate": true') &&
+    !!sub && sub.launchType === 'multiton' && sub.type === undefined &&
+    subAbilityPc.includes('setWindowTitleButtonVisible(true, true, true)') &&
+    subAbilityPc.includes('bundleManager.SupportWindowMode.FLOATING') &&
+    subAbilityPc.includes('windowStage.getMainWindowSync()') &&
+    subAbilityPc.includes("windowStage.loadContent('pages/SubWindow')") &&
+    subAbilityPc.includes('terminateSelf()');
+})(), 'HAP module.json 含 SubWindowAbility（launchType=multiton）；主窗口显式三键（最小化/最大化/关闭）、可自由缩放并进入多任务中心');
+
+add('1.0.1 PC窗口②：PC 功能窗口改由独立 Ability 承载（置前 restore / 关闭 terminateSelf / 失败回退子窗口）',
+  subMgrPc.includes("abilityName: 'SubWindowAbility'") &&
+  subMgrPc.includes('bindAbilityWindow(config: SubWindowConfig, abilityCtx: common.UIAbilityContext, mainWin: window.Window)') &&
+  subMgrPc.includes('unbindAbilityWindow(key: string, abilityCtx: common.UIAbilityContext)') &&
+  subMgrPc.includes('abilityCtx.terminateSelf()') &&
+  subMgrPc.includes('await sub.restore()') &&
+  subMgrPc.includes('doOpenSubWindow(config)') &&
+  subMgrPc.includes('this.abilityStarting') &&
+  !subMgrPc.includes("editorSub.destroyWindow()"),
+  '多实例 Ability 启动+登记+销毁反登记；已存在窗口 restore 置前；关闭走 terminateSelf；启动失败回退旧子窗口');
 
 const passed = checks.filter(c => c.ok).length;
 const report = {

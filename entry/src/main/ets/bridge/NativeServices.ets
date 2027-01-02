@@ -804,7 +804,9 @@ export class NativeServices {
     }
     // 只带 systemTheme，不改 tw:theme（保留用户在设置里的 system/light/dark 选择）。
     // Web 侧据此刷新 tw:system-color 缓存；仅当当前偏好为 system 时重应用主题。
-    const payload: string = JSON.stringify(JSON.stringify({ 'systemTheme': theme }));
+    // 单层 JSON.stringify 生成 JS 对象字面量 {systemTheme:"dark"}；双层会被编码成
+    // 字符串导致 Web 回调里 payload.systemTheme 恒为 undefined。
+    const payload: string = JSON.stringify({ 'systemTheme': theme });
     const script: string =
       'if (window.NW && window.NW.rpc && window.NW.rpc.emit) {' +
       'window.NW.rpc.emit("desktop", "theme", ' + payload + ');' +
